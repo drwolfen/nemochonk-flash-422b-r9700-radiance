@@ -1240,7 +1240,10 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     const bool fuse_ar_wres = WideWrite::can_fuse_ar(b, g, s.wr);
     Sdsa::Config trunk_sdsa_cfg = m.sdsa_cfg;
     trunk_sdsa_cfg.reduce_out = !fuse_ar_wres;
-    const bool lane1_win = g.world > 1 && s.n_moe > 0;
+    const char* ovl_opt =
+        rad_param_gets(meta->options, meta->n_options, "shortcut-overlap", "auto");
+    const bool allow_lane1 = std::strcmp(ovl_opt, "off") != 0;
+    const bool lane1_win = allow_lane1 && g.world > 1 && s.n_moe > 0;
     if (lane1_win) RAD_ARCH_TRY(rad_lane1_window_begin(b));
     WideWrite* pending = nullptr;
     bool lane1_gather_inv = false;
@@ -1552,6 +1555,7 @@ static int probe(const RadModelMeta* meta, RadArchProbe* out) {
 RAD_ARCH_PROBE(mistrallarge5)
 static const char* const kMtpDraftHeadQ2[] = { "auto", "on", "off" };
 static const char* const kExpertSplit[] = { "experts", "width" };
+static const char* const kShortcutOverlap[] = { "auto", "on", "off" };
 static const RadOptionSpec kOptions[] = {
     { "mtp-draft-head-q2", RAD_OPT_ENUM, "on", kMtpDraftHeadQ2, 3,
       "2-bit MTP draft head: on uses it when present, auto skips it when unreranked "
@@ -1564,10 +1568,13 @@ static const RadOptionSpec kOptions[] = {
     { "expert-split", RAD_OPT_ENUM, "experts", kExpertSplit, 2,
       "TP expert sharding: experts keeps whole experts per rank (default, best prefill), "
       "width slices every expert across ranks (faster Flash decode)" },
+    { "shortcut-overlap", RAD_OPT_ENUM, "auto", kShortcutOverlap, 3,
+      "Dual-lane shortcut-MoE collective overlap: auto/on uses lane 1 beside lane 0, "
+      "off forces single-queue lane 0 (for A/B comparison on RDNA4)" },
 };
-extern "C" int rad_plugin_option_count(void) { return 4; }
+extern "C" int rad_plugin_option_count(void) { return 5; }
 extern "C" const RadOptionSpec* rad_plugin_option_at(int i) {
-    return i >= 0 && i < 4 ? &kOptions[i] : nullptr;
+    return i >= 0 && i < 5 ? &kOptions[i] : nullptr;
 }
 /* Every per-instance state above is indexed by slot (rad_build_slot / rad_slot). */
 RAD_ARCH_MULTI_INSTANCE()

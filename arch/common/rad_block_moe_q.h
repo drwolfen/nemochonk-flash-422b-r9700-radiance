@@ -763,6 +763,7 @@ struct MoeQ {
      * rotated at i8a8h for both projections, two parity classes, none protected; its class widths
      * and the four handles (gate_up codes and scales, down codes and scales) per place. */
     bool        ct_ok = false;
+    int         ct_fmt = 0;
     int64_t     ct_wq[2] = { 0, 0 };
     std::vector<rad_weight> ct_parts;
     /* Both bf16 and GGUF-block experts read the bf16 activation, whole on their rank. */
@@ -1774,9 +1775,16 @@ inline int MoeQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
      * The decision is per cohort, not per exemplar: a family (fam_i8) lets one cohort stand for
      * another, so a layer mixing fmt 10 with a trellis or a W4 form would otherwise bind the
      * tail to experts it cannot serve. */
-    ct_ok = a8;
-    for (const Cohort& co : cohorts)
-        if (co.s[0].f != 10 || co.s[1].f != 10) ct_ok = false;
+    ct_fmt = 0;
+    ct_ok = false;
+    bool all_i8 = a8;
+    bool all_mx = !a8 && c.ungated && c.relu2_limit > 0.0;
+    for (const Cohort& co : cohorts) {
+        if (co.s[0].f != 10 || co.s[1].f != 10) all_i8 = false;
+        if (co.s[0].f != 8 || co.s[1].f != 8) all_mx = false;
+    }
+    if (all_i8) { ct_ok = true; ct_fmt = 0; }
+    else if (all_mx) { ct_ok = true; ct_fmt = 2; }
     /* This class's slice of each expert: gate and up rows [lo, hi), down columns [lo, hi), scale
      * planes the same in their own units. */
     auto span = [&](rad_weight h, int q, int64_t unit, int64_t s, int64_t co_w = 0) -> int {
@@ -2742,10 +2750,10 @@ inline int MoeQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
                         RAD_NOWEIGHTS),
                     {w.x, w.h.x}, {w.x});
 
-    /* The CPU tail's view of the layer, by place. Its post permutes `sorted`, so a gather that
-     * reads the scatter's inverse is not served. */
+    /* The CPU tail's view of the layer, by place. `ct_post_k` updates `inv[]` when scatter_inv
+     * is active, and handles `eoff[ne] <= T` for expert-parallel ranks. */
     ct_ok = ct_ok && ncls == 2 && prot.empty() && !act_bf16() && !gu_trellis && n_reg > 0 &&
-            !gather_inv && !op_gu_bias && !op_dn_bias && c.swiglu_alpha == 0.0 &&
+            !op_gu_bias && !op_dn_bias && c.swiglu_alpha == 0.0 &&
             ct_wq[0] % RAD_SCALE_GROUP == 0 && ct_wq[1] % RAD_SCALE_GROUP == 0;
     if (ct_ok) {
         ct_parts.assign((size_t)(n_reg * 4), 0);
@@ -2948,7 +2956,8 @@ inline void MoeQ::pass(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool own
     (void)rad_expert_prefetch_step(c_, layer);
     /* The CPU tail: host-pool experts leave the GEMMs' runs and are computed on the CPU. */
     bool ct_posted = false;
-    if (ct_ok && rows <= 16 && rows * k <= 256 && !op_pgu && rad_cpu_tail_on(c_)) {
+    const int ct_max_r = rad_cpu_tail_on(c_) ? rad_cpu_tail_max_rows(c_) : 0;
+    if (ct_ok && rows <= ct_max_r && rows * k <= 2560 && !op_pgu && ct_max_r > 0) {
         RadCpuTail d{};
         d.layer = layer;
         d.r0 = r0; d.rows = rows; d.top_k = k; d.n_reg = n_reg;
@@ -2956,6 +2965,11 @@ inline void MoeQ::pass(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool own
         d.wq[0] = ct_wq[0]; d.wq[1] = ct_wq[1]; d.wmax = c.n_ff_exp;
         d.parts = ct_parts.data();
         d.sorted = w.sorted; d.eoff = w.eoff; d.aq = gin_q; d.as = gin_s;
+        d.inv = scatter_inv ? w.inv : 0;
+        d.fmt = ct_fmt;
+        d.relu2_limit = (float)c.relu2_limit;
+        d.relu2_round = c.relu2_round ? 1 : 0;
+        d.ue8m0 = 1;
         ct_posted = rad_cpu_tail_post(c_, &d) > 0;
     }
     /* One grouped GEMM a projection a cohort, over that cohort's window of the routing counts:
@@ -2987,8 +3001,8 @@ inline void MoeQ::pass(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool own
         }
     };
     const bool use_gu_gated = op_gu_gated && !ct_posted && !split_on && !op_gu_bias;
-    const bool use_gu_relu2_fp8 = !use_gu_gated && op_gu_relu2_fp8 && !ct_posted && !split_on &&
-                                  !op_gu_bias;
+    const bool use_gu_relu2_fp8 = !use_gu_gated && op_gu_relu2_fp8 &&
+                                  (!ct_posted || ct_fmt == 2) && !split_on && !op_gu_bias;
     const bool use_gu_fused = use_gu_gated || use_gu_relu2_fp8;
     if (act_bf16())
         RAD_ISSUE_N(c_, op_gu, rows, brow_slice(w.h.x, r0, rows, g.n_embd),

@@ -1178,8 +1178,16 @@ typedef struct RadCpuTail {
     int64_t           wq[2], wmax;
     const rad_weight* parts;
     rad_buf           sorted, eoff, aq, as;
+    /* Additive fields (zero-initialised keeps fmt=0 rotated i8 compatible). */
+    rad_buf           inv;           /* gather inverse table when moe_scatter_inv is active (0 else) */
+    int32_t           fmt;           /* 0=i8, 1=w4nl64, 2=mxfp4 */
+    int32_t           relu2_round;   /* mxfp4: round clamped tanh to bf16 before squaring */
+    float             relu2_limit;   /* mxfp4: squared_relu_tanh_clamp_scale (> 0) */
+    int32_t           ue8m0;         /* mxfp4: power-of-two ceil scales (1) */
+    int32_t           pad2;
 } RadCpuTail;
 int rad_cpu_tail_on(RadCtx* c);
+int rad_cpu_tail_max_rows(RadCtx* c);
 int rad_cpu_tail_post(RadCtx* c, const RadCpuTail* d);
 int rad_cpu_tail_merge(RadCtx* c, rad_buf edn, int64_t n_embd);
 

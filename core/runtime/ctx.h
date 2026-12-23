@@ -389,6 +389,7 @@ public:
     void ct_open(const uint64_t* lo, const uint64_t* hi, int n);
     void ct_close();
     bool ct_on() const { return ct_ != nullptr; }
+    int  ct_max_rows() const;
     int  ct_post(const RadCpuTail* d);
     int  ct_merge(rad_buf edn, int64_t n_embd);
     /* Once a step is issued (run_step): keeps the workers polling. */

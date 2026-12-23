@@ -20,6 +20,7 @@ struct CtLayer {
     int64_t wq[2] = { 0, 0 };
     int64_t wmax = 0;
     int64_t n_ok = 0;                 /* experts the bound map lets the CPU serve */
+    int     fmt = kCtFmtI8;
     bool    bound = false;
     bool    seen = false;
     int     unready = 0;              /* posts that found a GEMM table not made yet */
@@ -105,6 +106,11 @@ struct CtState {
 
     /* The layer being worked (written by thread 0 before `go`). */
     int      n_jobs = 0, rows = 0, top_k = 0, layer = 0, n_embd = 0, a_group = 128;
+    int      fmt = kCtFmtI8, relu2_round = 1, ue8m0 = 1;
+    float    relu2_limit = 16.0f;
+    int      prefill_max = 256;
+    int      fuse_ab_mode = -1;        /* -1 auto, 0 off, 1 on */
+    int      pf_dist = 2;
     int64_t  wq[2] = { 0, 0 }, wmax = 0;
     CtJob    jobs[kCtMaxJobs];
     int32_t  job_ti[kCtMaxJobs + 1];      /* first tail index of each job */
@@ -122,6 +128,11 @@ struct CtState {
     std::vector<int8_t>   q_q;         /* [kCtMaxSlots][kCtMaxFf] */
     std::vector<int32_t>  q_bias;      /* [kCtMaxSlots][kCtMaxFf / 8] */
     std::vector<float>    q_sc;        /* [kCtMaxSlots][kCtMaxFf / 128] */
+    /* MXFP4 scratch (even/odd k-split FP32 activations pre-multiplied by E4M3*scale). */
+    std::vector<float>    mx_a_even;   /* [kCtMaxRows][kCtMaxEmbd / 2] */
+    std::vector<float>    mx_a_odd;    /* [kCtMaxRows][kCtMaxEmbd / 2] */
+    std::vector<float>    mx_q_even;   /* [kCtMaxSlots][kCtMaxFf / 2] */
+    std::vector<float>    mx_q_odd;    /* [kCtMaxSlots][kCtMaxFf / 2] */
 
     /* Counters, thread 0's. */
     uint64_t n_layers = 0, n_jobs_tot = 0, n_rows_tot = 0, bytes_tot = 0;
@@ -163,8 +174,11 @@ int ct_worker_cpu(int rank, int nthr, int id, int base, int ncpus);
  * lacks it). */
 int ct_isa();
 
-/* Test entry: out[r] = sum over the nb 128-blocks of dot(a[r], w) * asc[r][0] * bf16 ws[b] on kernel
- * level `isa` (as ct_isa()), preparing the activation rows as the pass does. The host must have it. */
+/* Test entry for kCtFmtMxfp4: single expert ungated w1 -> relu2_clamped -> E4M3/UE8M0 -> w2 -> bf16. */
+void ct_mxfp4_expert_test(const uint8_t* w1, const uint8_t* w1s, const uint8_t* w2,
+                          const uint8_t* w2s, int n_embd, int fc, const uint8_t* aq,
+                          const float* as, int nr, float limit, int round, int ue8m0,
+                          uint16_t* out_bf16);
 void ct_dot_test(int isa, const int8_t* w, const uint16_t* ws, int nb, const int8_t* const* a,
                  const float* const* asc, int nr, float* out);
 

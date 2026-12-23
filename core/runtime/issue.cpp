@@ -1711,6 +1711,9 @@ int rad_expert_prefetch_step(RadCtx* c, int layer) {
 int rad_cpu_tail_on(RadCtx* c) {
     return c && static_cast<rad::Ctx*>(c)->ct_on() ? 1 : 0;
 }
+int rad_cpu_tail_max_rows(RadCtx* c) {
+    return c ? static_cast<rad::Ctx*>(c)->ct_max_rows() : 0;
+}
 int rad_cpu_tail_post(RadCtx* c, const RadCpuTail* d) {
     return c ? static_cast<rad::Ctx*>(c)->ct_post(d) : 0;
 }

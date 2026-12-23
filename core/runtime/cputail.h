@@ -48,21 +48,26 @@
 
 namespace rad {
 
-constexpr int kCtMaxRows  = 16;      /* tokens a pass */
-constexpr int kCtMaxSlots = 256;     /* rows * top_k */
-constexpr int kCtMaxNe    = 512;     /* experts a rank's layer */
-constexpr int kCtMaxJobs  = 128;
-constexpr int kCtMaxEmbd  = 4096;
-constexpr int kCtMaxFf    = 1024;    /* widest class slice of an expert on a rank */
-constexpr int kCtMaxPools = 4;
+constexpr int kCtFmtI8     = 0;
+constexpr int kCtFmtW4nl64 = 1;
+constexpr int kCtFmtMxfp4  = 2;
+
+constexpr int kCtMaxRows   = 256;    /* tokens a pass (prefill/decode) */
+constexpr int kCtMaxSlots  = 2560;   /* rows * top_k (256 * 10) */
+constexpr int kCtMaxNe     = 512;    /* experts a rank's layer */
+constexpr int kCtMaxJobs   = 512;
+constexpr int kCtMaxEmbd   = 5632;
+constexpr int kCtMaxFf     = 7168;   /* widest class slice of an expert on a rank (covers 3584 & 7168) */
+constexpr int kCtMaxPools  = 4;
 constexpr int kCtMaxLayers = 128;
-/* The largest layer the merge's on-card fallback serves (its LDS tile); ct_post engages only
- * layers within it, so a timeout always has the fallback. */
+/* The largest layer the i8 merge's static-LDS on-card fallback serves; MXFP4 uses a streaming
+ * global-memory fallback tiled by 4 rows (ct_fallback_job_mxfp4). */
 constexpr int kCtFbEmbd = 2560;
 constexpr int kCtFbFf   = 512;
+constexpr int kCtFbRows = 16;
 
 struct CtJob {
-    uint64_t gu, gus, dn, dns;      /* host addresses: codes [N, K] int8, scales [N, K/128] bf16 */
+    uint64_t gu, gus, dn, dns;      /* host addresses: codes, scales */
     int32_t  cls, row0, n, pad;     /* parity class; first `edn` row; rows */
 };
 /* The mailbox, pinned host memory; ct_post writes everything, then `seq`. */
@@ -72,8 +77,11 @@ struct CtBox {
     int32_t  n_jobs, rows, top_k, layer;
     int32_t  n_embd, a_group, check, pad;
     int32_t  wq0, wq1, wmax, pad3;
+    int32_t  fmt, relu2_round, ue8m0, pad4;
+    float    relu2_limit;
+    int32_t  pad5[3];
     alignas(64) int8_t aq[kCtMaxRows * kCtMaxEmbd];
-    alignas(64) float  as[kCtMaxRows * kCtMaxEmbd / 128];
+    alignas(64) float  as[kCtMaxRows * (kCtMaxEmbd / 32)];
     alignas(64) uint32_t seq;
     uint32_t pad2[15];
 };
@@ -151,11 +159,12 @@ RAD_CT_HD inline bool ct_ctl_try_claim_box(CtCtl* ctl, const uint32_t* done) {
 extern "C" int rad_ct_wall_clock_khz(int device);
 /* The card's PCI address ("0000:05:00.0") into buf (n bytes); 0 when known, else -1. */
 extern "C" int rad_ct_pci_bus_id(int device, char* buf, int n);
-extern "C" int rad_ct_post_launch(int32_t* eoff, int32_t* sorted, int T,
+extern "C" int rad_ct_post_launch(int32_t* eoff, int32_t* sorted, int32_t* inv, int T,
                                   int ne, void* const* map, rad::CtPools pools, const int8_t* aq,
                                   const float* as, int rows, int n_embd, int n_as, int top_k,
                                   int cap, int check, rad::CtBox* box, const uint32_t* done,
                                   rad::CtCtl* ctl, int layer, int wq0, int wq1, int wmax,
+                                  int fmt, float relu2_limit, int relu2_round, int ue8m0,
                                   void* stream);
 extern "C" int rad_ct_merge_launch(rad::CtCtl* ctl, const uint32_t* done, const uint16_t* plane,
                                    uint16_t* edn, int n_embd, int check, rad::CtStats* host_st,
