@@ -42,6 +42,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <unordered_map>
 
 namespace rad {
@@ -349,6 +350,7 @@ class TokenizerBridge final : public ITokenizer {
 public:
     explicit TokenizerBridge(std::shared_ptr<const Vocab> v) : vocab_(std::move(v)) {
         tok_.init(vocab_);
+        prewarm_token_caches();
     }
 
     std::vector<int32_t> encode(const std::string& text, bool add_special,
@@ -404,15 +406,18 @@ public:
      * byte-level BPE piece always is), and this goes into a JSON string. */
     std::string piece(int32_t id) const override {
         if (id < 0 || id >= vocab_->n_tokens()) return std::string();
+        if ((size_t)id < piece_cache_.size()) return piece_cache_[(size_t)id];
         return utf8_sanitize(vocab_->text(id));
     }
     int32_t find(std::string_view text) const override { return vocab_->find(text); }
     std::string token_bytes(int32_t id) const override {
         if (id < 0 || id >= vocab_->n_tokens()) return std::string();
+        if ((size_t)id < token_bytes_cache_.size()) return token_bytes_cache_[(size_t)id];
         return tok_.decode({ id }, /*render_special=*/true);
     }
     std::string reply_bytes(int32_t id) const override {
         if (id < 0 || id >= vocab_->n_tokens()) return std::string();
+        if ((size_t)id < reply_bytes_cache_.size()) return reply_bytes_cache_[(size_t)id];
         return tok_.decode({ id }, /*render_special=*/false);
     }
 
@@ -423,8 +428,43 @@ public:
     }
 
 private:
+    void prewarm_token_caches() {
+        const int32_t n = vocab_->n_tokens();
+        if (n <= 0) return;
+        piece_cache_.resize((size_t)n);
+        token_bytes_cache_.resize((size_t)n);
+        reply_bytes_cache_.resize((size_t)n);
+        auto fill_range = [this](int32_t lo, int32_t hi) {
+            std::vector<int32_t> one(1);
+            for (int32_t id = lo; id < hi; ++id) {
+                one[0] = id;
+                piece_cache_[(size_t)id] = utf8_sanitize(vocab_->text(id));
+                token_bytes_cache_[(size_t)id] = tok_.decode(one, /*render_special=*/true);
+                reply_bytes_cache_[(size_t)id] = tok_.decode(one, /*render_special=*/false);
+            }
+        };
+        const unsigned hw = std::thread::hardware_concurrency();
+        const unsigned nw = (n >= 4096) ? std::min<unsigned>(16u, std::max<unsigned>(1u, hw)) : 1u;
+        if (nw <= 1u) {
+            fill_range(0, n);
+            return;
+        }
+        std::vector<std::thread> workers;
+        workers.reserve(nw);
+        const int32_t chunk = (n + (int32_t)nw - 1) / (int32_t)nw;
+        for (unsigned t = 0; t < nw; ++t) {
+            const int32_t lo = (int32_t)t * chunk;
+            const int32_t hi = std::min<int32_t>(n, lo + chunk);
+            if (lo < hi) workers.emplace_back(fill_range, lo, hi);
+        }
+        for (auto& w : workers) w.join();
+    }
+
     std::shared_ptr<const Vocab> vocab_;
     Tokenizer                    tok_;
+    std::vector<std::string>     piece_cache_;
+    std::vector<std::string>     token_bytes_cache_;
+    std::vector<std::string>     reply_bytes_cache_;
 };
 
 /* ================================================================== chat

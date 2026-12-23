@@ -86,11 +86,23 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace rad {
+
+/* Pure-C++ Hermes sampler guards (Pass 3 parity with Ling-3.2 v3.4.0). */
+bool  sampler_dry_gen_only();
+bool  sampler_dry_reset_on_think_close();
+bool  sampler_dry_skip_constrained();
+bool  sampler_dry_skip_think();
+bool  sampler_think_freeze_enabled();
+float sampler_parse_think_soft_close_frac(const char* s);
+float sampler_think_soft_close_frac();
+bool  sampler_is_think_boundary_piece(std::string_view bytes);
+bool  sampler_think_freeze_tripped(const int32_t* toks, int64_t n, int distinct_max = -1);
 
 /* ================================================================== the per-sequence row */
 
@@ -168,8 +180,8 @@ public:
     int declare(RadBuilder* b, const SamplerConfig& cfg);
 
     /* The vocabulary the grammar backends walk. Set after the tokeniser loads, before the first
-     * request. */
-    void attach_vocab(const VocabView* v) { vocab_ = v; }
+     * request. Also precomputes per-token newline boundaries for reasoning soft-close. */
+    void attach_vocab(const VocabView* v);
 
     /* ---------------------------------------------------------- admission */
 
@@ -291,6 +303,8 @@ private:
          * newly committed tokens only. Read only when the request carries a thinking budget. */
         ReasoningCount                  think;
         size_t                          think_seen = 0;
+        int64_t                         think_start_out = -1;
+        int64_t                         dry_floor = 0;
         /* SamplingParams::grammar_after_reasoning: the reasoning block over the tokens the grammar
          * was offered, kept beside it by accept_token, and the span it is read by. */
         bool                            gate = false;
@@ -314,6 +328,7 @@ private:
 
     SamplerConfig    cfg_{};
     const VocabView* vocab_ = nullptr;
+    std::vector<uint8_t> think_boundary_;
     bool             declared_ = false;
 
     /* Declared op handles; RAD_NULL_HANDLE means unresolved, which admission refuses by name. */

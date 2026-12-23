@@ -838,13 +838,14 @@ __device__ __forceinline__ float gq_ue8m0_ceil(float raw) {
 #define R4D_GQ_PARAMS const uint16_t* __restrict__ gu, uint16_t* __restrict__ y,                 \
     uint8_t* __restrict__ q, float* __restrict__ s, uint32_t M, uint32_t n, uint32_t nkb,         \
     uint32_t gu_ld, uint32_t y_ld, uint32_t q_ld, uint32_t s_ld, float gcap, float ucap
-template <int ACT, bool ROT = false, bool I8 = false, uint32_t SUB = 1>
+template <int ACT, bool ROT = false, bool I8 = false, uint32_t SUB = 1, bool NARROW_TOK = false>
 __device__ __forceinline__ void gated_quant_fp8_body(R4D_GQ_PARAMS) {
     const uint32_t lane = threadIdx.x & (kWave - 1), wave = threadIdx.x / kWave;
     const uint32_t nwaves = blockDim.x / kWave;
-    const bool multi_row = (nkb <= 2u && nwaves > nkb);
+    const bool multi_row = !NARROW_TOK && (nkb <= 2u && nwaves > nkb);
     const uint32_t rpb_w = multi_row ? (nwaves / nkb) : 1u;
-    const uint32_t row = multi_row ? (blockIdx.x * rpb_w + wave / nkb) : blockIdx.x;
+    const uint32_t row = NARROW_TOK ? (blockIdx.x / nkb)
+                                    : (multi_row ? (blockIdx.x * rpb_w + wave / nkb) : blockIdx.x);
     if (multi_row && row >= M) return;
     const uint16_t* __restrict__ gr = gu + (size_t)row * gu_ld;
     uint16_t* __restrict__ yr = y ? y + (size_t)row * y_ld : nullptr;
@@ -852,8 +853,8 @@ __device__ __forceinline__ void gated_quant_fp8_body(R4D_GQ_PARAMS) {
     const bool vec_al = (((uintptr_t)gr & 7u) == 0u) && ((n & 3u) == 0u);
     const bool y_vec_al = yr && (((uintptr_t)yr & 7u) == 0u);
 
-    const uint32_t kb0 = multi_row ? (wave % nkb) : wave;
-    const uint32_t kb_step = multi_row ? nkb : nwaves;
+    const uint32_t kb0 = NARROW_TOK ? (blockIdx.x % nkb) : (multi_row ? (wave % nkb) : wave);
+    const uint32_t kb_step = NARROW_TOK ? nkb : (multi_row ? nkb : nwaves);
     for (uint32_t kb = kb0; kb < nkb; kb += kb_step) {
         float v[SUB][4];
         uint32_t c0[SUB];
@@ -915,10 +916,11 @@ __device__ __forceinline__ void gated_quant_fp8_body(R4D_GQ_PARAMS) {
         quant_groups<I8, SUB>(v, s, qr, (size_t)row * s_ld + kb, c0, n, lane);
     }
 }
-template <int ACT, bool ROT = false, bool I8 = false, uint32_t SUB = 1>
-__global__ __launch_bounds__(1024) void gated_quant_fp8_kernel(R4D_GQ_PARAMS) {
-    gated_quant_fp8_body<ACT, ROT, I8, SUB>(gu, y, q, s, M, n, nkb, gu_ld, y_ld, q_ld, s_ld, gcap,
-                                            ucap);
+template <int ACT, bool ROT = false, bool I8 = false, uint32_t SUB = 1, bool NARROW_TOK = false>
+__global__ __launch_bounds__(NARROW_TOK ? kWave : 1024)
+void gated_quant_fp8_kernel(R4D_GQ_PARAMS) {
+    gated_quant_fp8_body<ACT, ROT, I8, SUB, NARROW_TOK>(gu, y, q, s, M, n, nkb, gu_ld, y_ld, q_ld,
+                                                        s_ld, gcap, ucap);
 }
 template <int ACT, bool ROT = false, bool I8 = false, uint32_t SUB = 1>
 __global__ __launch_bounds__(1024) void r4dchain_gated_quant(R4D_GQ_PARAMS) {
@@ -5036,6 +5038,11 @@ static int gated_quant_fp8_launch(long gu, long y, long q, long s, int M, int n,
         }
     }
     const bool ch = chain && (rot || g32) && M <= (wide ? 64 : 64 * 16);
+    const bool narrow = !ch && !wide && !g32 && M <= 64 && nkb >= 2 && (uint64_t)M * nkb <= 1024;
+    if (narrow) {
+        thr = (int)kWave;
+        gx  = (uint32_t)M * (uint32_t)nkb;
+    }
 #define R4D_GQ_K(K_)                                                                            \
     emit_rc = R4D_EMIT(stream, K_, dim3(gx), dim3(thr),                                         \
                        0, (const uint16_t*)gu, (uint16_t*)y, (uint8_t*)q,                      \
@@ -5044,23 +5051,28 @@ static int gated_quant_fp8_launch(long gu, long y, long q, long s, int M, int n,
 #define R4D_GQ32(a, UE_)                                                                        \
     do { if (ch) R4D_GQ_K((r4dchain_gated_quant_g32<a, UE_>));                                  \
          else R4D_GQ_K((gated_quant_fp8_g32_kernel<a, UE_>)); } while (0)
-#define R4D_GQ_R(a, R, I, SUB) R4D_GQ_K((gated_quant_fp8_kernel<a, R, I, SUB>))
+#define R4D_GQ_R(a, R, I, SUB) R4D_GQ_K((gated_quant_fp8_kernel<a, R, I, SUB, false>))
+#define R4D_GQ_R1(a, R, I)                                                                      \
+    do { if (narrow) R4D_GQ_K((gated_quant_fp8_kernel<a, R, I, 1u, true>));                     \
+         else R4D_GQ_R(a, R, I, 1u); } while (0)
 /* The rotated forms (int8 codes or E4M3), plain or chained. */
 #define R4D_GQ_C(a, I, SUB)                                                                     \
     do { if (ch) R4D_GQ_K((r4dchain_gated_quant<a, true, I, SUB>));                              \
+         else if ((SUB) == 1u) R4D_GQ_R1(a, true, I);                                           \
          else R4D_GQ_R(a, true, I, SUB); } while (0)
 #define R4D_GQ(a)                                                                               \
     do { if (g32) { if (ue8m0) R4D_GQ32(a, true); else R4D_GQ32(a, false); }                    \
          else if (wide) R4D_GQ_C(a, true, 2u);                                                  \
          else if (rot && i8) R4D_GQ_C(a, true, 1u);                                             \
          else if (rot) R4D_GQ_C(a, false, 1u);                                                  \
-         else if (i8) R4D_GQ_R(a, false, true, 1u);                                             \
-         else R4D_GQ_R(a, false, false, 1u); } while (0)
+         else if (i8) R4D_GQ_R1(a, false, true);                                                \
+         else R4D_GQ_R1(a, false, false); } while (0)
     if (mode == 0)      R4D_GQ(0);
     else if (mode == 1) R4D_GQ(1);
     else                R4D_GQ(3);
 #undef R4D_GQ
 #undef R4D_GQ_C
+#undef R4D_GQ_R1
 #undef R4D_GQ_R
 #undef R4D_GQ32
 #undef R4D_GQ_K

@@ -1156,7 +1156,9 @@ void Scheduler::close_request(SchedReq& s, ReqState st, const char* reason, bool
     /* Fold what the draft head did on this text into the next text's starting estimate, once:
      * marking it unstarted makes a second close add nothing. */
     if (draft_.adaptive()) {
-        draft_.adapt_retire(s.adapt);
+        const int64_t ctx_len =
+            s.req ? (int64_t)(s.req->prompt.size() + s.req->output.size()) : 0;
+        draft_.adapt_retire_ctx(s.adapt, ctx_len);
         s.adapt.depth = 0;
     }
 
@@ -1698,8 +1700,9 @@ int Scheduler::draft_ngram(SchedReq& s, int depth, int* match) const {
 }
 
 /* --draft-suffix: SuffixDecoding's chain for the sequence's committed history (suffix.h). */
-int Scheduler::suffix_propose(SchedReq& s, int32_t* out, int* match) {
+int Scheduler::suffix_propose(SchedReq& s, int32_t* out, int* match, float* expect) {
     if (match) *match = -1;
+    if (expect) *expect = 0.0f;
     if (!s.req) return 0;
     const Request& r = *s.req;
     const TokenSeq seq = history_of(r);
@@ -1709,6 +1712,7 @@ int Scheduler::suffix_propose(SchedReq& s, int32_t* out, int* match) {
                                        verify_rows_ - 1 }),
                             cfg_.draft_suffix_min_score, out);
     if (match && o.n > 0) *match = o.match;
+    if (expect && o.n > 0) *expect = o.expect;
     return o.n;
 }
 
@@ -3227,8 +3231,22 @@ const RadBatch* Scheduler::step(int* status) {
             const bool can_spec = r.may_speculate && !kv_->has_runtime_window(r.id);
             if (cfg_.draft_suffix && can_spec) {
                 int32_t buf[RAD_SCHED_MAX_SPEC];
-                const int np = suffix_propose(s, buf);
-                if (np > 0) {
+                int mlen = 0;
+                float s_exp = 0.0f;
+                int np = suffix_propose(s, buf, &mlen, &s_exp);
+                bool take_suffix = (np > 0);
+                if (take_suffix && s.suffix_ix.gate_v2()) {
+                    const bool head_active = s.n_draft > 0;
+                    const int head_d = std::min<int>(s.n_draft, cap);
+                    const float head_exp =
+                        head_active ? (float)(draft_.yield(s.adapt, head_d) - 1.0) : 0.0f;
+                    if (head_active) np = std::min(np, s.suffix_ix.burst_max());
+                    take_suffix = s.suffix_ix.gate_should_preempt(
+                        np, mlen, s_exp, cfg_.draft_suffix_min_match, cfg_.draft_suffix_min_score,
+                        head_active, head_exp, (float)draft_.step_cost(1 + head_d),
+                        (float)draft_.step_cost(1 + np), 1.0f);
+                }
+                if (take_suffix) {
                     std::copy(buf, buf + np, s.draft);
                     s.n_draft = np;
                     s.draft_tree = false;
@@ -4467,6 +4485,9 @@ int Scheduler::commit(StepResult& res) {
                     ++m_.suffix_steps;
                     m_.suffix_rows += e.n_spec;
                     m_.suffix_accepted += a;
+                    s.suffix_ix.gate_observe(e.n_spec, a);
+                } else if (!e.ngram && cfg_.draft_suffix) {
+                    s.suffix_ix.gate_observe_head();
                 }
                 /* --draft-min-accept: the block drafter's steps only; a prompt-lookup or suffix
                  * proposal is accepted on different text by a different rule. */
@@ -4514,7 +4535,9 @@ int Scheduler::commit(StepResult& res) {
         /* --draft-suffix: does the history now end in a pattern that recurred? (step_next_locked) */
         if (cfg_.draft_suffix && e.produces_token && r.state == ReqState::Running) {
             int32_t buf[RAD_SCHED_MAX_SPEC];
-            s.suffix_hot = r.may_speculate && suffix_propose(s, buf) > 0;
+            s.suffix_hot = r.may_speculate &&
+                           (!s.suffix_ix.gate_v2() || !s.suffix_ix.gate_cooling()) &&
+                           suffix_propose(s, buf) > 0;
         } else {
             s.suffix_hot = false;
         }

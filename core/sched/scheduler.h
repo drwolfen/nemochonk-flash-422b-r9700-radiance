@@ -847,7 +847,10 @@ private:
      * Every site that caps a proposal applies it: step(), set_draft(), expect_draft() and the
      * rounds in serial_begin(). With the policy off it is next_depth(). */
     int draft_cap(SchedReq& s) const {
-        return draft_.adaptive() ? draft_.window_for(s.adapt) : draft_.next_depth();
+        if (!draft_.adaptive()) return draft_.next_depth();
+        const int64_t ctx_len =
+            s.req ? (int64_t)(s.req->prompt.size() + s.req->output.size()) : 0;
+        return draft_.window_for_ctx(s.adapt, ctx_len);
     }
 
     /* The step's head depth D is chosen once per cycle by draft_cycle(), the first thing step()
@@ -869,7 +872,7 @@ private:
     int draft_ngram(SchedReq& s, int depth, int* match = nullptr) const;
     /* --draft-suffix: the suffix proposal for `s`'s next step, over its committed history, into
      * `out` (RAD_SCHED_MAX_SPEC entries). Returns its length, 0 for none. */
-    int suffix_propose(SchedReq& s, int32_t* out, int* match = nullptr);
+    int suffix_propose(SchedReq& s, int32_t* out, int* match = nullptr, float* expect = nullptr);
     /* The rows one sequence's chain verify may carry: 1 + RAD_SCHED_MAX_SPEC, or fewer when a
      * gated-delta-net op keeps its state under the anchor form, whose replay records hold
      * rad_gdn_anchor_tmax rows (abi/rad_gdn_anchor.h). Set by init() from the program's ops. */

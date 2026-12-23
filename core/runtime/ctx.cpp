@@ -1082,6 +1082,10 @@ uint64_t Ctx::pass_key(const RadBatch* b) const {
     /* A step with a checkpoint inside it copies from addresses the engine armed for it
      * (Ctx::set_ckpt_snap), which no recording could replay. */
     if (b->ckpt_cut > 0) return 0;
+    /* Tiled prefill passes (n_tok > 8192) bake per-step host-read buffers into an uploaded ring
+     * tuple, so they must not be replayed from a recorded tape. Covers MTP drafter catch-up passes
+     * (draft_pass == -1, n_tok > 8192) as well. */
+    if (b->n_tok > 8192) return 0;
     uint64_t h = 0x9e3779b97f4a7c15ull;
     auto mix = [&](uint64_t v) {
         h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);

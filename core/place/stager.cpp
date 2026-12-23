@@ -109,9 +109,10 @@ int PrefillStager::init(const Program& prog, const Plan& plan, Mover* mover, cha
         }
         gate_li_[i] = -1;
     }
-    /* For the ring's move, only where it has a second place to move to (rebase). System release:
-     * the DMA engine waits for it and then overwrites what the compute work behind it wrote. */
-    if (low_ != region_ && !moved_c_ && rad_event_create_as(&moved_c_, 0) < 0) {
+    /* For the ring's move (rebase), allocate moved_c_ unconditionally when the stager is enabled
+     * so multi-level rings can always rebase safely. System release: the DMA engine waits for it
+     * and then overwrites what the compute work behind it wrote. */
+    if (!moved_c_ && rad_event_create_as(&moved_c_, 0) < 0) {
         layers_.clear();
         return RAD_E_DEVICE;
     }
@@ -228,8 +229,8 @@ int PrefillStager::take(int64_t want, bool partial, int32_t* out) {
 }
 
 /* Stage one layer into the ring, behind `gate` when not null. The layer the run reaches next
- * (`now`) takes whatever room there is up to its need; any other goes only whole and within half
- * the ring, so the next layer always has at least half the ring. *got is kStaged, kNone when
+ * (`now`) takes whatever room there is up to its need; any other goes only whole and within 60%
+ * of the ring, so the next layer always keeps at least 40% headroom. *got is kStaged, kNone when
  * nothing of the layer is pooled, or kLater when the ring has no room yet. */
 int PrefillStager::stage_layer(int32_t li, bool now, RadEvent gate, int* got) {
     *got = kLater;
@@ -237,7 +238,7 @@ int PrefillStager::stage_layer(int32_t li, bool now, RadEvent gate, int* got) {
     int64_t unit = 0;
     const int64_t need = mover_->stage_need(L.units, &unit);
     if (need <= 0) { *got = kNone; return RAD_OK; }
-    if (!now && need > ring_ / 2) return RAD_OK;
+    if (!now && need > ring_ * 3 / 5) return RAD_OK;
     /* A place that wraps past the region's end is two stretches, and the first may end with less
      * room than a unit, so it asks for one unit extra. */
     const int64_t want = head_ % ring_ + need > ring_ ? need + unit : need;

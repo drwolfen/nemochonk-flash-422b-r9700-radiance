@@ -44,6 +44,10 @@ int DraftController::configure(const Params& p) {
     step_held_ = 0;
     prior_n_ = 0;
     for (int j = 0; j < RAD_SCHED_MAX_SPEC; ++j) prior_[j] = 0.0f;
+    for (int b = 0; b < kCtxBuckets; ++b) {
+        bucket_prior_n_[b] = 0;
+        for (int j = 0; j < RAD_SCHED_MAX_SPEC; ++j) bucket_prior_[b][j] = 0.0f;
+    }
     for (int d = 0; d <= RAD_SCHED_MAX_SPEC; ++d) by_depth_[d] = 0;
     cost_.reset(kRowCost);
     timed_ = 0;
@@ -158,15 +162,42 @@ int DraftController::stop_of(const float* a) const {
     return d < kMinDepth ? kMinDepth : d;
 }
 
+int DraftController::ctx_bucket(int64_t ctx_len) {
+    if (ctx_len < 8192) return 0;
+    if (ctx_len < 32768) return 1;
+    if (ctx_len < 131072) return 2;
+    return 3;
+}
+
+int64_t DraftController::bucket_samples(int bucket) const {
+    return (bucket >= 0 && bucket < kCtxBuckets) ? bucket_prior_n_[bucket] : 0;
+}
+
 double DraftController::prior_at(int j) const {
     if (j < 0 || j >= RAD_SCHED_MAX_SPEC) return 0.0;
     return prior_n_ >= kPriorMinSeqs ? (double)prior_[j] : kPrior;
+}
+
+double DraftController::prior_at_ctx(int j, int64_t ctx_len) const {
+    if (j < 0 || j >= RAD_SCHED_MAX_SPEC) return 0.0;
+    const int b = ctx_bucket(ctx_len);
+    if (bucket_prior_n_[b] >= kPriorMinSeqs) return (double)bucket_prior_[b][j];
+    return prior_at(j);
 }
 
 void DraftController::start(DraftAdapt& s) const {
     /* From finished sequences once there are enough (adapt_retire), else the fixed kPrior. */
     for (int j = 0; j < p_.max_depth; ++j) {
         s.a[j] = (float)prior_at(j);
+        s.n[j] = 0;
+    }
+    s.depth = stop_of(s.a);
+    s.held  = 0;
+}
+
+void DraftController::start_for_ctx(DraftAdapt& s, int64_t ctx_len) const {
+    for (int j = 0; j < p_.max_depth; ++j) {
+        s.a[j] = (float)prior_at_ctx(j, ctx_len);
         s.n[j] = 0;
     }
     s.depth = stop_of(s.a);
@@ -180,6 +211,18 @@ void DraftController::adapt_retire(const DraftAdapt& s) {
         prior_[j] = prior_n_ ? (float)((double)prior_[j] + w * ((double)s.a[j] - (double)prior_[j]))
                              : s.a[j];
     ++prior_n_;
+}
+
+void DraftController::adapt_retire_ctx(const DraftAdapt& s, int64_t ctx_len) {
+    if (!adapt_ || s.depth <= 0 || (double)s.n[0] < kHalfLife) return;
+    adapt_retire(s);
+    const int b = ctx_bucket(ctx_len);
+    const double w = settle_weight(kPriorHalfLifeSeqs, bucket_prior_n_[b]);
+    for (int j = 0; j < p_.max_depth; ++j)
+        bucket_prior_[b][j] = bucket_prior_n_[b]
+            ? (float)((double)bucket_prior_[b][j] + w * ((double)s.a[j] - (double)bucket_prior_[b][j]))
+            : s.a[j];
+    ++bucket_prior_n_[b];
 }
 
 double DraftController::yield(const DraftAdapt& s, int d) const {
@@ -200,6 +243,12 @@ int DraftController::window_of(const DraftAdapt& s) const {
 int DraftController::window_for(DraftAdapt& s) const {
     if (!adapt_) return next_depth();
     if (s.depth <= 0) start(s);
+    return window_of(s);
+}
+
+int DraftController::window_for_ctx(DraftAdapt& s, int64_t ctx_len) const {
+    if (!adapt_) return next_depth();
+    if (s.depth <= 0) start_for_ctx(s, ctx_len);
     return window_of(s);
 }
 

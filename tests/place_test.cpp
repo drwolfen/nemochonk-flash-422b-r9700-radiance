@@ -6781,4 +6781,50 @@ TEST(pure_prefill_preserves_decode_heat_and_skips_file_pool_eviction) {
     std::remove(path.c_str());
 }
 
+TEST(pass3_draft_placement_balanced_competes_with_trunk) {
+    Fixture f;
+    f.prog.meta.n_layers = 2;
+    f.prog.drafter.kind = RAD_DRAFT_BLOCK;
+    f.prog.drafter.depth = 3;
+    build_moe_layers(f, 2, 4, 1 * MiB, 0);
+    /* Add layer 2 with "mtp." prefix so Planner marks mu.draft_head = true. */
+    std::vector<rad_weight> dg;
+    for (int e = 0; e < 4; ++e) {
+        dg.push_back(f.weight("mtp.ffn_gate_up_exps." + std::to_string(e) + ".weight",
+                              1 * MiB, RAD_ACCESS_CONDITIONAL, 2, e));
+    }
+    f.op("moe_gemm", dg, false);
+
+    Config c = make_config("expert_tiered", 6, 64);
+    c.draft_expert_placement = "balanced";
+    c.draft_expert_placement_given = true;
+
+    std::vector<RadFileProfile> prof;
+    /* default_mult = 3.0 (drafter.depth):
+     * - mtp e=0: 0.25 * 3.0 = 0.75 (VRAM)
+     * - trunk l=0..1 e=0..1: 0.50 (VRAM, 4 units)
+     * - trunk l=0..1 e=2..3: 0.05 (fill remaining 1 slot)
+     * - mtp e=1..3: 0.01 * 3.0 = 0.03 (HostPinned, behind trunk!) */
+    for (int l = 0; l < 2; ++l)
+        for (int e = 0; e < 4; ++e)
+            prof.push_back(RadFileProfile{ l, e, (e < 2) ? 0.50f : 0.05f, 0.0f });
+    prof.push_back(RadFileProfile{ 2, 0, 0.25f, 0.0f });
+    prof.push_back(RadFileProfile{ 2, 1, 0.01f, 0.0f });
+    prof.push_back(RadFileProfile{ 2, 2, 0.01f, 0.0f });
+    prof.push_back(RadFileProfile{ 2, 3, 0.01f, 0.0f });
+
+    Plan p;
+    CHECK_OK(run_plan(f.prog, c, &p, prof.data(), (int64_t)prof.size()));
+
+    bool draft0_vram = false, draft1_host = false, trunk_hot_vram = false;
+    for (const MoveUnit& mu : p.units) {
+        if (mu.layer == 2 && mu.expert == 0) draft0_vram = (mu.tier == Tier::VRAM);
+        if (mu.layer == 2 && mu.expert == 1) draft1_host = (mu.tier == Tier::HostPinned);
+        if (mu.layer == 0 && mu.expert == 0) trunk_hot_vram = (mu.tier == Tier::VRAM);
+    }
+    CHECK(draft0_vram);
+    CHECK(trunk_hot_vram);
+    CHECK(draft1_host);
+}
+
 RAD_TEST_MAIN()

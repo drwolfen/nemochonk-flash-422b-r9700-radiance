@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <set>
@@ -529,14 +530,60 @@ void Planner::rank_units(Plan* p, std::vector<int32_t>* order) const {
     order->clear();
     order->reserve(p->units.size());
     for (int32_t i = 0; i < (int32_t)p->units.size(); ++i) order->push_back(i);
+    const bool balanced_draft =
+        in_.config && in_.config->draft_expert_placement == "balanced" && !ssd_;
+    /* Env overrides are identical across TP ranks, preserving rank-invariance. */
+    const float default_mult =
+        (in_.program && in_.program->drafter.depth > 1) ? (float)in_.program->drafter.depth : 3.0f;
+    const float draft_mult = [&]() -> float {
+        const char* s = std::getenv("RADIANCE_DRAFT_RESIDENCY_MULT");
+        if (!s || !*s) return default_mult;
+        char* end = nullptr;
+        const float v = std::strtof(s, &end);
+        if (end == s || !std::isfinite(v) || v < 0.0f) return default_mult;
+        return v;
+    }();
+    const int64_t draft_min_slots = []() -> int64_t {
+        const char* s = std::getenv("RADIANCE_DRAFT_MIN_SLOTS");
+        if (!s || !*s) return 0;
+        char* end = nullptr;
+        const long long v = std::strtoll(s, &end, 10);
+        if (end == s || v < 0) return 0;
+        return (int64_t)v;
+    }();
+    std::vector<uint8_t> draft_pin(p->units.size(), 0);
+    if (balanced_draft && draft_min_slots > 0) {
+        std::vector<int32_t> draft_exp;
+        for (int32_t i = 0; i < (int32_t)p->units.size(); ++i) {
+            const MoveUnit& mu = p->units[(size_t)i];
+            if (mu.draft_head && mu.expert >= 0 && !mu.preplaced()) draft_exp.push_back(i);
+        }
+        std::stable_sort(draft_exp.begin(), draft_exp.end(), [&](int32_t a, int32_t b) {
+            const MoveUnit& ua = p->units[(size_t)a];
+            const MoveUnit& ub = p->units[(size_t)b];
+            if (ua.profile_share != ub.profile_share) return ua.profile_share > ub.profile_share;
+            if (ua.expert != ub.expert) return ua.expert < ub.expert;
+            return ua.layer < ub.layer;
+        });
+        const size_t pin_n = std::min<size_t>(draft_exp.size(), (size_t)draft_min_slots);
+        for (size_t k = 0; k < pin_n; ++k) draft_pin[(size_t)draft_exp[k]] = 1;
+    }
     std::stable_sort(order->begin(), order->end(), [&](int32_t a, int32_t b) {
         const MoveUnit& ua = p->units[(size_t)a];
         const MoveUnit& ub = p->units[(size_t)b];
-        /* The drafter's weights run on every draft pass of every decode step -- more often than
-         * anything the profile could rank -- so they take the pool first, before heat or the
-         * share order gets a vote. */
-        if (ua.draft_head != ub.draft_head) return ua.draft_head > ub.draft_head;
-        if (ua.profile_share != ub.profile_share) return ua.profile_share > ub.profile_share;
+        if (balanced_draft && ua.expert >= 0 && ub.expert >= 0) {
+            if (draft_pin[(size_t)a] != draft_pin[(size_t)b])
+                return draft_pin[(size_t)a] > draft_pin[(size_t)b];
+            const float sa = ua.profile_share * (ua.draft_head ? draft_mult : 1.0f);
+            const float sb = ub.profile_share * (ub.draft_head ? draft_mult : 1.0f);
+            if (sa != sb) return sa > sb;
+        } else {
+            /* The drafter's weights run on every draft pass of every decode step -- more often than
+             * anything the profile could rank -- so they take the pool first, before heat or the
+             * share order gets a vote. */
+            if (ua.draft_head != ub.draft_head) return ua.draft_head > ub.draft_head;
+            if (ua.profile_share != ub.profile_share) return ua.profile_share > ub.profile_share;
+        }
         /* Expert-major tie-break, which is the whole policy without a profile (every share is
          * 0.0). Layer-major would fill layer 0, then layer 1, and leave the layers past the
          * budget cut with nothing resident; those layers then stream most of their experts over

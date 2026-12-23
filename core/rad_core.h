@@ -1769,10 +1769,11 @@ struct Config {
     /* --expert-pin-top F: pin the hottest F of the routed experts (0 < F <= 1) by the profile's
      * share, keeping them resident: heat never demotes them. 0 is off. */
     float   expert_pin_top = 0.0f;
-    /* --draft-expert-placement auto|host. `host` pins a draft head's (MTP/DSpark) routed experts
-     * in the host pool before any strategy runs, read in place like a pooled expert, so they fit
-     * beside a trunk that already fills the card. `auto` (the default) leaves them to the
-     * strategy. */
+    /* --draft-expert-placement auto|host|balanced. `host` pins a draft head's (MTP/DSpark) routed
+     * experts in the host pool before any strategy runs, read in place like a pooled expert, so
+     * they fit beside a trunk that already fills the card. `balanced` ranks draft routed experts
+     * against trunk experts by RADIANCE_DRAFT_RESIDENCY_MULT * profile_share (optional
+     * RADIANCE_DRAFT_MIN_SLOTS floor). `auto` (the default) leaves them to the strategy. */
     std::string draft_expert_placement = "auto";
     bool    draft_expert_placement_given = false;
     /* --live: the live view (spec §16). Off by default like everything else in that section. */

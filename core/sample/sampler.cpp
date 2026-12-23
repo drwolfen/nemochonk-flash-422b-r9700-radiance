@@ -9,9 +9,158 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <unordered_set>
 
 namespace rad {
+
+namespace {
+
+bool env_bool_pair(const char* name, const char* alt, bool dflt) {
+    const char* v = std::getenv(name);
+    if (!v) v = std::getenv(alt);
+    if (!v) return dflt;
+    while (*v == ' ' || *v == '\t' || *v == '\r' || *v == '\n') ++v;
+    if (!*v) return dflt;
+    std::string s(v);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n'))
+        s.pop_back();
+    for (char& c : s) {
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    }
+    if (dflt) return !(s == "0" || s == "false");
+    return (s == "1" || s == "true");
+}
+
+int env_think_freeze_distinct() {
+    static const int val = []() {
+        const char* v = std::getenv("RADIANCE_THINK_FREEZE_DISTINCT");
+        if (!v) v = std::getenv("AFF_THINK_FREEZE_DISTINCT");
+        if (!v || !*v) return 56;
+        char* end = nullptr;
+        const long n = std::strtol(v, &end, 10);
+        if (end == v || n < 1) return 56;
+        return (int)n;
+    }();
+    return val;
+}
+
+}  /* namespace */
+
+bool sampler_dry_gen_only() {
+    static const bool on = env_bool_pair("RADIANCE_DRY_GEN_ONLY", "AFF_DRY_GEN_ONLY", false);
+    return on;
+}
+
+bool sampler_dry_reset_on_think_close() {
+    static const bool on =
+        env_bool_pair("RADIANCE_DRY_RESET_ON_THINK_CLOSE", "AFF_DRY_RESET_ON_THINK_CLOSE", true);
+    return on;
+}
+
+bool sampler_dry_skip_constrained() {
+    static const bool on =
+        env_bool_pair("RADIANCE_DRY_SKIP_CONSTRAINED", "AFF_DRY_SKIP_CONSTRAINED", false);
+    return on;
+}
+
+bool sampler_dry_skip_think() {
+    static const bool on = env_bool_pair("RADIANCE_DRY_SKIP_THINK", "AFF_DRY_SKIP_THINK", false);
+    return on;
+}
+
+bool sampler_think_freeze_enabled() {
+    static const bool on =
+        env_bool_pair("RADIANCE_THINK_FREEZE_BREAKER", "AFF_THINK_FREEZE_BREAKER", true);
+    return on;
+}
+
+float sampler_parse_think_soft_close_frac(const char* s) {
+    if (!s || !*s) return 0.0f;
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') ++s;
+    if (!*s) return 0.0f;
+    char* end = nullptr;
+    const float v = std::strtof(s, &end);
+    if (end == s || !std::isfinite(v) || v <= 0.0f) return 0.0f;
+    return v > 1.0f ? 1.0f : v;
+}
+
+float sampler_think_soft_close_frac() {
+    static const float frac = []() {
+        const char* v = std::getenv("RADIANCE_THINK_SOFT_CLOSE_FRAC");
+        if (!v) v = std::getenv("AFF_THINK_SOFT_CLOSE_FRAC");
+        return sampler_parse_think_soft_close_frac(v);
+    }();
+    return frac;
+}
+
+bool sampler_is_think_boundary_piece(std::string_view bytes) {
+    return bytes.find('\n') != std::string_view::npos;
+}
+
+bool sampler_think_freeze_tripped(const int32_t* toks, int64_t n, int distinct_max) {
+    if (!toks || n <= 0) return false;
+    const int dmax = distinct_max > 0 ? distinct_max : env_think_freeze_distinct();
+    const int64_t short_loop_window = 1024;
+    const int64_t short_loop_span = 16;
+    const int64_t short_loop_repeats = 3;
+    /* 1. Short periodic loop (period 1..16 repeating at the tail). */
+    const int64_t ln = std::min<int64_t>(n, short_loop_window);
+    const int32_t* loop_tail = toks + (n - ln);
+    if (ln >= 48) {
+        const int64_t max_per = std::min<int64_t>(short_loop_span, ln / short_loop_repeats);
+        for (int64_t per = 1; per <= max_per; ++per) {
+            const int64_t need =
+                std::max<int64_t>(per * short_loop_repeats, per <= 4 ? 24 : per * short_loop_repeats);
+            if (ln < need || (need % per) != 0) continue;
+            const int32_t* win = loop_tail + (ln - need);
+            const int32_t* pat = win + (need - per);
+            bool all_eq = true;
+            for (int64_t off = 0; off < need && all_eq; off += per) {
+                for (int64_t j = 0; j < per; ++j) {
+                    if (win[off + j] != pat[j]) { all_eq = false; break; }
+                }
+            }
+            if (all_eq) return true;
+        }
+    }
+    /* 2. Distinct token collapse over trailing 256 tokens. */
+    if (n >= 512) {
+        const int64_t wlen = std::min<int64_t>(n, 256);
+        const int32_t* w = toks + (n - wlen);
+        std::unordered_set<int32_t> uniq;
+        uniq.reserve((size_t)dmax + 8);
+        for (int64_t i = 0; i < wlen; ++i) {
+            uniq.insert(w[i]);
+            if ((int)uniq.size() > dmax) break;
+        }
+        if ((int)uniq.size() <= dmax) return true;
+    }
+    /* 3. Low lexical novelty over trailing 512 tokens. */
+    if (n >= 1024) {
+        const int64_t wlen = std::min<int64_t>(n, 512);
+        const int32_t* w = toks + (n - wlen);
+        std::unordered_set<int32_t> uniq;
+        uniq.reserve((size_t)(wlen / 2));
+        for (int64_t i = 0; i < wlen; ++i) uniq.insert(w[i]);
+        if ((float)uniq.size() / (float)wlen < 0.28f) return true;
+    }
+    return false;
+}
+
+void Sampler::attach_vocab(const VocabView* v) {
+    vocab_ = v;
+    think_boundary_.clear();
+    if (!v) return;
+    const int32_t n = v->n_tokens();
+    if (n <= 0) return;
+    think_boundary_.resize((size_t)n, 0);
+    for (int32_t id = 0; id < n; ++id) {
+        if (sampler_is_think_boundary_piece(v->token_piece(id)))
+            think_boundary_[(size_t)id] = 1;
+    }
+}
 
 /* ================================================================== grammar triggers
  *
@@ -681,6 +830,8 @@ int Sampler::begin_request(uint64_t req_id, const SamplingParams& sp, std::strin
     }
 
     st.think.start(sp.reasoning);
+    st.think_start_out = sp.reasoning.starts_open ? 0 : -1;
+    st.dry_floor = 0;
     st.gate = st.grammar && sp.grammar_lazy && sp.grammar_after_reasoning && sp.reasoning.known();
     st.span = sp.reasoning;
     st.gthink.start(sp.reasoning);
@@ -860,16 +1011,37 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
          * judged by the committed reply plus drafts 0..k-1. */
         const bool bounded = st && (sp.thinking_min_tokens > 0 || sp.thinking_budget >= 0) &&
                              sp.reasoning.known();
+        const bool track_think = st && sp.reasoning.known();
+        const bool dry_gen_only = sampler_dry_gen_only();
+        const bool dry_reset_think = sampler_dry_reset_on_think_close();
+        const bool dry_skip_constrained = sampler_dry_skip_constrained();
+        const bool dry_skip_think = sampler_dry_skip_think();
+        const bool walk_think = bounded || (dry_skip_think && track_think);
         ReasoningCount think;
-        if (bounded) {
+        if (track_think) {
             if (st->think_seen > (size_t)n_out) {
                 st->think.start(sp.reasoning);
                 st->think_seen = 0;
+                st->think_start_out = sp.reasoning.starts_open ? 0 : -1;
+                st->dry_floor = 0;
             }
-            for (; st->think_seen < (size_t)n_out; ++st->think_seen)
+            for (; st->think_seen < (size_t)n_out; ++st->think_seen) {
+                const auto prev_st = st->think.st;
                 st->think.push(sp.reasoning, r->output[st->think_seen]);
+                if (prev_st == ReasoningCount::Lead && st->think.st == ReasoningCount::Think) {
+                    st->think_start_out = (int64_t)st->think_seen + 1;
+                } else if (prev_st == ReasoningCount::Think &&
+                           st->think.st == ReasoningCount::Done && dry_reset_think) {
+                    st->dry_floor = n_prompt + (int64_t)st->think_seen + 1;
+                }
+            }
             think = st->think;
         }
+        const bool think_frozen =
+            track_think && think.inside() && st->think_start_out >= 0 &&
+            n_out > st->think_start_out && sampler_think_freeze_enabled() &&
+            sampler_think_freeze_tripped(r->output.data() + st->think_start_out,
+                                         n_out - st->think_start_out);
         const ReasoningCount think0 = think;
         /* --draft-verify block: the chain rows bound from round 1 on, consecutively, are one block
          * (abi/rad_spechub.h); each carries the block's length in `blk` so the verify's round-1
@@ -911,10 +1083,10 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
                     row_dead = gr->accept_token(anc[t]) < 0;
                 }
             }
-            if (bounded && tpar) {
+            if (walk_think && tpar) {
                 think = think0;
                 for (int32_t t = 0; t < dk; ++t) think.push(sp.reasoning, anc[t]);
-            } else if (bounded && k > 0) {
+            } else if (walk_think && k > 0) {
                 think.push(sp.reasoning, r->draft[k - 1]);
             }
             const int64_t row = n_seq_++;
@@ -1047,7 +1219,13 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
              * plane, so hist_off stays 0. The n-gram ban's own window is `ngram_window`, applied to
              * this span, so the reference's update order holds at a verify: position k sees the
              * drafts before it, as the processor would after emitting them. */
-            if (pen || dry || ngram) {
+            const bool constrained_row = gr && !dead && !row_dead && gr->constrains();
+            const bool clean_constrained = constrained_row && dry_skip_constrained;
+            const bool skip_dry_think = dry_skip_think && track_think && think.inside();
+            const bool row_pen = pen && !clean_constrained;
+            const bool row_dry = dry && !clean_constrained && !skip_dry_think;
+
+            if (row_pen || row_dry || ngram) {
                 const int64_t len  = n_total + dk;
                 const int64_t take = std::min<int64_t>(len, cfg_.max_hist);
                 int32_t* h = hist_stage_ + row * cfg_.max_hist;
@@ -1071,14 +1249,29 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
                     seg(anc, n_total, len);
                 }
                 p.hist_len = (int32_t)take;
-                if (pen) p.flags |= RAD_SP_PENALTY;
-                if (dry && stage_dry(p, h, take, brk, row)) p.flags |= RAD_SP_DRY;
+                if (row_pen) p.flags |= RAD_SP_PENALTY;
+                if (row_dry) {
+                    const int64_t dry_floor =
+                        std::max<int64_t>(dry_gen_only ? n_prompt : 0, st ? st->dry_floor : 0);
+                    if (dry_floor > 0) {
+                        const int64_t avail_dry = std::max<int64_t>(0, len - dry_floor);
+                        if (avail_dry > 0) {
+                            const int64_t eff = p.dry_penalty_last_n > 0
+                                ? std::min<int64_t>(p.dry_penalty_last_n, avail_dry)
+                                : avail_dry;
+                            p.dry_penalty_last_n = (int32_t)std::min<int64_t>(eff, take);
+                            if (stage_dry(p, h, take, brk, row)) p.flags |= RAD_SP_DRY;
+                        }
+                    } else if (stage_dry(p, h, take, brk, row)) {
+                        p.flags |= RAD_SP_DRY;
+                    }
+                }
                 /* A row whose history is shorter than its n-gram has nothing to ban (the reference
                  * skips it too), so the op is issued only when some row has a full n-gram. */
                 if (ngram && take >= sp.ngram_ban_n) any_ngram_ = true;
             }
 
-            if (gr && !dead && !row_dead && gr->constrains()) {
+            if (constrained_row) {
                 uint32_t* dst = mask_stage_ + row * mask_words_;
                 int s;
                 /* Mask cost, reported at Debug per 256 masks (mean and worst). It runs on the
@@ -1146,6 +1339,16 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
             }
             if (pushed) RAD_TRY(gr->rollback());   /* back to the committed state for the next row */
 
+            const int32_t prev_tok =
+                k == 0 ? (n_out > 0 ? r->output[(size_t)(n_out - 1)] : -1)
+                       : (tpar ? (dk > 0 ? anc[dk - 1] : -1) : r->draft[k - 1]);
+            const float soft_frac = sampler_think_soft_close_frac();
+            const bool soft_close =
+                bounded && think.inside() && soft_frac > 0.0f && sp.thinking_budget > 0 &&
+                think.body >= sp.thinking_min_tokens &&
+                think.body >= (int64_t)((double)sp.thinking_budget * (double)soft_frac) &&
+                prev_tok >= 0 && (size_t)prev_tok < think_boundary_.size() &&
+                think_boundary_[(size_t)prev_tok] != 0;
             if (bounded && think.inside()) {
                 if (think.body < sp.thinking_min_tokens) {
                     if (sp.reasoning.n_close <= 1) {
@@ -1155,9 +1358,12 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
                         if (sp.reasoning.close_alt_last >= 0)
                             suppress_token(p, row, sp.reasoning.close_alt_last);
                     }
-                } else if (sp.thinking_budget >= 0 && think.body >= sp.thinking_budget) {
+                } else if ((sp.thinking_budget >= 0 && think.body >= sp.thinking_budget) ||
+                           soft_close || think_frozen) {
                     force_close(p, row, think.next_close(sp.reasoning));
                 }
+            } else if (think_frozen && think.inside() && think.body >= sp.thinking_min_tokens) {
+                force_close(p, row, think.next_close(sp.reasoning));
             }
             if (!sp.suppress_tokens.empty()) suppress(p, row, sp.suppress_tokens);
 

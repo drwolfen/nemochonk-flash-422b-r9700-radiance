@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <set>
@@ -4910,6 +4911,66 @@ void ReplyStream::feed(std::string_view bytes, std::vector<ReplyEvent>* out) {
     m.out = nullptr;
 }
 
+namespace {
+
+bool recover_unclosed_think_json_enabled() {
+    static const bool on = []() {
+        const char* v = std::getenv("RADIANCE_RECOVER_UNCLOSED_THINK_JSON");
+        if (!v) return false;
+        while (*v == ' ' || *v == '\t' || *v == '\r' || *v == '\n') ++v;
+        std::string s(v);
+        while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n'))
+            s.pop_back();
+        for (char& c : s) {
+            if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        }
+        return s == "1" || s == "true";
+    }();
+    return on;
+}
+
+}  /* namespace */
+
+bool is_balanced_json_object(std::string_view bytes) {
+    while (!bytes.empty() && is_blank((unsigned char)bytes.front())) bytes.remove_prefix(1);
+    while (!bytes.empty() && is_blank((unsigned char)bytes.back())) bytes.remove_suffix(1);
+    if (bytes.size() < 2 || bytes.front() != '{' || bytes.back() != '}') return false;
+    int depth = 0;
+    bool in_str = false;
+    bool esc = false;
+    for (size_t i = 0; i < bytes.size(); ++i) {
+        const char c = bytes[i];
+        if (in_str) {
+            if (esc) {
+                esc = false;
+            } else if (c == '\\') {
+                esc = true;
+            } else if (c == '"') {
+                in_str = false;
+            }
+            continue;
+        }
+        if (c == '"') {
+            in_str = true;
+        } else if (c == '{') {
+            ++depth;
+        } else if (c == '}') {
+            --depth;
+            if (depth < 0 || (depth == 0 && i + 1 != bytes.size())) return false;
+        }
+    }
+    return !in_str && depth == 0;
+}
+
+void ReplyStream::promote_unclosed_think_json() {
+    Impl& m = *impl_;
+    if (m.msg.content.empty() && m.msg.calls.empty() && !m.msg.reasoning.empty() &&
+        is_balanced_json_object(m.msg.reasoning)) {
+        std::swap(m.msg.content, m.msg.reasoning);
+        m.strict = false;
+    }
+}
+
 void ReplyStream::finish(std::vector<ReplyEvent>* out) {
     Impl& m = *impl_;
     if (m.finished) return;
@@ -4923,6 +4984,8 @@ void ReplyStream::finish(std::vector<ReplyEvent>* out) {
         if (m.fr_on) m.frame_finish();
         m.finish_all();
     }
+    if (!out && m.sent_r == 0 && m.sent_c == 0 && recover_unclosed_think_json_enabled())
+        promote_unclosed_think_json();
     m.finished = true;
     m.out = nullptr;
 }

@@ -191,6 +191,8 @@ public:
     void feed(std::string_view bytes, std::vector<ReplyEvent>* out);
     /* The reply is complete. Whatever was held is resolved and emitted. Idempotent. */
     void finish(std::vector<ReplyEvent>* out);
+    /* Promotes a standalone balanced JSON object stranded inside unclosed reasoning to content. */
+    void promote_unclosed_think_json();
 
     const ReplyMessage& message() const;
     /* After finish(): the content with the last call read as text. If the reply ended inside an
@@ -213,6 +215,9 @@ private:
     ReplyStream();
     std::unique_ptr<Impl> impl_;
 };
+
+/* True when trimmed bytes form a single complete JSON object (`{...}`). */
+bool is_balanced_json_object(std::string_view bytes);
 
 /* Parse a complete reply in one call. */
 ReplyMessage reply_parse(const ReplyParser& p, std::string_view text, bool* strict = nullptr);

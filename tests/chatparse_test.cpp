@@ -4780,4 +4780,40 @@ TEST(leading_newline_json_values_stream_byte_by_byte) {
     }
 }
 
+TEST(pass3_recover_unclosed_think_json_promotes_only_balanced_objects) {
+    CHECK(is_balanced_json_object(" {\"analysis\": \"a \\\"}\\\"\", \"commands\": []} "));
+    CHECK(!is_balanced_json_object("thinking first {\"a\": 1}"));
+    CHECK(!is_balanced_json_object("{\"a\": 1} {\"b\": 2}"));
+    CHECK(!is_balanced_json_object("{\"a\": 1"));
+
+    ChatFormat f;
+    f.name = "think_test";
+    f.reasoning_open = "<think>";
+    f.reasoning_close = "</think>";
+    f.reasoning_in_prompt = ChatThink::FromPrompt;
+    std::shared_ptr<const ReplyFormat> rf;
+    std::string why;
+    CHECK_OK(ReplyFormat::compile(f, &rf, &why));
+    ReplyOptions ro;
+    ro.generation_prompt = "<think>";
+    ro.extract_reasoning = true;
+    std::shared_ptr<const ReplyParser> rp;
+    CHECK_OK(ReplyParser::create(rf, ro, &rp, &why));
+
+    auto st = rp->open();
+    st->feed("{\"analysis\":\"ok\",\"commands\":[],\"task_complete\":false}", nullptr);
+    st->finish(nullptr);
+    st->promote_unclosed_think_json();
+    CHECK(!st->message().content.empty());
+    CHECK(st->message().reasoning.empty());
+    CHECK(!st->strict());
+
+    auto prose = rp->open();
+    prose->feed("pure chain of thought without json", nullptr);
+    prose->finish(nullptr);
+    prose->promote_unclosed_think_json();
+    CHECK(prose->message().content.empty());
+    CHECK_EQ(prose->message().reasoning, std::string("pure chain of thought without json"));
+}
+
 RAD_TEST_MAIN()

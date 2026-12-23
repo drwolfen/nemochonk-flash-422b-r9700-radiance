@@ -2071,7 +2071,8 @@ int Engine::load_weights() {
     RelayoutPool pool(staged);
     const unsigned hw = std::thread::hardware_concurrency();
     /* Started even with nothing staged: the same workers fill host pool slots. */
-    const int workers = (int)std::max(2u, std::min(16u, hw > 2 ? hw - 2 : 2u));
+    const unsigned cap = hw >= 48u ? 32u : 16u;
+    const int workers = (int)std::max(2u, std::min(cap, hw > 2 ? hw - 2 : 2u));
     pool.start(workers, 4ll << 30);
     const auto rt0 = std::chrono::steady_clock::now();
     int sw_st = RAD_OK;
@@ -2268,7 +2269,8 @@ int Engine::refill_weights(const std::vector<PageSpan>& spans, const char* what,
     }
     RelayoutPool pool(staged);
     const unsigned hw = std::thread::hardware_concurrency();
-    const int workers = (int)std::max(2u, std::min(16u, hw > 2 ? hw - 2 : 2u));
+    const unsigned cap = hw >= 48u ? 32u : 16u;
+    const int workers = (int)std::max(2u, std::min(cap, hw > 2 ? hw - 2 : 2u));
     pool.start(workers, kRefillStaging, host_only);
     int64_t read_bytes = 0;
     int sw_st = sweep_container(file_.get(), runs, devices, &pool, &read_bytes,

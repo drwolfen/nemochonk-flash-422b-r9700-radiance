@@ -3982,4 +3982,32 @@ TEST(host_ref_handles_nan_logits_without_ub) {
     CHECK_EQ(host_pick(s4, 1, 0), 3);
 }
 
+TEST(pass3_think_freeze_and_soft_close_helpers) {
+    CHECK_NEAR(sampler_parse_think_soft_close_frac(nullptr), 0.0f, 1e-6f);
+    CHECK_NEAR(sampler_parse_think_soft_close_frac("0.75"), 0.75f, 1e-6f);
+    CHECK_NEAR(sampler_parse_think_soft_close_frac("1.5"), 1.0f, 1e-6f);
+    CHECK_NEAR(sampler_parse_think_soft_close_frac("-0.2"), 0.0f, 1e-6f);
+    CHECK_NEAR(sampler_parse_think_soft_close_frac("nan"), 0.0f, 1e-6f);
+
+    CHECK(sampler_is_think_boundary_piece("\n"));
+    CHECK(sampler_is_think_boundary_piece(".\n"));
+    CHECK(!sampler_is_think_boundary_piece("3.14"));
+    CHECK(!sampler_is_think_boundary_piece("therefore "));
+
+    /* 1. Short periodic loop (period 3 repeated >= 3x over >= 48 tokens). */
+    std::vector<int32_t> loop;
+    for (int i = 0; i < 60; ++i) loop.push_back(i % 3);
+    CHECK(sampler_think_freeze_tripped(loop.data(), (int64_t)loop.size()));
+
+    /* 2. Distinct token collapse (<= 56 unique over trailing 256 when len >= 512). */
+    std::vector<int32_t> collapse;
+    for (int i = 0; i < 520; ++i) collapse.push_back(100 + (i * 7) % 32);
+    CHECK(sampler_think_freeze_tripped(collapse.data(), (int64_t)collapse.size(), 56));
+
+    /* 3. Healthy diverse trace must NOT trip. */
+    std::vector<int32_t> healthy;
+    for (int i = 0; i < 1200; ++i) healthy.push_back(1000 + i);
+    CHECK(!sampler_think_freeze_tripped(healthy.data(), (int64_t)healthy.size(), 56));
+}
+
 RAD_TEST_MAIN()

@@ -12980,7 +12980,7 @@ TEST(async_prefill_flush_clear_and_zero_step_allocs) {
     CHECK_EQ(g_allocs, 0l);
     CHECK_EQ(n_ret, 1);
     CHECK(retired[0] == static_cast<RadEvent>(&ev0));
-    CHECK(f.sch.observed_metrics().prefill_tps > 0.0f);
+    CHECK_EQ(f.sch.observed_metrics().prefill_tps > 0.0f, true);
 
     /* clear_tps_pending() drops handles without querying them (used before event teardown). */
     f.step_commit();
@@ -12990,4 +12990,82 @@ TEST(async_prefill_flush_clear_and_zero_step_allocs) {
     (void)f.sch.observed_metrics();
     CHECK_EQ(ev1.queries, queries_before);
     CHECK_EQ(f.sch.take_retired_tps_events(retired, 4), 0);
+}
+
+TEST(pass3_draft_ctx_buckets_and_step_cost_recovery_and_suffix_gate) {
+    /* 4 context-length EMA draft buckets. */
+    CHECK_EQ(DraftController::ctx_bucket(0), 0);
+    CHECK_EQ(DraftController::ctx_bucket(8191), 0);
+    CHECK_EQ(DraftController::ctx_bucket(8192), 1);
+    CHECK_EQ(DraftController::ctx_bucket(32768), 2);
+    CHECK_EQ(DraftController::ctx_bucket(131072), 3);
+
+    DraftController dc = adaptive_controller(4);
+    DraftAdapt short_s = estimate(dc, 0.90, 0.90);
+    short_s.n[0] = 32;
+    DraftAdapt long_s = estimate(dc, 0.45, 0.30);
+    long_s.n[0] = 32;
+    for (int i = 0; i < 4; ++i) {
+        dc.adapt_retire_ctx(short_s, 1024);
+        dc.adapt_retire_ctx(long_s, 65536);
+    }
+    CHECK_EQ(dc.bucket_samples(0), (int64_t)4);
+    CHECK_EQ(dc.bucket_samples(2), (int64_t)4);
+    CHECK(dc.prior_at_ctx(0, 2048) > dc.prior_at_ctx(0, 80000) + 0.3);
+
+    /* StepCost v2 recovery, neighbor rescaling, stale wide-q +35ms ceiling, quad prior. */
+    StepCost sc(0.12);
+    sc.sample_with_options(10, 200.0, true, true);
+    sc.sample_with_options(4, 100.0, true, true);
+    for (int i = 0; i < 4; ++i) sc.sample_with_options(5, 100.0, true, true);
+    for (int i = 0; i < 16; ++i) sc.sample_with_options(4, 20.0, true, true);
+    CHECK(sc.cost(5) < 60.0);
+    const double ceil_ms = sc.cost(4) * (1.0 + 0.12 * 9.0) / (1.0 + 0.12 * 3.0) + 35.0;
+    CHECK(sc.cost(10) <= ceil_ms + 1e-9);
+
+    StepCost qp(0.12);
+    qp.set_quad_prior(true);
+    CHECK_NEAR(qp.cost(1), 1.0, 1e-12);
+    CHECK_NEAR(qp.cost(6), 1.0 + 0.08 * 5.0 + 0.006 * 25.0, 1e-12);
+
+    /* SuffixGate v2 exponential cooldown & proven verbatim relock. */
+    SuffixGate g;
+    g.v2 = true;
+    CHECK(g.should_preempt(8, 4, 6.0f, 4, 1.5f, true, 1.8f, 25.0f, 32.0f, 1.0f));
+    g.observe(8, 0);
+    CHECK(g.last_rejected);
+    CHECK_EQ((int)g.miss_streak, 1);
+    CHECK_EQ((int)g.cooldown, 2);
+    CHECK(!g.should_preempt(8, 5, 6.0f, 4, 1.5f, true, 1.8f, 25.0f, 32.0f, 1.0f));
+    g.observe(8, 1);
+    CHECK_EQ((int)g.cooldown, 4);
+    g.observe(10, 8);
+    g.observe(10, 9);
+    g.observe(8, 0);
+    CHECK(g.cooldown > 0);
+    g.observe_head();
+    CHECK(g.should_preempt(12, 12, 10.0f, 4, 1.5f, true, 1.8f, 25.0f, 32.0f, 1.0f));
+    CHECK_EQ((int)g.cooldown, 0);
+
+    /* DigitVocabTable + stride-1 arithmetic progression predictor. */
+    const int32_t digits[10] = { 100, 101, 102, 103, 104, 105, 106, 107, 108, 109 };
+    const DigitVocabTable dt = DigitVocabTable::from_digits(digits);
+    const std::vector<int32_t> seqv = { 10, 100, 11, 10, 101, 11, 10, 102, 11 };
+    TokenSeq tsq;
+    tsq.a = seqv.data();
+    tsq.na = (int64_t)seqv.size();
+    int32_t out[8] = {};
+    const SuffixIndex::Out po = SuffixIndex::propose_stride1_progression(tsq, &dt, 4, 3, out);
+    CHECK_EQ(po.n, 3);
+    CHECK_EQ(out[0], 10);
+    CHECK_EQ(out[1], 103);
+    CHECK_EQ(out[2], 11);
+
+    /* Stops at digit '9' instead of overflowing into non-digit tokens. */
+    const std::vector<int32_t> seq9 = { 10, 107, 11, 10, 108, 11, 10, 109, 11 };
+    TokenSeq tsq9;
+    tsq9.a = seq9.data();
+    tsq9.na = (int64_t)seq9.size();
+    const SuffixIndex::Out p9 = SuffixIndex::propose_stride1_progression(tsq9, &dt, 4, 3, out);
+    CHECK_EQ(p9.n, 0);
 }

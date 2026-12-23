@@ -1119,8 +1119,11 @@ void ct_worker(CtState& x, int id) {
             tl_q.resize(kCtMaxFf);
         }
 
-        const bool fuse_ab = is_mx && x.fuse_ab_mode != 0 && kGuChunk == 32 &&
-                             (x.wq[0] % 32 == 0) && (x.wq[1] % 32 == 0);
+        /* Unfused at decode (rows <= 16) avoids per-block register pressure and matches Pass 2
+         * A/B (+0.96 tok/s); fuse Phase A+B on medium prefill batches with >= 4 items/thread. */
+        const bool fuse_ab_auto = (x.rows > 16) && (x.n_items[0] >= 4 * n_thr);
+        const bool fuse_ab = is_mx && kGuChunk == 32 && (x.wq[0] % 32 == 0) && (x.wq[1] % 32 == 0) &&
+                             (x.fuse_ab_mode > 0 || (x.fuse_ab_mode < 0 && fuse_ab_auto));
 
         /* Phase A: gate_up / w1, items of kGuChunk weight rows of one job. */
         if (is_mx) {
@@ -2023,12 +2026,16 @@ int Ctx::ct_post(const RadCpuTail* d) {
                      !eoff ? "eoff" : !sorted ? "sorted" : !aq ? "aq" : "as");
         return 0;
     }
+    static const int prefill_cap = env_int("RADIANCE_CPU_TAIL_PREFILL_CAP", 0);
+    int eff_cap = x.cap;
+    if (d->rows > 16 && prefill_cap > 0)
+        eff_cap = std::min(eff_cap, std::min(prefill_cap, kCtMaxJobs));
     const int64_t n_as = d->n_embd / d->a_group;
     if (rad_ct_post_launch(eoff, sorted, inv, (int)(d->rows * d->top_k), (int)d->n_reg,
                            (void* const*)(x.maps + (size_t)d->layer * kCtMaxNe * 4), x.pools,
                            (const int8_t*)(aq + d->r0 * d->n_embd),
                            (const float*)(as + d->r0 * n_as * 4), (int)d->rows, (int)d->n_embd,
-                           (int)n_as, (int)d->top_k, x.cap, x.check, x.box, x.done, x.ctl, d->layer,
+                           (int)n_as, (int)d->top_k, eff_cap, x.check, x.box, x.done, x.ctl, d->layer,
                            (int)d->wq[0], (int)d->wq[1], (int)d->wmax, (int)d->fmt,
                            d->relu2_limit, (int)d->relu2_round, (int)d->ue8m0,
                            (void*)cur_stream()))

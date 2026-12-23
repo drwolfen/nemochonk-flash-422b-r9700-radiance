@@ -1796,10 +1796,11 @@ const std::vector<ConfigOpt>& config_opts() {
                 "where a draft head's (MTP/DSpark) routed experts live.\n"
                 "                                    `host` pins them in the host pool before any strategy runs, read in\n"
                 "                                    place like a pooled expert: the drafter's experts fit beside a trunk\n"
-                "                                    that already fills the card, instead of the strategy having to make\n"
-                "                                    room on the card. `auto` (the default) leaves them to the strategy",
-                &Config::draft_expert_placement, { "auto", "host" },
-                "auto or host", &Config::draft_expert_placement_given),
+                "                                    that already fills the card. `balanced` lets draft routed experts compete\n"
+                "                                    against trunk experts by RADIANCE_DRAFT_RESIDENCY_MULT * profile_share.\n"
+                "                                    `auto` (the default) leaves them to the strategy",
+                &Config::draft_expert_placement, { "auto", "host", "balanced" },
+                "auto, host, or balanced", &Config::draft_expert_placement_given),
         opt_flag("--live",
                 "the live view: cards, throughput, draft acceptance, the expert plane.\n"
                 "                                    Redirected it prints one greppable key=value line instead",
