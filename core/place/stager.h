@@ -131,6 +131,7 @@ public:
     void forget_ring();
 
     bool    enabled() const { return !layers_.empty(); }
+    bool    has_ring() const { return want_ != nullptr; }
     int64_t ring_bytes() const { return ring_; }
     /* The smallest pass, in tokens, the stager arms for; smaller steps read pooled experts in
      * place. The scheduler keeps a held-back prefill chunk at or above it
