@@ -319,12 +319,23 @@ void HeatEngine::set_tier(int32_t unit, Tier t) {
         if (c >= 0 && was != t && (was == Tier::VRAM || t == Tier::VRAM)) {
             const int32_t delta = t == Tier::VRAM ? 1 : -1;
             const size_t idx = (size_t)c * (size_t)n_layer_ + (size_t)l;
+            const float frac = params_.layer_floor_frac;
+            const int32_t active = cls_active_layers_[(size_t)c];
+            const int32_t old_total = cls_total_res_[(size_t)c];
             cls_layer_res_[idx] += delta;
             if (busy_[(size_t)unit]) cls_layer_busy_res_[idx] += delta;
-            cls_total_res_[(size_t)c] += delta;
-            /* Changing a class's total shifts the per-layer floor across all layers. */
-            if (params_.layer_floor_frac > 0.0f && cls_active_layers_[(size_t)c] >= 2)
-                std::fill(end_ok_.begin(), end_ok_.end(), 0u);
+            const int32_t new_total = old_total + delta;
+            cls_total_res_[(size_t)c] = new_total;
+            /* Only invalidate layers holding units of this class when the integer floor moves. */
+            if (frac > 0.0f && active >= 2) {
+                const int32_t old_floor = (int32_t)((float)old_total * frac / (float)active);
+                const int32_t new_floor = (int32_t)((float)new_total * frac / (float)active);
+                if (old_floor != new_floor) {
+                    for (int32_t l2 = 0; l2 < nl; ++l2)
+                        if (cls_layer_res_[(size_t)c * (size_t)nl + (size_t)l2] > 0)
+                            end_ok_[(size_t)l2] = 0u;
+                }
+            }
         }
     }
     tier_[(size_t)unit] = t;

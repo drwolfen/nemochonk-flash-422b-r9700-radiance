@@ -19,6 +19,23 @@
 
 namespace rad {
 
+namespace {
+bool mover_defer_busy() {
+    static const bool on = [] {
+        const char* s = std::getenv("RADIANCE_MOVER_DEFER_BUSY");
+        return !(s && *s && std::atoi(s) == 0);
+    }();
+    return on;
+}
+thread_local bool g_mover_defer_ok = false;
+thread_local bool g_dma_busy_deferred = false;
+struct DeferGuard {
+    bool prev;
+    explicit DeferGuard(bool v) : prev(g_mover_defer_ok) { g_mover_defer_ok = v; }
+    ~DeferGuard() { g_mover_defer_ok = prev; }
+};
+}  // namespace
+
 /* ------------------------------------------------------------------ the file tier */
 int FileTier::open(const std::string& path) {
     /* No RAD_DIO_ALLOW_BUFFERED: a silent buffered fallback would make the tier a page-cache pump
@@ -2397,6 +2414,12 @@ int Mover::promote_to(int32_t unit, int64_t slot) {
 
 int Mover::fill(size_t klass, int64_t room, HeatEngine* heat) {
     if (room <= 0) return RAD_OK;
+    if (mover_dma_ && mover_defer_busy()) {
+        const int64_t pending_dma = rad_xp_behind(device_) + (int64_t)move_segs_.size();
+        const int64_t dma_room = std::max<int64_t>(0, kDmaBehindMax - kWtabPatch - pending_dma);
+        if (room > dma_room) room = dma_room;
+        if (room <= 0) return RAD_OK;
+    }
     struct Cand { float h; int32_t layer; int32_t unit; };
     std::vector<Cand> cand;
     for (int32_t u = 0; u < (int32_t)unit_.size(); ++u) {
@@ -3147,6 +3170,7 @@ int Mover::balance(HeatEngine* heat) {
         RAD_TRY(fill(c, room, heat));
         if (room > 0) touched = true;
     }
+    DeferGuard defer_ok(true);
     if (!touched) return flush_moves();
     count_flex();
     return flush_moves();
@@ -3174,7 +3198,15 @@ int Mover::reclaim(int lender, int64_t amount, HeatEngine* heat) {
     }
     /* No copy may still be writing a slot: drain the mover's stream, then retire to publish
      * promotions that landed in slots about to be taken back. */
-    RAD_TRY(flush_moves());
+    if (mover_dma_ && !move_segs_.empty() &&
+        rad_xp_behind(device_) + (int64_t)move_segs_.size() > kDmaBehindMax) {
+        RAD_TRY(dma_wait_on_stream());
+        RAD_TRY(rad_stream_sync(compute_));
+    }
+    {
+        DeferGuard force(false);
+        RAD_TRY(flush_moves());
+    }
     RAD_TRY(dma_wait_on_stream());
     RAD_TRY(sync_transfers());
     RAD_TRY(retire(heat));
@@ -3329,7 +3361,15 @@ int Mover::reclaim(int lender, int64_t amount, HeatEngine* heat) {
 int Mover::drop_slab(HeatEngine* heat, std::vector<std::pair<const void*, int64_t>>* free_ranges) {
     if (pools_.empty()) return RAD_OK;
     if (!compute_ || !mover_) return RAD_OK;   /* nothing ever moved: the slab is as loaded */
-    RAD_TRY(flush_moves());
+    if (mover_dma_ && !move_segs_.empty() &&
+        rad_xp_behind(device_) + (int64_t)move_segs_.size() > kDmaBehindMax) {
+        RAD_TRY(dma_wait_on_stream());
+        RAD_TRY(rad_stream_sync(compute_));
+    }
+    {
+        DeferGuard force(false);
+        RAD_TRY(flush_moves());
+    }
     RAD_TRY(dma_wait_on_stream());
     RAD_TRY(sync_transfers());
     RAD_TRY(retire(heat));
@@ -3461,7 +3501,31 @@ int Mover::flush_moves() {
             if (xr != RAD_E_UNSUPPORTED) RAD_TRY(xr);
             else RAD_TRY(wait_stage(compute_));
         }
-        const int dr = dma_copy(move_segs_.data(), move_recs_.data(), (int)move_segs_.size());
+        const int n = (int)move_segs_.size();
+        if (g_mover_defer_ok && mover_defer_busy()) {
+            int at = 0;
+            while (at < n) {
+                const int k = std::min(n - at, kWtabPatch);
+                int words = 0;
+                const int took = dma_batch(move_segs_.data() + at, move_recs_.data() + at, k, &words);
+                if (took == 0 && words == 0 && g_dma_busy_deferred) break;
+                for (int i = took; i < k; ++i) {
+                    const RadCopySeg& c = move_segs_[(size_t)(at + i)];
+                    RadEvent ev = moves_[(size_t)move_recs_[(size_t)(at + i)]].ev;
+                    if (rad_memcpy_async(c.dst, c.src, c.bytes, compute_) < 0 ||
+                        (i < words ? rad_event_dma_complete(ev, compute_) : rad_event_record(ev, compute_)) < 0)
+                        fatal("mover: a copy the DMA engine did not take could not go to the compute stream "
+                              "either (%s); exiting for restart", rad_dev_last_error());
+                }
+                at += k;
+            }
+            if (at > 0) {
+                move_segs_.erase(move_segs_.begin(), move_segs_.begin() + at);
+                move_recs_.erase(move_recs_.begin(), move_recs_.begin() + at);
+            }
+            return RAD_OK;
+        }
+        const int dr = dma_copy(move_segs_.data(), move_recs_.data(), n);
         move_segs_.clear();
         move_recs_.clear();
         return dr;
@@ -3524,6 +3588,7 @@ int Mover::dma_copy(const RadCopySeg* segs, const int32_t* recs, int n) {
  * (rad_event_dma_complete). */
 int Mover::dma_batch(const RadCopySeg* segs, const int32_t* recs, int k, int* words) {
     *words = 0;
+    g_dma_busy_deferred = false;
     static std::atomic<bool> said{false};
     auto refuse = [&](const char* why) {
         if (!said.exchange(true))
@@ -3531,6 +3596,10 @@ int Mover::dma_batch(const RadCopySeg* segs, const int32_t* recs, int k, int* wo
     };
     /* Before anything is armed: the soft limit (kDmaBehindMax). */
     if (rad_xp_behind(device_) + k > kDmaBehindMax) {
+        if (g_mover_defer_ok && mover_defer_busy()) {
+            g_dma_busy_deferred = true;
+            return 0;
+        }
         refuse("the DMA queue is too far behind");
         return 0;
     }

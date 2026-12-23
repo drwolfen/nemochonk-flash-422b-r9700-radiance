@@ -912,6 +912,7 @@ int64_t dev_page_fill_host(int owner, int64_t max_bytes);
 /* Bytes backed by every VMem in the process, for Engine::start's receipt. VMem commits bypass the
  * rad_dev_alloc ledger, so without this the engine's accounting would miss the elastic pools. */
 int64_t rad_dev_vmem_committed(void);
+std::string rad_dev_foreign_holders(int ord);
 
 /* Write and close any buffered RADIANCE_AQL_STAMP timing rows -- the same work that backend's
  * atexit handler does. std::_Exit() skips atexit handlers, so a process exiting that way calls

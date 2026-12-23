@@ -67,6 +67,7 @@
 #include <map>
 #include <mutex>
 #include <new>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -1961,6 +1962,30 @@ int host_wait(hsa_signal_t sig) {
                 nanosleep(&ts, nullptr);
             }
             return RAD_OK;
+        }
+        static const int64_t spin_us = []() -> int64_t {
+            const char* e = std::getenv("RADIANCE_HOST_WAIT_SPIN_US");
+            if (!e || !*e) return 150;
+            char* end = nullptr;
+            const long v = std::strtol(e, &end, 10);
+            if (*end != '\0' || v <= 0) return 0;
+            return std::min<int64_t>(v, 5000);
+        }();
+        if (spin_us > 0) {
+            const auto t0 = std::chrono::steady_clock::now();
+            int iter = 0;
+            while (hsa_signal_load_scacquire(sig) != 0) {
+                if (G().faulted.load(std::memory_order_acquire)) return RAD_E_DEVICE;
+#if defined(__x86_64__) || defined(_M_X64)
+                _mm_pause();
+#endif
+                if ((++iter & 63) == 0) {
+                    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
+                                        std::chrono::steady_clock::now() - t0).count();
+                    if (us >= spin_us) break;
+                }
+            }
+            if (hsa_signal_load_scacquire(sig) == 0) return RAD_OK;
         }
         Stall st("a synchronisation");
         kfd_event_data ev[2] = {};
@@ -5592,6 +5617,79 @@ bool pinned_host_numa_bind() {
     return false;
 }
 
+int online_numa_nodes() {
+    static const int count = [] {
+        int n = 0;
+        for (int i = 0; i < 64; ++i) {
+            char path[128];
+            std::snprintf(path, sizeof path, "/sys/devices/system/node/node%d/cpulist", i);
+            std::ifstream f(path);
+            std::string s;
+            if (!std::getline(f, s) || s.empty()) break;
+            ++n;
+        }
+        return n > 0 ? n : 1;
+    }();
+    return count;
+}
+
+void pin_thread_to_numa(int node) {
+    if (node < 0) return;
+    char path[128];
+    std::snprintf(path, sizeof path, "/sys/devices/system/node/node%d/cpulist", node);
+    std::ifstream f(path);
+    std::string s;
+    if (!std::getline(f, s) || s.empty()) return;
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    int nset = 0;
+    size_t i = 0;
+    while (i < s.size()) {
+        while (i < s.size() && (s[i] == ',' || s[i] == ' ' || s[i] == '\n')) ++i;
+        if (i >= s.size() || s[i] < '0' || s[i] > '9') break;
+        long lo = 0;
+        while (i < s.size() && s[i] >= '0' && s[i] <= '9') lo = lo * 10 + (s[i++] - '0');
+        long hi = lo;
+        if (i < s.size() && s[i] == '-') {
+            ++i;
+            hi = 0;
+            while (i < s.size() && s[i] >= '0' && s[i] <= '9') hi = hi * 10 + (s[i++] - '0');
+        }
+        for (long c = lo; c <= hi && c < CPU_SETSIZE; ++c) { CPU_SET((int)c, &set); ++nset; }
+    }
+    if (nset > 0) (void)::pthread_setaffinity_np(::pthread_self(), sizeof set, &set);
+}
+
+/* Per-rank dual-NUMA host pool selection: when RADIANCE_DUAL_NUMA_POOL=1 (or auto-enabled with
+ * RADIANCE_CPU_TAIL=1 on a multi-NUMA host with >=2 cards), large host pools (>= 1 GiB) split
+ * across NUMA nodes by active device ordinal (rank 0 -> node 0, rank 1 -> node 1), doubling
+ * CPU-TAIL DDR4 bandwidth and eliminating single-node pressure. Small allocations (< 1 GiB) keep
+ * the default PCIe-local NUMA node. */
+int pinned_host_numa_node_for(int64_t bytes) {
+    static const int dual_mode = [] {
+        if (const char* e = std::getenv("RADIANCE_DUAL_NUMA_POOL")) {
+            if (*e == '0') return 0;
+            if (*e == '1') return 1;
+        }
+        if (const char* ct = std::getenv("RADIANCE_CPU_TAIL"); ct && std::atoi(ct) > 0) return 1;
+        return 0;
+    }();
+    const int n_nodes = online_numa_nodes();
+    if (dual_mode && n_nodes >= 2 && bytes >= ((int64_t)1 << 30)) {
+        int dev = 0;
+        if (hipGetDevice(&dev) == hipSuccess && dev >= 0) {
+            const int node = dev % n_nodes;
+            static std::atomic<uint64_t> logged_mask{0};
+            const uint64_t bit = 1ull << (dev & 63);
+            if (!(logged_mask.fetch_or(bit, std::memory_order_relaxed) & bit))
+                RAD_INFO("device: dual-NUMA host pool: device %d (%s) -> NUMA node %d",
+                         dev, humanb(bytes).c_str(), node);
+            return node;
+        }
+    }
+    return pinned_host_numa_node();
+}
+
 /* MPOL_PREFERRED or MPOL_BIND with MPOL_F_STATIC_NODES. On refusal (seccomp blocking mbind, a
  * node without memory) pages land on the first-touching node, a placement cost only: record errno
  * for the startup report, warn once and continue. */
@@ -5601,10 +5699,17 @@ void prefer_numa_node(void* p, int64_t len, int node) {
     if (node < 0 || node >= kMaxNodes) return;
     unsigned long mask[kMaxNodes / kBits] = {};
     mask[node / kBits] |= 1ul << (node % kBits);
-    const bool bind = pinned_host_numa_bind();
+    static const bool thp_bind = [] {
+        const char* e = std::getenv("RADIANCE_PLE_NUMA_THP");
+        return e && std::strcmp(e, "1") == 0;
+    }();
+    const bool bind = pinned_host_numa_bind() || thp_bind;
     constexpr int kMpolPreferred = 1, kMpolBind = 2, kMpolStaticNodes = 1 << 15;
-    const int mode = (bind ? kMpolBind : kMpolPreferred) | kMpolStaticNodes;
-    if (::syscall(SYS_mbind, p, (unsigned long)len, mode, mask,
+    if (bind &&
+        ::syscall(SYS_mbind, p, (unsigned long)len, kMpolBind | kMpolStaticNodes, mask,
+                  (unsigned long)kMaxNodes + 1, 0u) == 0)
+        return;
+    if (::syscall(SYS_mbind, p, (unsigned long)len, kMpolPreferred | kMpolStaticNodes, mask,
                   (unsigned long)kMaxNodes + 1, 0u) == 0)
         return;
     const int err = errno;
@@ -5660,16 +5765,29 @@ const char* hsa_why(hsa_status_t st) {
  * is most of a lock's cost: a 4 GiB pin takes 0.33 s locked as it is, 0.21 s faulted in by four
  * threads first (13 -> 20 GB/s; a 64 MiB pin 4.4 -> 2.2 ms). Locking the pieces in parallel
  * gains nothing, the driver serialises them. Small ranges are not worth a thread. */
-void prefault(char* p, int64_t len) {
+void prefault(char* p, int64_t len, int numa_node = -1) {
     constexpr int64_t kMin = (int64_t)16 << 20;
-    constexpr int kThreads = 4;
     if (len < kMin) return;
-    const int64_t per = align_up((len + kThreads - 1) / kThreads, (int64_t)RAD_ALIGN_POOL);
-    auto touch = [p, len](int64_t lo, int64_t hi) {
-        for (int64_t o = lo; o < std::min(hi, len); o += 4096) ((volatile char*)p)[o] = 0;
+    static const bool opt = [] {
+        const char* e = std::getenv("RADIANCE_PLE_NUMA_THP");
+        return !e || std::strcmp(e, "0") != 0;
+    }();
+    const int n_threads = (opt && len >= ((int64_t)256 << 20))
+        ? std::min(44, std::max(4, (int)std::thread::hardware_concurrency()))
+        : 4;
+    const int64_t per = align_up((len + n_threads - 1) / n_threads, (int64_t)RAD_ALIGN_POOL);
+    auto touch = [p, len, numa_node](int64_t lo, int64_t hi) {
+        if (numa_node >= 0) pin_thread_to_numa(numa_node);
+        const int64_t end = std::min(hi, len);
+        if (lo >= end) return;
+#ifdef MADV_POPULATE_WRITE
+        if (opt && ::madvise(p + lo, (size_t)(end - lo), MADV_POPULATE_WRITE) == 0) return;
+#endif
+        for (int64_t o = lo; o < end; o += 4096) ((volatile char*)p)[o] = 0;
     };
-    std::thread th[kThreads - 1];
-    for (int t = 1; t < kThreads; ++t) th[t - 1] = std::thread(touch, t * per, (t + 1) * per);
+    std::vector<std::thread> th;
+    th.reserve((size_t)(n_threads - 1));
+    for (int t = 1; t < n_threads; ++t) th.emplace_back(touch, t * per, (t + 1) * per);
     touch(0, per);
     for (std::thread& x : th) if (x.joinable()) x.join();
 }
@@ -5724,7 +5842,8 @@ void* pin_whole(int64_t bytes, const std::vector<hsa_agent_t>& cards) {
     const int64_t len = align_up(bytes, 4096);
     const int64_t ask = align_up(len, align) + align;
     void* q = nullptr;
-    hsa_status_t st = hsa_amd_memory_pool_allocate(host_fine_near(pinned_host_numa_node()), (size_t)ask, 0, &q);
+    hsa_status_t st = hsa_amd_memory_pool_allocate(
+        host_fine_near(pinned_host_numa_node_for(len)), (size_t)ask, 0, &q);
     if (st != HSA_STATUS_SUCCESS) {
         device_set_error("rad_dev_alloc(%s): the kernel driver offers no SVM API, so a pinned "
                          "range has to be one allocation of the host pool (locked pieces would "
@@ -5782,7 +5901,68 @@ bool lock_pieces(char* p, int64_t len, int64_t bytes, std::vector<hsa_agent_t>& 
     return true;
 }
 
+/* The end of a pinned range's huge-page advice, once its pages are in and locked (PR #1673).
+ * RADIANCE_PIN_KHUGEPAGED=1 leaves the advice on. */
+static void keep_from_khugepaged(void* p, int64_t len) {
+    static const bool leave = [] {
+        const char* e = std::getenv("RADIANCE_PIN_KHUGEPAGED");
+        return e && *e == '1';
+    }();
+    if (!leave) (void)::madvise(p, (size_t)len, MADV_NOHUGEPAGE);
+}
+
+/* Locks the host memory ROCr shares with the cards for its own use (PR #1681).
+ * RADIANCE_LOCK_RUNTIME=0 turns it off. */
+static void lock_runtime_ranges(std::set<std::pair<uintptr_t, uintptr_t>>* known) {
+    std::FILE* f = std::fopen("/proc/self/maps", "re");
+    if (!f) return;
+    std::set<std::pair<uintptr_t, uintptr_t>> now;
+    char line[512];
+    while (std::fgets(line, sizeof line, f)) {
+        unsigned long lo = 0, hi = 0;
+        char perm[8] = {0};
+        if (std::sscanf(line, "%lx-%lx %7s", &lo, &hi, perm) != 3 || std::strcmp(perm, "rw-s") ||
+            !std::strstr(line, "/dev/zero (deleted)"))
+            continue;
+        now.insert({ (uintptr_t)lo, (uintptr_t)hi });
+    }
+    std::fclose(f);
+    for (const auto& r : now)
+        if (!known->count(r)) lock_against_swap((void*)r.first, (int64_t)(r.second - r.first), "a runtime range");
+    *known = std::move(now);
+}
+
+static void keep_runtime_locked() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        if (const char* e = std::getenv("RADIANCE_LOCK_RUNTIME"); e && *e == '0') return;
+        std::thread([] {
+            std::set<std::pair<uintptr_t, uintptr_t>> known;
+            for (int n = 0;; ++n) {
+                if (n % 30 == 0) known.clear();
+                lock_runtime_ranges(&known);
+                std::this_thread::sleep_for(std::chrono::seconds(2));
+            }
+        }).detach();
+    });
+}
+
+static void warn_if_locked_pages_move(int64_t len) {
+    static std::atomic<bool> said{false};
+    if (len < ((int64_t)16 << 30) || said.exchange(true)) return;
+    std::FILE* f = std::fopen("/proc/sys/vm/compact_unevictable_allowed", "re");
+    if (!f) return;
+    const int c = std::fgetc(f);
+    std::fclose(f);
+    if (c == '1')
+        RAD_WARN("device: %s of host memory pinned, and the kernel may move locked pages when it compacts memory "
+                 "(vm.compact_unevictable_allowed is 1): every card stops for as long as that takes, seconds where "
+                 "free memory is short. sysctl vm.compact_unevictable_allowed=0 keeps them in place",
+                 humanb(len).c_str());
+}
+
 void* pin_pieces(int64_t bytes) {
+    keep_runtime_locked();
     std::vector<hsa_agent_t> cards;
     for (const Dev& d : G().dev) cards.push_back(d.agent);
     if (!svm_in_place()) return pin_whole(bytes, cards);
@@ -5803,7 +5983,7 @@ void* pin_pieces(int64_t bytes) {
     if (lo + (uintptr_t)align > at) ::munmap((void*)(at + (uintptr_t)len), lo + (uintptr_t)align - at);
     char* const p = (char*)at;
 
-    const int target_node = pinned_host_numa_node();
+    const int target_node = pinned_host_numa_node_for(len);
     prefer_numa_node(p, len, target_node);
     if (len >= ((int64_t)2 << 20)) {
         ::madvise(p, (size_t)len, MADV_HUGEPAGE);
@@ -5811,12 +5991,14 @@ void* pin_pieces(int64_t bytes) {
     }
     (void)::madvise(p, (size_t)len, MADV_DONTFORK);
     lock_against_swap(p, len, "the pinned range");
-    prefault(p, len);
+    prefault(p, len, target_node);
 
     if (!lock_pieces(p, len, bytes, cards, "rad_dev_alloc")) {
         ::munmap(p, (size_t)len);
         return nullptr;
     }
+    keep_from_khugepaged(p, len);
+    warn_if_locked_pages_move(len);
     std::lock_guard<std::mutex> lk(g_pinned_mu);
     g_pinned.emplace((uintptr_t)p, Pinned{len, nullptr, target_node});
     return p;
@@ -6268,6 +6450,29 @@ int aql_force_host_kargs(void) {
 }
 
 bool aql_vmem_extent(uintptr_t a, uintptr_t* lo, uintptr_t* hi) { return vres_extent(a, lo, hi); }
+
+std::string aql_foreign_holders(int ord) {
+    if (!aql::G().ok || ord < 0 || ord >= (int)aql::G().dev.size()) return std::string();
+    const uint32_t id = aql::G().dev[(size_t)ord].kfd_id;
+    std::vector<std::pair<int64_t, long>> held;
+    if (DIR* d = opendir("/sys/class/kfd/kfd/proc")) {
+        while (dirent* e = readdir(d)) {
+            char* end = nullptr;
+            const long pid = std::strtol(e->d_name, &end, 10);
+            if (end == e->d_name || *end) continue;
+            char path[128];
+            std::snprintf(path, sizeof path, "/sys/class/kfd/kfd/proc/%ld/vram_%u", pid, id);
+            FILE* f = std::fopen(path, "r");
+            if (!f) continue;
+            long long v = 0;
+            if (std::fscanf(f, "%lld", &v) == 1 && v > 0) held.push_back({ (int64_t)v, pid });
+            std::fclose(f);
+        }
+        closedir(d);
+    }
+    if (held.size() <= 1) return std::string();
+    return card_holders(ord);
+}
 
 int aql_vmem_device_of(const void* addr, int* dev) {
     const int d = vres_ord(addr);

@@ -1431,6 +1431,17 @@ int Ctx::play_pass(PassTape& t) {
             }
             break;
         }
+        case kTapeCtLayerTable: {
+            if (ct_layer_dirty(st.a)) {
+                rc = flush_play();
+                if (rc >= 0) {
+                    lane_ = st.lane;
+                    rc = ct_refresh_layer_live(st.a);
+                    lane_ = l0;
+                }
+            }
+            break;
+        }
         case kTapeHost: {
             rc = flush_play();
             if (rc < 0) break;

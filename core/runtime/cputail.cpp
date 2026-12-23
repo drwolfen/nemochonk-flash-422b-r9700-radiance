@@ -1227,6 +1227,66 @@ int Ctx::ct_refresh_live(WeightTable& t) {
 
 /* One weight table brought up to the mover's residency ahead of the post, recorded on a tape as a
  * kTapeCtTable step (the play refreshes the same table again). */
+bool Ctx::ct_layer_dirty(int layer) const {
+    if (!ct_ || layer < 0 || (size_t)layer >= ct_->layers.size()) return false;
+    for (int32_t s : ct_->layers[(size_t)layer].slots) {
+        if (s < 0 || (size_t)s >= wtabs_.size()) continue;
+        const WeightTable& t = wtabs_[(size_t)s];
+        if (t.checked && t.dev && (t.full || !t.pend.empty())) return true;
+    }
+    return false;
+}
+
+int Ctx::ct_refresh_layer_live(int layer) {
+    if (!ct_ || layer < 0 || (size_t)layer >= ct_->layers.size()) return RAD_OK;
+    WtabBatch b;
+    for (int32_t s : ct_->layers[(size_t)layer].slots) {
+        if (s < 0 || (size_t)s >= wtabs_.size()) continue;
+        WeightTable& t = wtabs_[(size_t)s];
+        if (!t.checked || !t.dev || (!t.full && t.pend.empty())) continue;
+        const size_t slot = (size_t)s;
+        auto one = [&](int64_t e) -> int {
+            if (e < 0 || e >= t.n) return RAD_OK;
+            void* p = resolve_weight((rad_weight)(t.first + e));   /* null: not staged yet */
+            for (uint32_t i = 0; i < b.patch.n; ++i)
+                if (b.slot[i] == slot && b.ent[i] == e) { b.patch.val[i] = p; return RAD_OK; }
+            if (t.cur[(size_t)e] == p) return RAD_OK;
+            const uint32_t k = b.patch.n;
+            b.patch.dst[k] = static_cast<void**>(t.dev) + e;
+            b.patch.val[k] = p;
+            b.slot[k] = slot;
+            b.ent[k] = e;
+            if (++b.patch.n == (uint32_t)kWtabPatch) RAD_TRY(wtab_dispatch(b));
+            return RAD_OK;
+        };
+        if (t.full) {
+            for (int64_t e = 0; e < t.n; ++e) RAD_TRY(one(e));
+        } else {
+            for (int32_t e : t.pend) RAD_TRY(one(e));
+        }
+    }
+    return wtab_dispatch(b);
+}
+
+int Ctx::ct_refresh_layer(int layer, const std::vector<int32_t>& slots) {
+    if (slots.empty()) return RAD_OK;
+    if (rec_) {
+        tape_cut();
+        TapeStep st;
+        st.kind = kTapeCtLayerTable;
+        st.lane = (uint8_t)lane_;
+        st.opd = 0;
+        st.a = layer;
+        st.b = 0;
+        rec_->steps.push_back(st);
+        tape_pause(true);
+    }
+    int rc = RAD_OK;
+    if (ct_layer_dirty(layer)) rc = ct_refresh_layer_live(layer);
+    if (rec_) tape_pause(false);
+    return rc;
+}
+
 int Ctx::ct_refresh_slot(int32_t slot) {
     if (slot < 0 || (size_t)slot >= wtabs_.size()) return RAD_OK;
     WeightTable& t = wtabs_[(size_t)slot];
@@ -1295,7 +1355,7 @@ int Ctx::ct_post(const RadCpuTail* d) {
      * promoted out of the pool since may have its old slot refilled): a table is otherwise
      * refreshed only at its GEMM's issue, after this post. A host step on a tape (kTapeCtTable).
      * A file-tier entry not staged yet reads null: that expert stays on the card. */
-    for (int32_t slot : L.slots) RAD_TRY(ct_refresh_slot(slot));
+    RAD_TRY(ct_refresh_layer(d->layer, L.slots));
     int32_t* eoff = (int32_t*)buf_ptr(d->eoff);
     int32_t* sorted = (int32_t*)buf_ptr(d->sorted);
     const char* aq = (const char*)buf_ptr(d->aq);

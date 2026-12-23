@@ -306,6 +306,16 @@ static int vmem_owner_of(const VMem* v) {
 
 int64_t rad_dev_vmem_committed(void) { return g_vmem_committed.load(std::memory_order_relaxed); }
 
+std::string rad_dev_foreign_holders(int ord) {
+#if defined(RAD_HAVE_HIP) && RAD_HAVE_HIP
+    extern std::string aql_foreign_holders(int ord);
+    if (std::strcmp(device_backend_name(), "aql") == 0) return aql_foreign_holders(ord);
+#else
+    (void)ord;
+#endif
+    return std::string();
+}
+
 void rad_dev_flush_stamps(void) {
     /* Stamping (RADIANCE_AQL_STAMP) is the AQL backend's debug instrument; the other backend
      * never fills a row, and the stamp state for an unstamped run is an empty no-op. */

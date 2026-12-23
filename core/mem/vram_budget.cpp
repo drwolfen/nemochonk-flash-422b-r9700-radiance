@@ -375,8 +375,12 @@ static int resolve(Config& cfg, const std::vector<VramFacts>& per_rank, VramBudg
     const int64_t min_off_card = b.expert_ceiling - max_on_card;
     const bool heavy_spill =
         b.expert_ceiling > 0 && min_off_card * 3 > b.expert_ceiling * 2 && cfg.max_tok <= 2048;
-    const bool off_card = layer_max > 0 && b.expert_ceiling > b.experts && !heavy_spill;
-    if (log && layer_max > 0 && b.expert_ceiling > b.experts && heavy_spill)
+    const bool off_card = cfg.prefill_staging && layer_max > 0 && b.expert_ceiling > b.experts &&
+                          !heavy_spill;
+    if (log && !cfg.prefill_staging && layer_max > 0 && b.expert_ceiling > b.experts)
+        RAD_INFO("prefill ring: skipped (--prefill-staging off; reclaiming ring VRAM for "
+                 "resident experts)");
+    if (log && cfg.prefill_staging && layer_max > 0 && b.expert_ceiling > b.experts && heavy_spill)
         RAD_INFO("prefill ring: skipped (%s of %s experts off-card on single-pass prefill; "
                  "zero-copy streaming keeps the ring VRAM in resident experts)",
                  humanb(min_off_card).c_str(), humanb(b.expert_ceiling).c_str());

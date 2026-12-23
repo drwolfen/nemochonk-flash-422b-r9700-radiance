@@ -1506,7 +1506,20 @@ void Engine::tiering_dispatch(Rank& r, int step) {
      * Fill after the swaps: swaps are the policy's decisions, fills only use spare memory, and a
      * fill must not take a move record the next swap needs. The turnover slots stay free behind
      * a staged pass as behind any other, since its swaps use them. */
-    std::vector<Swap> swaps;
+    static const bool skip_staged = [] {
+        const char* s = std::getenv("RADIANCE_MOVER_SKIP_STAGED");
+        return !(s && *s && std::atoi(s) == 0);
+    }();
+    const RadBatch* cur_b = r.ctx.batch();
+    const int cur_lvl = r.ctx.level();
+    const bool has_ring = (size_t)r.index < arena_ring_off_.size() && cur_lvl >= 0 &&
+                          (size_t)cur_lvl < arena_ring_off_[(size_t)r.index].size() &&
+                          arena_ring_off_[(size_t)r.index][(size_t)cur_lvl] >= 0;
+    const bool stager_active = cur_b && cur_b->draft_pass == 0 && r.stager.enabled() && has_ring &&
+                               cur_b->n_tok >= r.stager.min_rows();
+    if (skip_staged && stager_active) return;
+    static thread_local std::vector<Swap> swaps;
+    swaps.clear();
     if (r.heat.step(&swaps) < 0) return;
     /* What the turnover slots follow (MoverConfig::turnover_adaptive). */
     r.mover.swap_demand((int64_t)swaps.size());

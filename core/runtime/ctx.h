@@ -667,7 +667,8 @@ private:
     enum TapeKind : uint8_t { kTapePlay = 0, kTapeTable = 1, kTapeHost = 2, kTapeRoute = 3,
                               kTapeXp = 4, kTapeXpMark = 5, kTapeXpStep = 6,
                               kTapeKvStage = 7, kTapeKvStageAfter = 8,
-                              kTapeCtTable = 9 };   /* the CPU tail's early refresh (cputail.cpp) */
+                              kTapeCtTable = 9,   /* the CPU tail's early refresh (cputail.cpp) */
+                              kTapeCtLayerTable = 10 };   /* batched per-layer early refresh */
     /* A prefetch call (Ctx::xp_predict), run again where the pass made it. */
     struct TapeXp {
         RadPrefetchNext next{};
@@ -862,6 +863,9 @@ private:
     bool ct_bind(int layer, const RadCpuTail& d, int64_t* n_ok);
     int  ct_refresh_slot(int32_t slot);
     int  ct_refresh_live(WeightTable& t);
+    bool ct_layer_dirty(int layer) const;
+    int  ct_refresh_layer_live(int layer);
+    int  ct_refresh_layer(int layer, const std::vector<int32_t>& slots);
     void xp_serve(XpState& x);
     void xp_judge(XpState& x);
     bool xp_bind(XpLayer& L, int layer);
