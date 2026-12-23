@@ -922,12 +922,10 @@ TEST(mxfp4_expert_matches_libref_semantics) {
     };
     auto bfr = [](float f) -> float { return rad_bf16_to_f32(rad_f32_to_bf16(f)); };
 
-    const int n_embd = 128, fc = 128, nr = 3;
+    const int n_embd = 128, fc = 128;
     const int ng_e = n_embd / 32, ng_f = fc / 32;
     std::vector<uint8_t> w1((size_t)fc * (n_embd / 2)), w1s((size_t)fc * ng_e);
     std::vector<uint8_t> w2((size_t)n_embd * (fc / 2)), w2s((size_t)n_embd * ng_f);
-    std::vector<uint8_t> aq((size_t)nr * n_embd);
-    std::vector<float> as((size_t)nr * ng_e);
 
     uint32_t st = 0x12345678u;
     auto rng = [&] { st = st * 1664525u + 1013904223u; return st; };
@@ -937,62 +935,64 @@ TEST(mxfp4_expert_matches_libref_semantics) {
         w1s[i] = (i % 13 == 0) ? 0u : (uint8_t)(124 + (rng() % 5));
     for (size_t i = 0; i < w2s.size(); ++i)
         w2s[i] = (i % 17 == 0) ? 0u : (uint8_t)(124 + (rng() % 5));
-    for (size_t i = 0; i < aq.size(); ++i) {
-        uint8_t b = (uint8_t)(rng() & 0xbfu);
-        if ((b & 0x7fu) == 0x7fu) b = 0x7eu;
-        aq[i] = b;
-    }
-    for (auto& s : as) s = 0.05f + 0.01f * (float)(rng() % 8);
-
-    std::vector<uint16_t> got((size_t)nr * n_embd, 0);
-    ct_mxfp4_expert_test(w1.data(), w1s.data(), w2.data(), w2s.data(), n_embd, fc,
-                         aq.data(), as.data(), nr, 16.0f, 1, 1, got.data());
-
-    double d2 = 0.0, r2 = 0.0;
-    for (int r = 0; r < nr; ++r) {
-        std::vector<float> h((size_t)fc, 0.0f);
-        for (int n = 0; n < fc; ++n) {
-            float acc = 0.0f;
-            for (int g = 0; g < ng_e; ++g) {
-                float s = 0.0f;
-                for (int i = 0; i < 16; ++i) {
-                    const uint8_t pk = w1[(size_t)n * (n_embd / 2) + (size_t)g * 16 + i];
-                    s += e4m3_dec(aq[(size_t)r * n_embd + (size_t)g * 32 + 2 * i]) * e2m1_ref(pk & 15u);
-                    s += e4m3_dec(aq[(size_t)r * n_embd + (size_t)g * 32 + 2 * i + 1]) * e2m1_ref(pk >> 4);
+    for (int nr_t : { 1, 2, 3, 4, 5 }) {
+        std::vector<uint8_t> aq_t((size_t)nr_t * n_embd);
+        std::vector<float> as_t((size_t)nr_t * ng_e);
+        for (size_t i = 0; i < aq_t.size(); ++i) {
+            uint8_t b = (uint8_t)(rng() & 0xbfu);
+            if ((b & 0x7fu) == 0x7fu) b = 0x7eu;
+            aq_t[i] = b;
+        }
+        for (auto& s : as_t) s = 0.05f + 0.01f * (float)(rng() % 8);
+        std::vector<uint16_t> got_t((size_t)nr_t * n_embd, 0);
+        ct_mxfp4_expert_test(w1.data(), w1s.data(), w2.data(), w2s.data(), n_embd, fc,
+                             aq_t.data(), as_t.data(), nr_t, 16.0f, 1, 1, got_t.data());
+        double d2_t = 0.0, r2_t = 0.0;
+        for (int r = 0; r < nr_t; ++r) {
+            std::vector<float> h((size_t)fc, 0.0f);
+            for (int n = 0; n < fc; ++n) {
+                float acc = 0.0f;
+                for (int g = 0; g < ng_e; ++g) {
+                    float s = 0.0f;
+                    for (int i = 0; i < 16; ++i) {
+                        const uint8_t pk = w1[(size_t)n * (n_embd / 2) + (size_t)g * 16 + i];
+                        s += e4m3_dec(aq_t[(size_t)r * n_embd + (size_t)g * 32 + 2 * i]) * e2m1_ref(pk & 15u);
+                        s += e4m3_dec(aq_t[(size_t)r * n_embd + (size_t)g * 32 + 2 * i + 1]) * e2m1_ref(pk >> 4);
+                    }
+                    acc += s * (as_t[(size_t)r * ng_e + g] * e8m0_ref(w1s[(size_t)n * ng_e + g]));
                 }
-                acc += s * (as[(size_t)r * ng_e + g] * e8m0_ref(w1s[(size_t)n * ng_e + g]));
+                const float v = bfr(std::max(0.0f, acc));
+                const float t = bfr(16.0f * std::tanh(v / 16.0f));
+                h[(size_t)n] = bfr(t * t);
             }
-            const float v = bfr(std::max(0.0f, acc));
-            const float t = bfr(16.0f * std::tanh(v / 16.0f));
-            h[(size_t)n] = bfr(t * t);
-        }
-        for (int g = 0; g < ng_f; ++g) {
-            float am = 0.0f;
-            for (int i = 0; i < 32; ++i) am = std::max(am, std::fabs(h[(size_t)g * 32 + i]));
-            const float sc = am > 0.0f ? ue8m0_ceil(am / 448.0f) : 1.0f;
-            for (int i = 0; i < 32; ++i)
-                h[(size_t)g * 32 + i] = e4m3_dec(f32_to_e4m3(h[(size_t)g * 32 + i] / sc)) * sc;
-        }
-        for (int n = 0; n < n_embd; ++n) {
-            float acc = 0.0f;
             for (int g = 0; g < ng_f; ++g) {
-                float s = 0.0f;
-                for (int i = 0; i < 16; ++i) {
-                    const uint8_t pk = w2[(size_t)n * (fc / 2) + (size_t)g * 16 + i];
-                    s += h[(size_t)g * 32 + 2 * i] * e2m1_ref(pk & 15u);
-                    s += h[(size_t)g * 32 + 2 * i + 1] * e2m1_ref(pk >> 4);
-                }
-                acc += s * e8m0_ref(w2s[(size_t)n * ng_f + g]);
+                float am = 0.0f;
+                for (int i = 0; i < 32; ++i) am = std::max(am, std::fabs(h[(size_t)g * 32 + i]));
+                const float sc = am > 0.0f ? ue8m0_ceil(am / 448.0f) : 1.0f;
+                for (int i = 0; i < 32; ++i)
+                    h[(size_t)g * 32 + i] = e4m3_dec(f32_to_e4m3(h[(size_t)g * 32 + i] / sc)) * sc;
             }
-            const float ref_v = bfr(acc);
-            const float got_v = rad_bf16_to_f32(got[(size_t)r * n_embd + n]);
-            const double d = (double)got_v - (double)ref_v;
-            d2 += d * d;
-            r2 += (double)ref_v * ref_v;
+            for (int n = 0; n < n_embd; ++n) {
+                float acc = 0.0f;
+                for (int g = 0; g < ng_f; ++g) {
+                    float s = 0.0f;
+                    for (int i = 0; i < 16; ++i) {
+                        const uint8_t pk = w2[(size_t)n * (fc / 2) + (size_t)g * 16 + i];
+                        s += h[(size_t)g * 32 + 2 * i] * e2m1_ref(pk & 15u);
+                        s += h[(size_t)g * 32 + 2 * i + 1] * e2m1_ref(pk >> 4);
+                    }
+                    acc += s * e8m0_ref(w2s[(size_t)n * ng_f + g]);
+                }
+                const float ref_v = bfr(acc);
+                const float got_v = rad_bf16_to_f32(got_t[(size_t)r * n_embd + n]);
+                const double d = (double)got_v - (double)ref_v;
+                d2_t += d * d;
+                r2_t += (double)ref_v * ref_v;
+            }
         }
+        const double rel_t = r2_t > 0.0 ? std::sqrt(d2_t / r2_t) : std::sqrt(d2_t);
+        CHECK(std::isfinite(rel_t) && rel_t < 1e-4);
     }
-    const double rel = r2 > 0.0 ? std::sqrt(d2 / r2) : std::sqrt(d2);
-    CHECK(std::isfinite(rel) && rel < 1e-4);
 
     /* Refusal contract check for MXFP4 layer (a_group=32, latent=1536, ff=3584 & 7168). */
     RadCpuTail md{};

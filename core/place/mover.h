@@ -727,19 +727,29 @@ public:
     /* Full device-addressable pinned pool extents [lo, hi) for membership-only consumers (cputail).
      * Each HostArena is emitted once covering [dev, dev + own_bytes) so moving frontiers stay inside. */
     int pool_extents(uint64_t* lo, uint64_t* hi, int max) const {
-        int n = 0;
+        std::vector<std::pair<uint64_t, uint64_t>> ext;
         for (const HostArena* har : host_arenas())
-            if (har->dev && har->own_bytes > 0 && n < max) {
-                lo[n] = (uint64_t)(uintptr_t)har->dev;
-                hi[n] = lo[n] + (uint64_t)har->own_bytes;
-                ++n;
+            if (har->dev && har->own_bytes > 0) {
+                const uint64_t b = (uint64_t)(uintptr_t)har->dev;
+                ext.emplace_back(b, b + (uint64_t)har->own_bytes);
             }
         for (const ClassPools& cp : pools_)
-            if (!cp.host_arena && cp.pool_dev && cp.stride > 0 && cp.pool.size() > 0 && n < max) {
-                lo[n] = (uint64_t)(uintptr_t)cp.pool_dev;
-                hi[n] = lo[n] + (uint64_t)cp.pool.size() * (uint64_t)cp.stride;
-                ++n;
+            if (!cp.host_arena && cp.pool_dev && cp.stride > 0 && cp.pool.size() > 0) {
+                const uint64_t b = (uint64_t)(uintptr_t)cp.pool_dev;
+                ext.emplace_back(b, b + (uint64_t)cp.pool.size() * (uint64_t)cp.stride);
             }
+        /* Largest first so the routed expert pool always fits ahead of smaller encoder/embed pools. */
+        std::sort(ext.begin(), ext.end(), [](const auto& a, const auto& b) {
+            return (a.second - a.first) > (b.second - b.first);
+        });
+        if (ext.size() > (size_t)max)
+            RAD_WARN("mover: %zu pinned pool extents exceed max %d; keeping the %d largest",
+                     ext.size(), max, max);
+        const int n = (int)std::min(ext.size(), (size_t)std::max(max, 0));
+        for (int i = 0; i < n; ++i) {
+            lo[i] = ext[(size_t)i].first;
+            hi[i] = ext[(size_t)i].second;
+        }
         return n;
     }
     /* Monotonic epoch bumped whenever a HostArena frontier moves (pool_ranges() changed). */

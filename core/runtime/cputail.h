@@ -58,7 +58,7 @@ constexpr int kCtMaxNe     = 512;    /* experts a rank's layer */
 constexpr int kCtMaxJobs   = 512;
 constexpr int kCtMaxEmbd   = 5632;
 constexpr int kCtMaxFf     = 7168;   /* widest class slice of an expert on a rank (covers 3584 & 7168) */
-constexpr int kCtMaxPools  = 4;
+constexpr int kCtMaxPools  = 16;
 constexpr int kCtMaxLayers = 128;
 /* The largest layer the i8 merge's static-LDS on-card fallback serves; MXFP4 uses a streaming
  * global-memory fallback tiled by 4 rows (ct_fallback_job_mxfp4). */
