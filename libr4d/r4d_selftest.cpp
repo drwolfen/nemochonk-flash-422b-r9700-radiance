@@ -42911,6 +42911,61 @@ static void device_phase(const Plugin& pl) {
         for (int64_t rows : { 64, 128, 1024 })
             mhc_check(pl, "dsa_query_fp8", rows, 128, 0, false, true);
     }
+    if (sel("gemm_nt_f32_bf16_m16")) {
+        const RadKernelInfo* r = require_row(pl, "gemm_nt_f32_bf16_m16", "gemm_nt_f32_bf16_m16");
+        if (r) {
+            const int64_t N = 512;
+            for (int64_t K : { 4096, 5632 })
+                for (int64_t M : { 2, 4, 8, 16 }) {
+                    const int64_t xp = K + 8, yp = N + 3;
+                    const size_t xbytes = (size_t)M * (size_t)xp * 2;
+                    const size_t wbytes = (size_t)N * (size_t)K * 2;
+                    const size_t ybytes = (size_t)M * (size_t)yp * 4;
+                    void* d_x = dalloc(xbytes), *d_w = dalloc(wbytes), *d_y = dalloc(ybytes);
+                    if (!d_x || !d_w || !d_y) { ok("gemm_nt_f32_bf16_m16", false, "allocation failed"); break; }
+                    std::vector<uint16_t> x((size_t)M * (size_t)xp), w((size_t)N * (size_t)K);
+                    for (size_t i = 0; i < x.size(); ++i)
+                        x[i] = h_to_bf16((float)((int)(st_mix32((uint32_t)i + 0x12345u) % 2001) - 1000) / 1000.0f);
+                    for (size_t i = 0; i < w.size(); ++i)
+                        w[i] = h_to_bf16((float)((int)(st_mix32((uint32_t)i + 0x51ed27u) % 2001) - 1000) / 8000.0f);
+                    dput_into(d_x, x);
+                    dput_into(d_w, w);
+                    std::vector<RadTensor> ts = { T(d_x, RAD_BF16, { M, K }), T(d_w, RAD_BF16, { N, K }),
+                                                  T(d_y, RAD_F32, { M, N }) };
+                    ts[0].stride[0] = xp; ts[2].stride[0] = yp;
+                    std::vector<RadParam> ps = { PI("M", M), PI("N", N), PI("K", K),
+                                                 PS("dtype", "bf16"), PS("w_dtype", "bf16") };
+                    RadArgs a = make_args(ts, ps);
+                    std::vector<uint8_t> fill(ybytes, 0xa5), got(ybytes);
+                    st_memcpy(d_y, fill.data(), ybytes, hipMemcpyHostToDevice);
+                    int rc = r->launch(&a, nullptr);
+                    if (rc == RAD_OK && st_stream_sync(nullptr) != hipSuccess) rc = RAD_E_DEVICE;
+                    if (rc == RAD_OK) st_memcpy(got.data(), d_y, ybytes, hipMemcpyDeviceToHost);
+                    bool pad_ok = rc == RAD_OK, fin_ok = rc == RAD_OK;
+                    double diff2 = 0.0, ref2 = 0.0;
+                    for (int64_t row = 0; row < M && rc == RAD_OK; ++row) {
+                        const uint8_t* rp = got.data() + (size_t)row * (size_t)yp * 4;
+                        for (int64_t c = 0; c < N; ++c) {
+                            float act = 0.0f, ref = 0.0f;
+                            std::memcpy(&act, rp + (size_t)c * 4, 4);
+                            fin_ok = fin_ok && std::isfinite(act);
+                            const uint16_t* xr = x.data() + (size_t)row * (size_t)xp;
+                            const uint16_t* wr = w.data() + (size_t)c * (size_t)K;
+                            for (int64_t j = 0; j < K; ++j) ref += h_bf16(xr[j]) * h_bf16(wr[j]);
+                            const double d = (double)act - (double)ref;
+                            diff2 += d * d; ref2 += (double)ref * (double)ref;
+                        }
+                        for (size_t b = (size_t)N * 4; b < (size_t)yp * 4; ++b)
+                            pad_ok = pad_ok && (rp[b] == 0xa5);
+                    }
+                    const double rel_l2 = ref2 > 0.0 ? std::sqrt(diff2 / ref2) : std::sqrt(diff2);
+                    const bool pass = rc == RAD_OK && pad_ok && fin_ok && rel_l2 < 1e-3;
+                    ok(fmt("gemm_nt_f32_bf16_m16 M=%lld N=%lld K=%lld rel_l2=%.3e",
+                           (long long)M, (long long)N, (long long)K, rel_l2).c_str(), pass,
+                       !pass ? fmt("rc=%d pad=%d fin=%d rel_l2=%.3e", rc, pad_ok, fin_ok, rel_l2) : "");
+                }
+        }
+    }
     if (sel("gemm_nt_f32_bf16")) {
         for (int64_t rows : { 1, 2, 4, 33 })
             for (int64_t cols : { 32, 288 }) mhc_check(pl, "gemm_nt_f32_bf16", rows, cols, 4096);

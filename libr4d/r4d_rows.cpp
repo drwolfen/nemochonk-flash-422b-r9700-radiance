@@ -43,6 +43,7 @@ int r4d_rad_moe_mxfp4_relu2_fp8(const RadArgs*, RadStream);
 int r4d_rad_gemm_i8a8_gated(const RadArgs*, RadStream);
 int64_t r4d_rad_gemm_i8a8_gated_scratch(const RadArgs*);
 int r4d_rad_gemm_i8a8_quant_fp8(const RadArgs*, RadStream);
+int r4d_rad_gemm_nt_f32_bf16_m16(const RadArgs*, RadStream);
 int r4d_rad_gemm_i8a8_relu2_had_i8g(const RadArgs*, RadStream);
 int64_t r4d_rad_gemm_i8a8_relu2_had_i8g_scratch(const RadArgs*);
 int r4d_rad_router_sigmoid_gemm_topk_scatter_init(const RadParam*, int, int rank, int world, void** out);
@@ -2019,6 +2020,11 @@ static const RadConstraint cGemmNt64[] = {
 static const RadConstraint cGemmNtTiled[] = {
     C_GE("M", 65), C_LE("M", 2147483647), C_GE("N", 128), C_DIV("K", 64), C_IN("dtype", "bf16"),
 };
+static const RadConstraint cGemmNtF32Bf16M16[] = {
+    C_GE("M", 2), C_LE("M", 16), C_EQ("N", 512),
+    C_GE("K", 64), C_DIV("K", 64),
+    C_IN("dtype", "bf16"), C_IN("w_dtype", "bf16"),
+};
 static const RadConstraint cGemmNtF32M16[] = {
     C_LE("M", 16), C_DIV("K", 256), C_IN("dtype", "bf16"), C_IN("w_dtype", "bf16"),
 };
@@ -3186,7 +3192,7 @@ ROW_DEV_NOTUNE("embed_attn_h64_bf16", "embed_attn", "attn",
     "bf16",
     50, cNemotronAttn64, r4d_rad_embed_attn, r4d_nemotron_scratch),
 ROW_DEV_NOTUNE("embed_attn_h128_bf16", "embed_attn", "attn",
-    "Three-pass BF16 eager whole-segment attention",
+    "1-pass BF16/F16 WMMA FlashAttention (three-pass scalar fallback for unaligned pitches)",
     "head_dim 128, pitched active rows",
     "bf16",
     50, cNemotronAttn128, r4d_rad_embed_attn, r4d_nemotron_scratch),
@@ -5209,6 +5215,12 @@ ROW_DEV("gemm_bf16_nt_tiled", "gemm_nt", "gemm",
     "bf16 A / W / C, fp32 accumulate. BYTE-IDENTICAL to gemm_bf16_nt_m64: the same WMMA sequence a tile and the same split count, the slices summed in the same order from 0.f",
     R4D_PRIO_GEMM_BF16_TILED, cGemmNtTiled, ROW(tGemmBf16Tiled), nullptr, nullptr, nullptr, r4d_rad_gemm_bf16_tiled, nullptr, nullptr, nullptr, r4d_shape_gemm_nt),
 
+ROW_DEV_NOTUNE("gemm_nt_f32_bf16_m16", "gemm_nt_f32", "gemm",
+    "BF16->F32 skinny weight-preload GEMM C[M,512] = A[M,K] @ W[512,K]^T on RDNA4 WMMA",
+    "2 <= M <= 16; N == 512; K >= 64 and K%64; w_dtype=bf16; pitched A/Y (lda%8==0), contiguous W, 16B aligned A/W",
+    "bf16 A / W, f32 C, fp32 accumulate (SK=8/4/2/1)",
+    R4D_PRIO_GEMM_M16 + 1, cGemmNtF32Bf16M16, r4d_rad_gemm_nt_f32_bf16_m16, nullptr, nullptr, nullptr, r4d_shape_gemm_nt_f32),
+
 ROW_DEV("gemm_bf16_nt_f32_m16", "gemm_nt_f32", "gemm",
     "skinny GEMM C[M,N] = A[M,K] @ W[N,K]^T with f32 output, 16x16x16 WMMA split-K reduced in LDS",
     "M <= 16; K divisible by SK and K/SK by 256; bf16 A / W, f32 C",
@@ -6970,7 +6982,7 @@ extern "C" int rad_kernel_chain(int i) {
         "attn_rel_h128_gqa3_bf16kv_short", "attn_rel_h128_gqa3_i8kv_short",
         "attn_rel_h128_gqa4_bf16kv", "attn_rel_h128_gqa4_i8kv",
         "attn_rel_h128_gqa8_bf16kv", "attn_rel_h128_gqa8_i8kv",
-        "gemm_nt_f32_bf16",
+        "gemm_nt_f32_bf16", "gemm_nt_f32_bf16_m16",
         "router_sigmoid_topk_f32", "router_sigmoid_topk_scatter_f32",
         "router_sigmoid_gemm_topk_scatter_bf16",
         "loop_ctl_bf16", "loop_ctl_blend_bf16", "plane_copy_bf16",
