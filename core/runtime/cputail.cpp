@@ -1319,7 +1319,29 @@ void ct_choose_cpus(CtState& x, int device) {
         for (int c = 0; c < CPU_SETSIZE; ++c)
             if (CPU_ISSET(c, &as)) t.allowed.push_back(c);
     char bus[64] = {0};
-    if (rad_ct_pci_bus_id(device, bus, (int)sizeof bus) == 0) t.node = ct_pci_numa_node(bus);
+    const int n_nodes = [] {
+        int n = 0;
+        for (int i = 0; i < 64; ++i) {
+            std::ifstream nf("/sys/devices/system/node/node" + std::to_string(i) + "/cpulist");
+            std::string ns;
+            if (!std::getline(nf, ns) || ns.empty()) break;
+            ++n;
+        }
+        return n > 0 ? n : 1;
+    }();
+    const bool dual_numa = [] {
+        if (const char* e = std::getenv("RADIANCE_DUAL_NUMA_POOL")) {
+            if (*e == '0') return false;
+            if (*e == '1') return true;
+        }
+        if (const char* ct = std::getenv("RADIANCE_CPU_TAIL"); ct && std::atoi(ct) > 0) return true;
+        return false;
+    }();
+    if (dual_numa && n_nodes >= 2 && device >= 0) {
+        t.node = device % n_nodes;
+    } else if (rad_ct_pci_bus_id(device, bus, (int)sizeof bus) == 0) {
+        t.node = ct_pci_numa_node(bus);
+    }
     if (t.node >= 0) {
         std::ifstream f("/sys/devices/system/node/node" + std::to_string(t.node) + "/cpulist");
         std::string s;
@@ -1438,7 +1460,7 @@ void Ctx::ct_open(const uint64_t* lo, const uint64_t* hi, int n) {
     x->group_key = registry_;
     x->group_dead = ct_group_dead_acquire(x->group_key);
     CtState* xs = x.get();
-    RAD_INFO("rank %d: cpu tail armed (int8 rotated experts): %d workers once a layer binds, at "
+    RAD_INFO("rank %d: cpu tail armed (int8 rotated / mxfp4 experts): %d workers once a layer binds, at "
              "most %d experts a layer%s, %d pool range(s), "
              "workers block after %llu ms idle, watchdog %llu ms (%llu kHz wall clock) then the "
              "card recomputes, off after %d timeouts%s",

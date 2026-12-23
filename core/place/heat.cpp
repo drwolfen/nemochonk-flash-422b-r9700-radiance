@@ -331,8 +331,8 @@ void HeatEngine::set_tier(int32_t unit, Tier t) {
                 const int32_t old_floor = (int32_t)((float)old_total * frac / (float)active);
                 const int32_t new_floor = (int32_t)((float)new_total * frac / (float)active);
                 if (old_floor != new_floor) {
-                    for (int32_t l2 = 0; l2 < nl; ++l2)
-                        if (cls_layer_res_[(size_t)c * (size_t)nl + (size_t)l2] > 0)
+                    for (int32_t l2 = 0; l2 < n_layer_; ++l2)
+                        if (cls_layer_res_[(size_t)c * (size_t)n_layer_ + (size_t)l2] > 0)
                             end_ok_[(size_t)l2] = 0u;
                 }
             }
