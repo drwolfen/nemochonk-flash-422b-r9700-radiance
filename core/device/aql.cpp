@@ -5786,9 +5786,8 @@ void prefault(char* p, int64_t len, int numa_node = -1) {
         for (int64_t o = lo; o < end; o += 4096) ((volatile char*)p)[o] = 0;
     };
     std::vector<std::thread> th;
-    th.reserve((size_t)(n_threads - 1));
-    for (int t = 1; t < n_threads; ++t) th.emplace_back(touch, t * per, (t + 1) * per);
-    touch(0, per);
+    th.reserve((size_t)n_threads);
+    for (int t = 0; t < n_threads; ++t) th.emplace_back(touch, t * per, (t + 1) * per);
     for (std::thread& x : th) if (x.joinable()) x.join();
 }
 

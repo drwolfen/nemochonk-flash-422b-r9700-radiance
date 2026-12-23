@@ -410,8 +410,8 @@ inline uint8_t mx_f32_to_e4m3(float x) {
 }
 
 inline float mx_relu2c_f32(float y, float limit, int rround) {
-    const float yp = (y <= 0.0f) ? 0.0f : y;
-    const float v = bfr(yp);
+    if (y <= 0.0f) return 0.0f;
+    const float v = bfr(y);
     float t = limit * std::tanh(v / limit);
     if (rround) t = bfr(t);
     return bfr(t * t);
