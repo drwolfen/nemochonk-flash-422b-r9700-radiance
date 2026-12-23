@@ -258,7 +258,8 @@ ARG TEST_EXCLUDE=
 # (tests/oot_plugins.sh). The `parity` entry (halo_parity: libhalo's tables against libr4d's) is
 # left out until libhalo has ported the ops libr4d added after it (the test names each one).
 RUN echo 1000 > /proc/self/oom_score_adj 2>/dev/null || true; \
-    bash /src/docker/llvm-check.sh /build \
+    python3 /src/scripts/audit_cpu_isa.py --mode portable /build \
+ && bash /src/docker/llvm-check.sh /build \
  && RAD_TEST_CPU_BUDGET_SCALE="${TEST_CPU_BUDGET_SCALE}" \
     ctest --test-dir /build -LE 'gpu|oot|parity' ${TEST_EXCLUDE:+-E "${TEST_EXCLUDE}"} \
       -j"${TEST_JOBS:-${JOBS:-$(( ($(nproc) + 1) / 2 ))}}" --output-on-failure \
@@ -332,7 +333,18 @@ COPY --from=rootfs /rootfs/ /
 ENV PATH=/opt/radiance/bin:/usr/bin:/bin \
     XDG_CACHE_HOME=/tmp/.cache \
     GPU_MAX_ALLOC_PERCENT=100 \
-    GPU_MAX_HEAP_SIZE=100
+    GPU_MAX_HEAP_SIZE=100 \
+    GPU_MAX_HW_QUEUES=1 \
+    RADIANCE_DUAL_NUMA_POOL=1 \
+    RADIANCE_PLE_NUMA_THP=1 \
+    RADIANCE_CPU_TAIL=1 \
+    RADIANCE_CPU_TAIL_THREADS=23 \
+    RADIANCE_CPU_TAIL_PF=2 \
+    RADIANCE_CPU_TAIL_PREFILL_MAX=256 \
+    RADIANCE_HOST_WAIT_SPIN_US=150 \
+    RADIANCE_KFD_PREFLIGHT=1 \
+    RADIANCE_MOVER_DEFER_BUSY=1 \
+    RADIANCE_MOVER_SKIP_STAGED=1
 
 WORKDIR /data
 # Default to an unprivileged numeric UID/GID so standalone `docker run` never executes as root;

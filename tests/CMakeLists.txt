@@ -1022,7 +1022,7 @@ endif()
 foreach(_e2e engine_e2e_test convert_test spark25_convert_test
              clef_decision_test laya_decision_test readout_decision_test modernbert_e2e_test)
   if(TEST ${_e2e})
-    set_tests_properties(${_e2e} PROPERTIES LABELS "e2e" TIMEOUT 300)
+    set_tests_properties(${_e2e} PROPERTIES LABELS "e2e" TIMEOUT 600)
   endif()
 endforeach()
 

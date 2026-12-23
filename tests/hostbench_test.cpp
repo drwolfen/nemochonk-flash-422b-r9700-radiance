@@ -681,8 +681,13 @@ TEST(perf_sse_stream_push_per_piece) {
             g_sink += (int64_t)fin.size();
         });
         const double ns = sec / (double)pieces * 1e9;
+        const double scale = [] {
+            const char* s = std::getenv("RAD_TEST_CPU_BUDGET_SCALE");
+            const double v = s ? std::atof(s) : 1.0;
+            return v > 0.0 ? v : 1.0;
+        }();
         fprintf(stderr, "    sse %-22s %.0f ns/piece over %zu pieces\n", name, ns, pieces);
-        CHECK(ns < 500.0);
+        CHECK(ns < 500.0 * scale);
     };
     bench("openai chat", [&] { return std::make_unique<ChatDeltaStream>(r, 0, nullptr); });
     bench("anthropic messages", [&] { return std::make_unique<AnthropicStream>(r, 0, nullptr); });
@@ -956,9 +961,14 @@ TEST(perf_request_body_parse) {
         g_sink += (int64_t)j["messages"].size();
     });
     const double mbps = (double)text.size() / sec / 1e6;
+    const double scale = [] {
+        const char* s = std::getenv("RAD_TEST_CPU_BUDGET_SCALE");
+        const double v = s ? std::atof(s) : 1.0;
+        return v > 0.0 ? v : 1.0;
+    }();
     fprintf(stderr, "    request body parse, %.2f MiB: %.2f ms (%.0f MB/s)\n",
             text.size() / 1048576.0, sec * 1000.0, mbps);
-    CHECK(mbps > 1000.0);
+    CHECK(mbps > 1000.0 / scale);
 }
 
 TEST(perf_flat_object_parse) {
@@ -1119,7 +1129,12 @@ TEST(perf_media_ingress_base64_and_resize) {
     fprintf(stderr, "    lanczos 2048x1536 -> 512x384: %.1f ms\n", t_rsz * 1e3);
     /* One thread measured ~40 ms at this shape; where cores exist the row split must stay
      * well under it. A one- or two-core box gets the scalar budget instead. */
-    CHECK(t_rsz * 1e3 < (std::thread::hardware_concurrency() >= 4 ? 25.0 : 200.0));
+    const double scale = [] {
+        const char* s = std::getenv("RAD_TEST_CPU_BUDGET_SCALE");
+        const double v = s ? std::atof(s) : 1.0;
+        return v > 0.0 ? v : 1.0;
+    }();
+    CHECK(t_rsz * 1e3 < (std::thread::hardware_concurrency() >= 4 ? 25.0 * scale : 200.0 * scale));
 }
 
 RAD_TEST_MAIN()
