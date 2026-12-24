@@ -2933,25 +2933,67 @@ struct MxRunCol512 {
 __device__ __forceinline__ mx_u32x2 mx_ldg8(const uint8_t* p) {
     return *(const __attribute__((address_space(1))) mx_g8*)p;
 }
-template <int NR, int KC>
-__device__ __forceinline__ void mx_run_rows_k512(const uint8_t* a, const float* as,
+template <int NR, int KC, int CT>
+__device__ __forceinline__ void mx_run_tile_k512(const uint8_t* a, const float* as,
                                                  const uint8_t* wb, const uint8_t* sb,
-                                                 const int* sorted, int r0, int col0, int cols,
-                                                 int cls, uint16_t* y, const MxMeta& m) {
+                                                 const int (&slot)[NR], int r0, int col0, int c0,
+                                                 int wrow, int srow, uint16_t* y, const MxMeta& m) {
     const int lane = threadIdx.x & 31;
-    int slot[NR];
-#pragma unroll
-    for (int r = 0; r < NR; ++r) slot[r] = mx_run_load(&sorted[r0 + r]);
-    auto fetch = [&](MxRunCol512& b, int c, int kc) {
-        c = min(c, cols - 1);
-        b.w = mx_ldg8(wb + (uint32_t)(c * m.wrow[cls]) + (uint32_t)(kc * 256 + lane * 8));
-        b.e = *(const __attribute__((address_space(1))) uint8_t*)(
-            sb + (uint32_t)(c * m.srow[cls]) + (uint32_t)(kc * 16 + (lane >> 1)));
+    const uint8_t* wb_k = wb + (long)c0 * wrow + (uint32_t)(lane * 8);
+    const uint8_t* sb_k = sb + (long)c0 * srow + (uint32_t)(lane >> 1);
+    auto fetch = [&](MxRunCol512& b, int q) {
+        b.w = mx_ldg8(wb_k + (uint32_t)(q * wrow));
+        b.e = *(const __attribute__((address_space(1))) uint8_t*)(sb_k + (uint32_t)(q * srow));
     };
-    auto emit_pair = [&](int c_abs, float a0[NR], float a1[NR]) {
+    float acc[CT][NR] = {};
+#pragma nounroll
+    for (int kc = 0; kc < KC; ++kc) {
+        uint32_t ar[NR][4];
+        float sa[NR];
+#pragma unroll
+        for (int r = 0; r < NR; ++r) {
+            const bool live = slot[r] >= 0;
+            const r4d_u32x4 raw =
+                mx_ldg16(a + (long)(r0 + r) * m.ar + (uint32_t)(kc * 512 + lane * 16));
+            ar[r][0] = live ? __builtin_amdgcn_perm(raw[1], raw[0], 0x06040200u) : 0u;
+            ar[r][1] = live ? __builtin_amdgcn_perm(raw[1], raw[0], 0x07050301u) : 0u;
+            ar[r][2] = live ? __builtin_amdgcn_perm(raw[3], raw[2], 0x06040200u) : 0u;
+            ar[r][3] = live ? __builtin_amdgcn_perm(raw[3], raw[2], 0x07050301u) : 0u;
+            sa[r] = live ? *(const __attribute__((address_space(1))) float*)(
+                               as + (long)(r0 + r) * m.asr + (uint32_t)(kc * 16 + (lane >> 1)))
+                         : 0.0f;
+        }
+        MxRunCol512 b[2];
+        fetch(b[0], 0);
+        fetch(b[1], 1);
+#pragma unroll
+        for (int q = 0; q < CT; ++q) {
+            const MxRunCol512 cur = b[q & 1];
+            if (q + 2 < CT) fetch(b[q & 1], q + 2);
+            uint32_t w[4];
+            mx_run_codes(cur.w[0], w[0], w[1]);
+            mx_run_codes(cur.w[1], w[2], w[3]);
+            const int exp_s = (int)cur.e - 127 + 6;
+            const bool is_nan = cur.e == 255u;
+#pragma unroll
+            for (int r = 0; r < NR; ++r) {
+                float g = 0.0f;
+#pragma unroll
+                for (int k = 0; k < 4; ++k)
+                    g = __builtin_amdgcn_dot4_f32_fp8_fp8(w[k], ar[r][k], g);
+                acc[q][r] = fmaf(__builtin_amdgcn_ldexpf(g, exp_s), sa[r], acc[q][r]);
+                if (is_nan && slot[r] >= 0) acc[q][r] = __uint_as_float(0x7fc00000u);
+            }
+        }
+        wb_k += 256;
+        sb_k += 16;
+    }
+#pragma unroll
+    for (int q = 0; q < CT; q += 2) {
         float v[4], z;
 #pragma unroll
-        for (int r = 0; r < 4; ++r) v[r] = r < NR ? mx_run_merge<1>(a0[r], a1[r]) : 0.0f;
+        for (int r = 0; r < 4; ++r)
+            v[r] = r < NR ? mx_run_merge<1>(acc[q][r], acc[q + 1][r]) : 0.0f;
         if constexpr (NR == 1)
             z = r4d_dpp_xor_add<0x164>(r4d_dpp_xor_add<0x162>(v[0]));
         else if constexpr (NR == 2)
@@ -2962,10 +3004,25 @@ __device__ __forceinline__ void mx_run_rows_k512(const uint8_t* a, const float* 
         z += swap16_fi(z);
         const int row = (lane >> 1) & 3;
         const uint16_t out = f32_to_bf16(z);
-        if (lane < 2 * NR) y[(long)(r0 + row) * m.yr + c_abs + (lane & 1)] = out;
-    };
+        if (lane < 2 * NR) y[(long)(r0 + row) * m.yr + col0 + c0 + q + (lane & 1)] = out;
+    }
+}
+template <int NR, int KC>
+__device__ __forceinline__ void mx_run_rows_k512(const uint8_t* a, const float* as,
+                                                 const uint8_t* wb, const uint8_t* sb,
+                                                 const int* sorted, int r0, int col0, int cols,
+                                                 int wrow, int srow, uint16_t* y, const MxMeta& m) {
+    const int lane = threadIdx.x & 31;
+    int slot[NR];
+#pragma unroll
+    for (int r = 0; r < NR; ++r) slot[r] = mx_run_load(&sorted[r0 + r]);
     if constexpr (NR == 1) {
         /* Whole-K register-resident path for NR=1 (~72 VGPRs, 0 spill). */
+        auto fetch = [&](MxRunCol512& b, int c, int kc) {
+            b.w = mx_ldg8(wb + (uint32_t)(c * wrow) + (uint32_t)(kc * 256 + lane * 8));
+            b.e = *(const __attribute__((address_space(1))) uint8_t*)(
+                sb + (uint32_t)(c * srow) + (uint32_t)(kc * 16 + (lane >> 1)));
+        };
         uint32_t ar[KC][4];
         float sa[KC];
         const bool live = slot[0] >= 0;
@@ -2981,8 +3038,9 @@ __device__ __forceinline__ void mx_run_rows_k512(const uint8_t* a, const float* 
                                 as + (long)r0 * m.asr + (uint32_t)(kc * 16 + (lane >> 1)))
                           : 0.0f;
         }
+        uint16_t* const y_row = y + (long)r0 * m.yr + col0;
         for (int c = 0; c < cols; c += 2) {
-            float acc0[1] = { 0.0f }, acc1[1] = { 0.0f };
+            float acc0 = 0.0f, acc1 = 0.0f;
             MxRunCol512 b[2];
             fetch(b[0], c, 0);
             fetch(b[1], c + 1, 0);
@@ -2997,62 +3055,25 @@ __device__ __forceinline__ void mx_run_rows_k512(const uint8_t* a, const float* 
 #pragma unroll
                     for (int k = 0; k < 4; ++k)
                         g = __builtin_amdgcn_dot4_f32_fp8_fp8(w[k], ar[kc][k], g);
-                    float& dst = q ? acc1[0] : acc0[0];
+                    float& dst = q ? acc1 : acc0;
                     dst = fmaf(__builtin_amdgcn_ldexpf(g, (int)b[q].e - 127 + 6), sa[kc], dst);
                     if (b[q].e == 255u && live) dst = __uint_as_float(0x7fc00000u);
                     if (kc + 1 < KC) fetch(b[q], c + q, kc + 1);
                 }
             }
-            emit_pair(col0 + c, acc0, acc1);
+            float z = r4d_dpp_xor_add<0x164>(r4d_dpp_xor_add<0x162>(mx_run_merge<1>(acc0, acc1)));
+            z = r4d_dpp_xor_add<0x168>(z);
+            z += swap16_fi(z);
+            const uint16_t out = f32_to_bf16(z);
+            if (lane < 2) y_row[c + (lane & 1)] = out;
         }
     } else {
-        /* COL_TILE=8 tiled path for NR=2..4: streams each weight column once per 8-col tile
-         * while keeping VGPRs well below R4D_WAVES(8) cap (<=128). */
-        constexpr int CT = 8;
-        for (int c0 = 0; c0 < cols; c0 += CT) {
-            const int p = min(CT, cols - c0);
-            float acc[CT][NR] = {};
-            for (int kc = 0; kc < KC; ++kc) {
-                uint32_t ar[NR][4];
-                float sa[NR];
-#pragma unroll
-                for (int r = 0; r < NR; ++r) {
-                    const bool live = slot[r] >= 0;
-                    const r4d_u32x4 raw =
-                        mx_ldg16(a + (long)(r0 + r) * m.ar + (uint32_t)(kc * 512 + lane * 16));
-                    ar[r][0] = live ? __builtin_amdgcn_perm(raw[1], raw[0], 0x06040200u) : 0u;
-                    ar[r][1] = live ? __builtin_amdgcn_perm(raw[1], raw[0], 0x07050301u) : 0u;
-                    ar[r][2] = live ? __builtin_amdgcn_perm(raw[3], raw[2], 0x06040200u) : 0u;
-                    ar[r][3] = live ? __builtin_amdgcn_perm(raw[3], raw[2], 0x07050301u) : 0u;
-                    sa[r] = live ? *(const __attribute__((address_space(1))) float*)(
-                                       as + (long)(r0 + r) * m.asr +
-                                       (uint32_t)(kc * 16 + (lane >> 1)))
-                                 : 0.0f;
-                }
-                MxRunCol512 b[2];
-                fetch(b[0], c0, kc);
-                if (p > 1) fetch(b[1], c0 + 1, kc);
-                for (int q = 0; q < p; ++q) {
-                    const MxRunCol512 cur = b[q & 1];
-                    if (q + 2 < p) fetch(b[q & 1], c0 + q + 2, kc);
-                    uint32_t w[4];
-                    mx_run_codes(cur.w[0], w[0], w[1]);
-                    mx_run_codes(cur.w[1], w[2], w[3]);
-                    const int exp_s = (int)cur.e - 127 + 6;
-                    const bool is_nan = cur.e == 255u;
-#pragma unroll
-                    for (int r = 0; r < NR; ++r) {
-                        float g = 0.0f;
-#pragma unroll
-                        for (int k = 0; k < 4; ++k)
-                            g = __builtin_amdgcn_dot4_f32_fp8_fp8(w[k], ar[r][k], g);
-                        acc[q][r] = fmaf(__builtin_amdgcn_ldexpf(g, exp_s), sa[r], acc[q][r]);
-                        if (is_nan && slot[r] >= 0) acc[q][r] = __uint_as_float(0x7fc00000u);
-                    }
-                }
-            }
-            for (int q = 0; q < p; q += 2) emit_pair(col0 + c0 + q, acc[q], acc[q + 1]);
-        }
+        /* Compile-time CT=4 main loop + CT=2 tail for NR=2 (zero dynamic indexing, 0 priv). */
+        int c0 = 0;
+        for (; c0 + 4 <= cols; c0 += 4)
+            mx_run_tile_k512<NR, KC, 4>(a, as, wb, sb, slot, r0, col0, c0, wrow, srow, y, m);
+        if (c0 < cols)
+            mx_run_tile_k512<NR, KC, 2>(a, as, wb, sb, slot, r0, col0, c0, wrow, srow, y, m);
     }
 }
 template <int KC, class CH = R4dUnchained>
@@ -3110,19 +3131,18 @@ __global__ __launch_bounds__(256) R4D_WAVES(8) void moe_mxfp4_run_k512_kernel(
         for (int i = from.i; i < to.i || (i == to.i && u0 < to.u); ++i, u0 = 0) {
             const int u1 = i == to.i ? to.u : units, e = mx_run_u(s_exp[i]), cls = e & 1,
                       r1 = off0 + mx_run_u(s_hi[i]), col0 = 2 * u0, cols = 2 * (u1 - u0);
+            const int wrow = m.wrow[cls], srow = m.srow[cls];
             const uint8_t* const wb =
-                mx_run_ptr(entry(cls ? w1 : w0, m.wstep[cls], e / 2)) + (long)col0 * m.wrow[cls];
+                mx_run_ptr(entry(cls ? w1 : w0, m.wstep[cls], e / 2)) + (long)col0 * wrow;
             const uint8_t* const sb =
-                mx_run_ptr(entry(cls ? s1 : s0, m.sstep[cls], e / 2)) + (long)col0 * m.srow[cls];
-            for (int r = off0 + mx_run_u(s_lo[i]); r < r1; r += 4) {
-#define MX_RUN512(NR) mx_run_rows_k512<NR, KC>(a, as, wb, sb, sorted, r, col0, cols, cls, y, m)
-                const int nr = min(4, r1 - r);
-                if (nr == 1) MX_RUN512(1);
-                else if (nr == 2) MX_RUN512(2);
-                else if (nr == 3) MX_RUN512(3);
-                else MX_RUN512(4);
-#undef MX_RUN512
+                mx_run_ptr(entry(cls ? s1 : s0, m.sstep[cls], e / 2)) + (long)col0 * srow;
+#define MX_RUN512(NR) \
+    mx_run_rows_k512<NR, KC>(a, as, wb, sb, sorted, r, col0, cols, wrow, srow, y, m)
+            for (int r = off0 + mx_run_u(s_lo[i]); r < r1; r += 2) {
+                if (r + 1 == r1) MX_RUN512(1);
+                else MX_RUN512(2);
             }
+#undef MX_RUN512
         }
     }
     if (CH::on) r4d_chain_done();
