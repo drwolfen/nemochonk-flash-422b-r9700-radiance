@@ -1,11 +1,10 @@
 /* core/server/history.cpp -- see history.h. */
 #include "server/history.h"
+#include "server/server_rust_ffi.h"
 
 #include <chrono>
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
 #include <initializer_list>
 #include <limits>
 
@@ -37,20 +36,11 @@ std::string text(const json& o, const char* k) {
 
 /* Four significant digits: what a chart resolves, and a third of the bytes on the wire. */
 double round4(double v) {
-    char b[32];
-    std::snprintf(b, sizeof b, "%.4g", v);
-    return std::strtod(b, nullptr);
+    return rad_rust_history_round4(v);
 }
 
 void put(History::Row& r, const char* k, double v) {
     if (std::isfinite(v)) r.emplace_back(k, v);
-}
-
-template <class T>
-void append_capped(std::vector<T>& v, T val, size_t cap) {
-    if (v.size() == v.capacity())
-        v.reserve(std::min(cap, std::max<size_t>(v.capacity() * 2, 64)));
-    v.push_back(val);
 }
 
 /* A model's state as a level a chart can draw; an unknown state is 0. */
@@ -312,64 +302,42 @@ History::Row History::fleet_row(const json& f) {
 /* ------------------------------------------------------------------ the ring */
 
 void History::Series::push(double at, const Row& row) {
+    if (t.empty()) t.assign((size_t)kRows, 0.0);
+    const size_t i = head;
     /* Kept as it is written out, to the millisecond: a page asks for what came after the last
      * time it was given, and a time kept finer than it was sent would be later than itself. */
-    const double ts = std::round(at * 1000.0) / 1000.0;
-    const float nan = std::numeric_limits<float>::quiet_NaN();
-    size_t i = 0;
-    if (t.size() < (size_t)kRows) {
-        i = t.size();
-        append_capped(t, ts, (size_t)kRows);
-        for (auto& [k, col] : c) append_capped(col.v, nan, (size_t)kRows);
-        head = t.size() % (size_t)kRows;
-    } else {
-        i = head;
-        t[i] = ts;
-        for (auto& [k, col] : c) col.v[i] = nan;
-        head = (head + 1) % (size_t)kRows;
-    }
+    t[i] = rad_rust_series_round_ms(at);
+    for (auto& [k, col] : c) col[i] = std::numeric_limits<float>::quiet_NaN();
     for (const auto& [k, v] : row) {
         auto it = c.find(k);
-        if (it == c.end()) {
-            Col col;
-            col.v.reserve(std::min<size_t>((size_t)kRows, std::max<size_t>(t.capacity(), 64)));
-            col.v.assign(t.size(), nan);
-            col.last = ts;
-            it = c.emplace(k, std::move(col)).first;
-        }
-        it->second.v[i] = (float)v;
-        if (ts > it->second.last) it->second.last = ts;
+        if (it == c.end())
+            it = c.emplace(k, std::vector<float>((size_t)kRows, std::numeric_limits<float>::quiet_NaN())).first;
+        it->second[i] = (float)v;
     }
-    /* Drop columns whose newest finite value has aged past kKeepS: write() omits them anyway. */
-    for (auto it = c.begin(); it != c.end();) {
-        if (ts - it->second.last > (double)kKeepS) it = c.erase(it);
-        else ++it;
-    }
+    head = (head + 1) % (size_t)kRows;
+    if (n < (size_t)kRows) ++n;
 }
 
 void History::Series::write(json& out, double since) const {
     json times = json::array();
     json cols = json::object();
-    std::vector<size_t> at;
-    const size_t n = t.size();
-    if (n > 0) {
-        const size_t first = head % n;
-        /* The ring holds the hour at its fastest rate, so at one row a second it holds more than the
-         * hour: only what is within kKeepS of the latest row is given. */
-        const double oldest = t[(head + n - 1) % n] - (double)kKeepS;
-        for (size_t k = 0; k < n; ++k) {
-            const size_t i = (first + k) % n;
-            if (t[i] > since && t[i] > oldest) at.push_back(i);
-        }
+    const size_t m = rad_rust_series_select_window(
+        t.data(), t.size(), head, n, (size_t)kKeepS, since, nullptr, nullptr, 0);
+    std::vector<size_t> at(m);
+    if (m > 0) {
+        std::vector<double> ts(m);
+        rad_rust_series_select_window(
+            t.data(), t.size(), head, n, (size_t)kKeepS, since, at.data(), ts.data(), m);
+        for (double ti : ts) times.push_back(ti);
     }
-    for (size_t i : at) times.push_back(t[i]);
+    std::vector<double> vals(m);
     for (const auto& [name, col] : c) {
-        bool any = false;
-        for (size_t i : at) any = any || std::isfinite(col.v[i]);
-        if (!any) continue;
+        if (m == 0 || !rad_rust_series_extract_col(
+                         col.data(), col.size(), at.data(), m, vals.data()))
+            continue;
         json a = json::array();
-        for (size_t i : at) {
-            if (std::isfinite(col.v[i])) a.push_back(round4((double)col.v[i]));
+        for (double v : vals) {
+            if (std::isfinite(v)) a.push_back(v);
             else a.push_back(nullptr);
         }
         cols[name] = std::move(a);
@@ -423,7 +391,6 @@ void History::track_requests(Model& m, const json& stats, double t) {
 void History::model_sample(const std::string& id, const json& stats, double t, std::string body) {
     std::lock_guard<std::mutex> lk(mu_);
     Model& m = models_[id];
-    m.closed = false;
     m.latest = std::move(body);
     /* Counters start over with the model: a sample of another start is no predecessor. */
     const bool same = m.prev.is_object() && num(m.prev, "started_at") == num(stats, "started_at");
@@ -463,24 +430,23 @@ void History::fleet_sample(const json& fleet, double t, std::string body) {
                 for (const json& x : *on)
                     if (x.is_number()) model_cards_[text(m, "id")].push_back(std::to_string(x.get<long long>()));
     fleet_live_ = std::move(body);
-    /* Closed models whose last sample is past the kept hour have nothing left in the window. */
-    for (auto it = models_.begin(); it != models_.end();) {
-        if (it->second.closed && t - it->second.prev_t > (double)kKeepS) it = models_.erase(it);
-        else ++it;
-    }
 }
+
+namespace {
+int64_t steady_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+}  // namespace
 
 bool History::watched(double seconds) const {
     const int64_t at = asked_ns_.load(std::memory_order_relaxed);
-    return at != 0 && (double)((int64_t)rad_mono_ns() - at) * 1e-9 < seconds;
+    return at != 0 && (double)(steady_ns() - at) * 1e-9 < seconds;
 }
 
 void History::model_closed(const std::string& id) {
     std::lock_guard<std::mutex> lk(mu_);
-    if (auto it = models_.find(id); it != models_.end()) {
-        it->second.closed = true;
-        it->second.latest.clear();
-    }
+    if (auto it = models_.find(id); it != models_.end()) it->second.latest.clear();
 }
 
 void History::forget(const std::string& id) {
@@ -497,12 +463,9 @@ json History::model_since(const std::string& id, double since) const {
         Series().write(out, since);
     } else {
         it->second.series.write(out, since);
-        if (std::isfinite(since)) {
-            const double since_ms = std::round(since * 1000.0);
-            for (const json& h : it->second.finished)
-                /* In whole milliseconds on both sides, as `at` is. */
-                if (num0(h, "at") > since_ms) reqs.push_back(h);
-        }
+        for (const json& h : it->second.finished)
+            /* In whole milliseconds on both sides, as `at` is. */
+            if (num0(h, "at") > (double)std::llround(since * 1000.0)) reqs.push_back(h);
     }
     out["requests"] = std::move(reqs);
     return out;
@@ -528,7 +491,7 @@ std::string with_live(const json& o, const std::string& live) {
 }  // namespace
 
 std::string History::model_body(const std::string& id, double since) const {
-    asked_ns_.store((int64_t)rad_mono_ns(), std::memory_order_relaxed);
+    asked_ns_.store(steady_ns(), std::memory_order_relaxed);
     const json o = model_since(id, since);
     std::string live;
     {
@@ -539,7 +502,7 @@ std::string History::model_body(const std::string& id, double since) const {
 }
 
 std::string History::fleet_body(double since) const {
-    asked_ns_.store((int64_t)rad_mono_ns(), std::memory_order_relaxed);
+    asked_ns_.store(steady_ns(), std::memory_order_relaxed);
     const json o = fleet_since(since);
     std::string live;
     {

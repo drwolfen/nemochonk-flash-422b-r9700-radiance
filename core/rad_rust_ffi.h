@@ -455,6 +455,7 @@ RadRustKldRowSums rad_rust_kld_row_sums(const float* logits, int64_t n, float ma
 RadRustKldSummary rad_rust_kld_summarise(const float* kl, int64_t n, int64_t top1, double nll_q,
                                          double nll_p);
 uint64_t          rad_rust_kld_fnv1a(const void* p, size_t n, uint64_t seed);
+float             rad_rust_kld_exp_le0(float x);
 
 /* ---- rad-diag ----------------------------------------------------------------------------- */
 double rad_rust_diag_link_gts(const char* speed);

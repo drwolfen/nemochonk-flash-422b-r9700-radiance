@@ -3,277 +3,87 @@
  */
 #include "sampler.h"
 #include "gbnf.h"
+#include "sample_rust_ffi.h"
 #include "../sched/draft.h"   /* RAD_SCHED_MAX_SPEC */
-#include "../util/simd.h"
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
-#include <cstdlib>
 #include <cstring>
-#include <unordered_set>
 
 namespace rad {
 
-namespace {
+static_assert(sizeof(DeviceSampleParams) == sizeof(RadRustSampleParams) &&
+              alignof(DeviceSampleParams) == alignof(RadRustSampleParams),
+              "RadRustSampleParams layout mismatch");
+static_assert(sizeof(RadMtpCoupleState) == sizeof(RadRustMtpCoupleState) &&
+              alignof(RadMtpCoupleState) == alignof(RadRustMtpCoupleState),
+              "RadRustMtpCoupleState layout mismatch");
+static_assert(sizeof(TokenLogprobs) == sizeof(RadRustTokenLogprobs) &&
+              alignof(TokenLogprobs) == alignof(RadRustTokenLogprobs),
+              "RadRustTokenLogprobs layout mismatch");
 
-bool env_bool_pair(const char* name, const char* alt, bool dflt) {
-    const char* v = std::getenv(name);
-    if (!v) v = std::getenv(alt);
-    if (!v) return dflt;
-    while (*v == ' ' || *v == '\t' || *v == '\r' || *v == '\n') ++v;
-    if (!*v) return dflt;
-    std::string s(v);
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n'))
-        s.pop_back();
-    for (char& c : s) {
-        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
-    }
-    if (dflt) return !(s == "0" || s == "false");
-    return (s == "1" || s == "true");
+/* ================================================================== Rust FFI callbacks */
+
+static int32_t cb_tokenize_special(void* ctx, const uint8_t* text, size_t len,
+                                   size_t* out_n, int32_t* out_first) {
+    const auto* vocab = static_cast<const VocabView*>(ctx);
+    std::vector<int32_t> ids;
+    const int st = vocab->tokenize_special(
+        std::string(reinterpret_cast<const char*>(text), len), &ids);
+    if (st < 0) return st;
+    *out_n = ids.size();
+    *out_first = ids.empty() ? 0 : ids[0];
+    return RAD_OK;
 }
 
-int env_think_freeze_distinct() {
-    static const int val = []() {
-        const char* v = std::getenv("RADIANCE_THINK_FREEZE_DISTINCT");
-        if (!v) v = std::getenv("AFF_THINK_FREEZE_DISTINCT");
-        if (!v || !*v) return 56;
-        char* end = nullptr;
-        const long n = std::strtol(v, &end, 10);
-        if (end == v || n < 1) return 56;
-        return (int)n;
-    }();
-    return val;
+static int32_t cb_dry_rep_limit(const void* ctx, const int32_t* window, int32_t n) {
+    return (int32_t)dry_rep_limit(*static_cast<const DryBreakers*>(ctx), window, (int)n);
 }
 
-}  /* namespace */
-
-bool sampler_dry_gen_only() {
-    static const bool on = env_bool_pair("RADIANCE_DRY_GEN_ONLY", "AFF_DRY_GEN_ONLY", false);
-    return on;
+static bool cb_dry_is_single(const void* ctx, int32_t tok) {
+    return static_cast<const DryBreakers*>(ctx)->is_single(tok);
 }
 
-bool sampler_dry_reset_on_think_close() {
-    static const bool on =
-        env_bool_pair("RADIANCE_DRY_RESET_ON_THINK_CLOSE", "AFF_DRY_RESET_ON_THINK_CLOSE", true);
-    return on;
-}
-
-bool sampler_dry_skip_constrained() {
-    static const bool on =
-        env_bool_pair("RADIANCE_DRY_SKIP_CONSTRAINED", "AFF_DRY_SKIP_CONSTRAINED", false);
-    return on;
-}
-
-bool sampler_dry_skip_think() {
-    static const bool on = env_bool_pair("RADIANCE_DRY_SKIP_THINK", "AFF_DRY_SKIP_THINK", false);
-    return on;
-}
-
-bool sampler_think_freeze_enabled() {
-    static const bool on =
-        env_bool_pair("RADIANCE_THINK_FREEZE_BREAKER", "AFF_THINK_FREEZE_BREAKER", true);
-    return on;
-}
-
-float sampler_parse_think_soft_close_frac(const char* s) {
-    if (!s || !*s) return 0.0f;
-    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') ++s;
-    if (!*s) return 0.0f;
-    char* end = nullptr;
-    const float v = std::strtof(s, &end);
-    if (end == s || !std::isfinite(v) || v <= 0.0f) return 0.0f;
-    return v > 1.0f ? 1.0f : v;
-}
-
-float sampler_think_soft_close_frac() {
-    static const float frac = []() {
-        const char* v = std::getenv("RADIANCE_THINK_SOFT_CLOSE_FRAC");
-        if (!v) v = std::getenv("AFF_THINK_SOFT_CLOSE_FRAC");
-        return sampler_parse_think_soft_close_frac(v);
-    }();
-    return frac;
-}
-
-bool sampler_is_think_boundary_piece(std::string_view bytes) {
-    return bytes.find('\n') != std::string_view::npos;
-}
-
-bool sampler_think_freeze_tripped(const int32_t* toks, int64_t n, int distinct_max) {
-    if (!toks || n <= 0) return false;
-    const int dmax = distinct_max > 0 ? distinct_max : env_think_freeze_distinct();
-    const int64_t short_loop_window = 1024;
-    const int64_t short_loop_span = 16;
-    const int64_t short_loop_repeats = 3;
-    /* 1. Short periodic loop (period 1..16 repeating at the tail). */
-    const int64_t ln = std::min<int64_t>(n, short_loop_window);
-    const int32_t* loop_tail = toks + (n - ln);
-    if (ln >= 48) {
-        const int64_t max_per = std::min<int64_t>(short_loop_span, ln / short_loop_repeats);
-        for (int64_t per = 1; per <= max_per; ++per) {
-            const int64_t need =
-                std::max<int64_t>(per * short_loop_repeats, per <= 4 ? 24 : per * short_loop_repeats);
-            if (ln < need || (need % per) != 0) continue;
-            const int32_t* win = loop_tail + (ln - need);
-            const int32_t* pat = win + (need - per);
-            bool all_eq = true;
-            for (int64_t off = 0; off < need && all_eq; off += per) {
-                for (int64_t j = 0; j < per; ++j) {
-                    if (win[off + j] != pat[j]) { all_eq = false; break; }
-                }
-            }
-            if (all_eq) return true;
-        }
-    }
-    /* 2. Distinct token collapse over trailing 256 tokens. */
-    if (n >= 512) {
-        const int64_t wlen = std::min<int64_t>(n, 256);
-        const int32_t* w = toks + (n - wlen);
-        std::unordered_set<int32_t> uniq;
-        uniq.reserve((size_t)dmax + 8);
-        for (int64_t i = 0; i < wlen; ++i) {
-            uniq.insert(w[i]);
-            if ((int)uniq.size() > dmax) break;
-        }
-        if ((int)uniq.size() <= dmax) return true;
-    }
-    /* 3. Low lexical novelty over trailing 512 tokens. */
-    if (n >= 1024) {
-        const int64_t wlen = std::min<int64_t>(n, 512);
-        const int32_t* w = toks + (n - wlen);
-        std::unordered_set<int32_t> uniq;
-        uniq.reserve((size_t)(wlen / 2));
-        for (int64_t i = 0; i < wlen; ++i) uniq.insert(w[i]);
-        if ((float)uniq.size() / (float)wlen < 0.28f) return true;
-    }
-    return false;
-}
-
-void Sampler::attach_vocab(const VocabView* v) {
-    vocab_ = v;
-    think_boundary_.clear();
-    if (!v) return;
-    const int32_t n = v->n_tokens();
-    if (n <= 0) return;
-    think_boundary_.resize((size_t)n, 0);
-    for (int32_t id = 0; id < n; ++id) {
-        if (sampler_is_think_boundary_piece(v->token_piece(id)))
-            think_boundary_[(size_t)id] = 1;
-    }
-}
-
-/* ================================================================== grammar triggers
- *
- * Translates a chat template's triggers into the two forms GbnfGrammar checks as tokens arrive:
- * token ids compared against the emitted id, and literal words searched in the emitted bytes.
- * This needs the vocabulary, so it happens here rather than in the server.
- *
- * A word is tokenised with special tokens recognised, since template markers such as
- * `<tool_call>` are usually special tokens. If it is one token it becomes an id trigger;
- * otherwise it is matched as bytes, because the tokeniser may split it differently depending on
- * context. A wrong translation fails silently: the trigger never fires and the call comes out
- * unconstrained.
- *
- * Regular-expression triggers are refused at admission, naming the pattern; their matcher would
- * run over the reply once per token on the scheduler thread. */
 static int resolve_triggers(const VocabView& vocab,
                             const std::vector<SamplingParams::GrammarTrigger>& triggers,
                             std::vector<std::string>* words, std::vector<int32_t>* tokens,
                             std::string* err) {
     words->clear();
     tokens->clear();
+    std::vector<RadRustSamplerTrigger> rtrig;
+    rtrig.reserve(triggers.size());
     for (const auto& t : triggers) {
-        if (t.value.empty()) continue;
-        std::vector<int32_t> ids;
-        switch (t.type) {
-            case 0:      /* token: the spelling of exactly one token */
-            case 1: {    /* word */
-                const int st = vocab.tokenize_special(t.value, &ids);
-                if (st < 0) {
-                    if (err) *err = "grammar trigger '" + t.value + "' could not be tokenised";
-                    return st;
-                }
-                if (ids.size() == 1) { tokens->push_back(ids[0]); break; }
-                if (t.type == 0) {
-                    if (err) *err = "grammar trigger token '" + t.value +
-                                    "' is not a single token in this vocabulary";
-                    return RAD_E_INVAL;
-                }
-                words->push_back(t.value);
-                break;
-            }
-            case 2:      /* pattern */
-            case 3:      /* pattern_full */
-                if (err) *err = "this chat template triggers its tool-call grammar on the "
-                                "regular expression '" + t.value + "'; only word and token "
-                                "triggers are supported";
-                return RAD_E_UNSUPPORTED;
-            default:
-                if (err) *err = "unknown grammar trigger type " + std::to_string(t.type);
-                return RAD_E_INVAL;
-        }
+        rtrig.push_back({ (int32_t)t.type,
+                          reinterpret_cast<const uint8_t*>(t.value.data()),
+                          t.value.size() });
     }
-    return RAD_OK;
+    struct EmitCtx {
+        std::vector<std::string>* words;
+        std::vector<int32_t>*     tokens;
+    } ectx{ words, tokens };
+    auto emit_w = +[](void* ctx, const uint8_t* ptr, size_t len) {
+        static_cast<EmitCtx*>(ctx)->words->emplace_back(reinterpret_cast<const char*>(ptr), len);
+    };
+    auto emit_t = +[](void* ctx, int32_t tok) {
+        static_cast<EmitCtx*>(ctx)->tokens->push_back(tok);
+    };
+    char err_buf[512] = "";
+    const int32_t rc = rad_rust_sampler_resolve_triggers(
+        rtrig.data(), rtrig.size(), cb_tokenize_special, const_cast<VocabView*>(&vocab),
+        emit_w, emit_t, &ectx, reinterpret_cast<uint8_t*>(err_buf), sizeof(err_buf));
+    if (rc < 0 && err && err_buf[0]) *err = err_buf;
+    return (int)rc;
 }
-
-/* A lazy grammar waits for a trigger before it constrains anything, so one without a trigger
- * would leave the whole reply unconstrained. */
-static const char* const kLazyNoTrigger =
-    "a lazy grammar needs at least one word or token trigger; without one it never constrains";
 
 /* ================================================================== small helpers */
 
-/* Copy this rank's window out of a whole-vocabulary bitmask. The engine splits the head on a
- * multiple of 32, so `vocab_off` is normally word-aligned; the bitwise path covers any other
- * shard boundary, where a misaligned copy would admit the wrong tokens. */
 void Sampler::shard_mask(uint32_t* dst) const {
-    const int64_t full = (int64_t)mask_full_.size();
-    std::memset(dst, 0, (size_t)mask_words_ * 4);
-    if ((cfg_.vocab_off & 31) == 0) {
-        const int64_t w0 = cfg_.vocab_off >> 5;
-        const int64_t n  = std::min(mask_words_, full - w0);
-        if (n > 0) std::memcpy(dst, mask_full_.data() + w0, (size_t)n * 4);
-        return;
-    }
-    /* The window is the full mask's bitstream shifted right by vocab_off: word i of the shard is
-     * (full[w0+i] >> sh) | (full[w0+i+1] << (32-sh)), which simd::bitstream_shr does a vector at
-     * a time where the per-bit loop did one bit (and one dependent read-modify-write) at a time.
-     * Bits at or past the last global token this shard may name are cleared after, as the loop's
-     * `g >= n_vocab` break cleared them: the shift can pull in bits past n_vocab that
-     * mask_full_'s tail word happens to hold. */
-    const int64_t w0 = cfg_.vocab_off >> 5;
-    const unsigned sh = (unsigned)(cfg_.vocab_off & 31);
-    const int64_t have = full - w0;   /* source words at and after w0 */
-    const int64_t local = std::min<int64_t>(cfg_.n_vocab_local, cfg_.n_vocab - cfg_.vocab_off);
-    if (have <= 0 || local <= 0) return;
-    /* bitstream_shr pairs word i with i+1 and reads one past its count as zero. Given words-1, it
-     * reads source word words-1 as zero for dst[words-2], so that word's high bits are added
-     * after; the last word -- whose high half is a real source word when the shard is narrower
-     * than the source -- is finished by hand. */
-    const int64_t words = std::min<int64_t>(mask_words_, have);
-    if (words > 1) {
-        simd::bitstream_shr(dst, mask_full_.data() + w0, (size_t)(words - 1), sh);
-        dst[words - 2] |= mask_full_[(size_t)(w0 + words - 1)] << (32 - sh);
-    }
-    if (words >= 1) {
-        const int64_t i = words - 1;
-        const uint32_t hi = w0 + i + 1 < full ? mask_full_[(size_t)(w0 + i + 1)] : 0u;
-        dst[i] = (mask_full_[(size_t)(w0 + i)] >> sh) | (hi << (32 - sh));
-    }
-    if (local < words * 32) {
-        if (local & 31) dst[local >> 5] &= (1u << (uint32_t)(local & 31)) - 1u;
-        for (int64_t i = (local + 31) >> 5; i < words; ++i) dst[i] = 0;
-    }
+    rad_rust_sampler_shard_mask(mask_full_.data(), mask_full_.size(), cfg_.vocab_off,
+                                cfg_.n_vocab, cfg_.n_vocab_local, dst, mask_words_);
 }
 
 /* rad_runtime.h's RAD_B / RAD_W macros are C compound literals, legal C++ only as an extension,
  * and core code builds -Wall -Wextra clean, so operands are built the ordinary way. */
-/* Operands are always narrowed to this step's rows. `M` is only the band's upper bound, so
- * kernels take the row count from the operand (arch/common/rad_arch.h); at the declared extent,
- * max_seqs * (max_spec + 1), every stage would do a vocabulary-wide reduction for each empty row.
- *
- * Every buffer here has sampled positions as dim 0, and its strides are products of the trailing
- * dimensions, so shortening dim 0 leaves them correct. */
 static RadOperand opd_rows(rad_buf h, int64_t rows) {
     RadOperand o{};
     o.kind = RAD_OPK_BUF;
@@ -282,8 +92,6 @@ static RadOperand opd_rows(rad_buf h, int64_t rows) {
     return o;
 }
 
-/* An absent optional operand. Operands are positional and the runtime checks an issue against
- * the schema's operand count, so a missing trailing optional must be passed as this. */
 static RadOperand opd_none() {
     RadOperand o{};
     o.kind = RAD_OPK_NONE;
@@ -291,14 +99,23 @@ static RadOperand opd_none() {
 }
 
 static int64_t rows_for(const SamplerConfig& c) {
-    /* One row per sampled position: a verify samples n_spec+1 positions per sequence, each with
-     * its own RNG coordinate. Sized for the worst step, as the arena is (spec §3.1). A step
-     * carries at most max_tok tokens and samples at most one row per token, so a deep drafter
-     * at the default 256 sequences no longer sizes every plane for 256 * (depth + 1) rows; a
-     * drafter's greedy pass stages one row per drafting sequence, so never below max_seqs. */
-    const int64_t want = c.max_seqs * (int64_t)(c.max_spec + 1);
-    if (c.max_tok <= 0) return want;
-    return std::min(want, std::max(c.max_tok, c.max_seqs));
+    return rad_rust_sampler_rows_for(c.max_seqs, c.max_spec, c.max_tok);
+}
+
+void Sampler::attach_vocab(const VocabView* v) {
+    vocab_ = v;
+    think_boundary_.clear();
+    if (!v) return;
+    const int32_t nv = v->n_tokens();
+    if (nv <= 0) return;
+    think_boundary_.resize((size_t)nv, 0);
+    for (int32_t id = 0; id < nv; ++id) {
+        const std::string& p = v->token_piece(id);
+        if (!p.empty() &&
+            rad_rust_sampler_is_think_boundary_piece(
+                reinterpret_cast<const uint8_t*>(p.data()), p.size()))
+            think_boundary_[(size_t)id] = 1;
+    }
 }
 
 /* ================================================================== declare */
@@ -492,37 +309,6 @@ int Sampler::declare(RadBuilder* b, const SamplerConfig& cfg) {
         op_merge_     = op_cand("sample_merge_topk");
     }
 
-    short_ = {};
-    if (trav_ && vocab_parallel() && ncand > compact_width) {
-        constexpr int64_t width = compact_width;
-        const int64_t m = std::min<int64_t>(rows, compact_rows);
-        RadParam pc[] = {
-            RadParam{ "M", RAD_P_RANGE, 1, m, nullptr },
-            RadParam{ "n_cand", RAD_P_INT, width, 0, nullptr },
-            RadParam{ "n_vocab", RAD_P_INT, (long long)cfg_.n_vocab, 0, nullptr },
-        };
-        RadParam ag[] = {
-            RadParam{ "world_size", RAD_P_INT, cfg_.world_size, 0, nullptr },
-            RadParam{ "numel", RAD_P_INT, m * width * 2, 0, nullptr },
-            RadParam{ "dtype", RAD_P_STR, 0, 0, "f32" },
-            RadParam{ "row", RAD_P_INT, width * 2, 0, nullptr },
-        };
-        auto& f = short_;
-        f.gather = rad_decl_op(b, "all_gather", ag, 4, nullptr, 0);
-        f.merge = rad_decl_op(b, "sample_merge_topk", pc, 2, nullptr, 0);
-        f.topp = rad_decl_op(b, "sample_topp", pc, 2, nullptr, 0);
-        f.pick = rad_decl_op(b, "sample_pick", pc, 2, nullptr, 0);
-        f.verify = rad_decl_op(b, "mtp_trav_verify", pc, 3, nullptr, 0);
-        if (f.gather && f.merge && f.topp && f.pick && f.verify) {
-            f.ids = decl("sampler.short_idx", RAD_I32, m, width, RAD_BUF_PERSIST);
-            f.vals = decl("sampler.short_val", RAD_F32, m, width, RAD_BUF_PERSIST);
-            f.pairs = decl("sampler.short_pairs", RAD_U32, m, 2 * width, RAD_BUF_PERSIST);
-            f.gathered = decl("sampler.short_gathered", RAD_U32, m, 2 * width * cfg_.world_size,
-                              RAD_BUF_PERSIST);
-            if (!f.ids || !f.vals || !f.pairs || !f.gathered) return RAD_E_NOMEM;
-        }
-    }
-
     /* The raw-distribution summary, at a width that fits every request's top_logprobs. If it
      * does not resolve, check_request refuses only requests that ask for logprobs. */
     {
@@ -644,149 +430,77 @@ Sampler::~Sampler() { stage_free(); }
 
 /* ================================================================== admission */
 
-/* Whether the history stages run, shared by admission, request setup and step staging so they
- * agree. As in llama.cpp, a window of 0 turns a stage off and DRY needs a base >= 1. DRY also
- * requires a positive multiplier; a negative one would reward repetition. */
 static bool penalties_on(const SamplingParams& sp) {
-    return sp.penalty_last_n != 0 &&
-           (sp.rep_penalty != 1.0f || sp.freq_penalty != 0.0f || sp.pres_penalty != 0.0f);
+    return rad_rust_sampler_penalties_on(sp.penalty_last_n, sp.rep_penalty,
+                                         sp.freq_penalty, sp.pres_penalty);
 }
 
 static bool dry_on(const SamplingParams& sp) {
-    return sp.dry_multiplier > 0.0f && sp.dry_base >= 1.0f && sp.dry_penalty_last_n != 0;
+    return rad_rust_sampler_dry_on(sp.dry_multiplier, sp.dry_base, sp.dry_penalty_last_n);
 }
 
-/* The windowed no-repeat-ngram ban: n-gram length 0 is off (the request default). A window <= 0
- * is legal and means the whole staged history, the un-windowed processor; it is not a separate
- * switch, because the reference's windowed form is what the model ships and a ban with no window
- * is still a ban. */
 static bool ngram_ban_on(const SamplingParams& sp) {
-    return sp.ngram_ban_n > 0;
+    return rad_rust_sampler_ngram_ban_on(sp.ngram_ban_n);
 }
 
 int Sampler::check_request(const SamplingParams& sp, std::string* why) const {
-    auto refuse = [&](const char* what, int st) {
-        if (why) *why = what;
-        return st;
-    };
+    std::vector<RadRustSamplerTrigger> rtrig;
+    rtrig.reserve(sp.grammar_triggers.size());
+    for (const auto& t : sp.grammar_triggers) {
+        rtrig.push_back({ (int32_t)t.type,
+                          reinterpret_cast<const uint8_t*>(t.value.data()),
+                          t.value.size() });
+    }
+    RadRustSamplerAdmitSpec spec{};
+    spec.temp               = sp.temp;
+    spec.top_p              = sp.top_p;
+    spec.min_p              = sp.min_p;
+    spec.typical_p          = sp.typical_p;
+    spec.rep_penalty        = sp.rep_penalty;
+    spec.freq_penalty       = sp.freq_penalty;
+    spec.pres_penalty       = sp.pres_penalty;
+    spec.xtc_probability    = sp.xtc_probability;
+    spec.xtc_threshold      = sp.xtc_threshold;
+    spec.dry_multiplier     = sp.dry_multiplier;
+    spec.dry_base           = sp.dry_base;
+    spec.top_k              = sp.top_k;
+    spec.penalty_last_n     = sp.penalty_last_n;
+    spec.dry_allowed_length = sp.dry_allowed_length;
+    spec.dry_penalty_last_n = sp.dry_penalty_last_n;
+    spec.ngram_ban_n        = sp.ngram_ban_n;
+    spec.ngram_window       = sp.ngram_window;
+    spec.n_probs            = sp.n_probs;
+    spec.thinking_budget    = sp.thinking_budget;
+    spec.dry_breakers_count = sp.dry_seq_breakers.size();
+    spec.has_grammar        = !sp.grammar.empty();
+    spec.grammar_lazy       = sp.grammar_lazy;
+    spec.temp_last          = sp.temp_last;
+    spec.max_candidates     = cfg_.max_candidates;
+    spec.vocab_parallel     = vocab_parallel();
+    spec.has_vocab          = vocab_ != nullptr;
+    spec.has_op_logprobs    = op_logprobs_ != RAD_NULL_HANDLE;
+    spec.has_op_argmax      = op_argmax_ != RAD_NULL_HANDLE;
+    spec.has_op_temp        = op_temp_ != RAD_NULL_HANDLE;
+    spec.has_op_pick        = op_pick_ != RAD_NULL_HANDLE;
+    spec.has_op_topk        = op_topk_ != RAD_NULL_HANDLE;
+    spec.has_op_topp        = op_topp_ != RAD_NULL_HANDLE;
+    spec.has_op_minp        = op_minp_ != RAD_NULL_HANDLE;
+    spec.has_op_typical     = op_typical_ != RAD_NULL_HANDLE;
+    spec.has_op_xtc         = op_xtc_ != RAD_NULL_HANDLE;
+    spec.has_op_temp_late   = op_temp_late_ != RAD_NULL_HANDLE;
+    spec.has_op_dry         = op_dry_ != RAD_NULL_HANDLE;
+    spec.has_op_ngram_ban   = op_ngram_ban_ != RAD_NULL_HANDLE;
+    spec.has_op_mask        = op_mask_ != RAD_NULL_HANDLE;
+    spec.has_op_penalties   = op_penalties_ != RAD_NULL_HANDLE;
+    spec.triggers           = rtrig.data();
+    spec.n_triggers         = rtrig.size();
 
-    /* Each range is tested as "inside", so a NaN fails it. top_p and typical_p are (0, 1], as
-     * the server takes them: the chain reads 0 as off, where llama.cpp keeps one candidate, so
-     * 0 has no single meaning to honour. */
-    if (sp.top_k < 0)                       return refuse("top_k is negative", RAD_E_INVAL);
-    if (!(sp.top_p > 0.0f && sp.top_p <= 1.0f))
-        return refuse("top_p is outside (0,1]", RAD_E_INVAL);
-    if (!(sp.min_p >= 0.0f && sp.min_p <= 1.0f))
-        return refuse("min_p is outside [0,1]", RAD_E_INVAL);
-    if (!(sp.typical_p > 0.0f && sp.typical_p <= 1.0f))
-        return refuse("typical_p is outside (0,1]", RAD_E_INVAL);
-    if (!(sp.temp >= 0.0f) || !std::isfinite(sp.temp) || (sp.temp > 0.0f && sp.temp < 1e-6f))
-        return refuse("temperature must be 0 or finite and >= 1e-6", RAD_E_INVAL);
-    if (!std::isfinite(sp.freq_penalty) || !std::isfinite(sp.pres_penalty))
-        return refuse("frequency_penalty and presence_penalty must be finite", RAD_E_INVAL);
-    if (!(sp.xtc_probability >= 0.0f && sp.xtc_probability <= 1.0f))
-        return refuse("xtc_probability is outside [0,1]", RAD_E_INVAL);
-    if (!(sp.xtc_threshold >= 0.0f && sp.xtc_threshold <= 1.0f))
-        return refuse("xtc_threshold is outside [0,1]", RAD_E_INVAL);
-    if (sp.top_k > cfg_.max_candidates) {
-        if (why)
-            *why = "top_k " + std::to_string(sp.top_k) + " is wider than the sampler's candidate "
-                   "width of " + std::to_string(cfg_.max_candidates) + " tokens";
-        return RAD_E_INVAL;
-    }
-    /* The penalty divides a positive logit by rep_penalty, so 0 or subnormal would make it infinite. */
-    if (penalties_on(sp) && (!(sp.rep_penalty >= 1e-6f && sp.rep_penalty <= 1e6f) ||
-                             !std::isfinite(sp.rep_penalty)))
-        return refuse("rep_penalty must be finite and in [1e-6, 1e6]", RAD_E_INVAL);
-    /* The DRY kernels read an allowed length below 1 as 2; refused rather than rewritten. */
-    if (dry_on(sp)) {
-        if (!std::isfinite(sp.dry_multiplier) || !std::isfinite(sp.dry_base) ||
-            !(sp.dry_base >= 1.0f && sp.dry_base <= 1e6f))
-            return refuse("dry_multiplier and dry_base must be finite (dry_base in [1, 1e6])",
-                          RAD_E_INVAL);
-        if (sp.dry_allowed_length < 1)
-            return refuse("dry_allowed_length must be >= 1", RAD_E_INVAL);
-    }
-    /* The n-gram ban: an n-gram shorter than 2 is a single-token ban, which the reference defines
-     * (an empty prefix) and this chain implements, so 1 is accepted. A negative n or window has no
-     * meaning; window 0 is the whole staged history. */
-    if (sp.ngram_ban_n < 0)  return refuse("ngram_ban_n is negative", RAD_E_INVAL);
-    if (sp.ngram_window < 0)
-        return refuse("ngram_window is negative (0 searches the whole history)", RAD_E_INVAL);
-    if (sp.thinking_min_tokens < 0)
-        return refuse("thinking_min_tokens is negative", RAD_E_INVAL);
-    if (sp.thinking_budget < -1)
-        return refuse("thinking_budget is below -1", RAD_E_INVAL);
-    if (sp.thinking_budget >= 0 && sp.thinking_min_tokens > sp.thinking_budget)
-        return refuse("thinking_min_tokens is above thinking_budget", RAD_E_INVAL);
-    if (sp.n_probs > RAD_MAX_LOGPROBS) {
-        if (why) *why = "at most " + std::to_string(RAD_MAX_LOGPROBS) +
-                        " logprobs alternatives may be asked for";
-        return RAD_E_INVAL;
-    }
-    /* Each breaker is a full-vocabulary scan on the scheduler thread (see kDryMaxBreakers).
-     * Refused rather than truncated, which would silently change the output. */
-    if (dry_on(sp) && sp.dry_seq_breakers.size() > kDryMaxBreakers) {
-        if (why)
-            *why = "dry_sequence_breakers has " + std::to_string(sp.dry_seq_breakers.size()) +
-                   " entries; at most " + std::to_string(kDryMaxBreakers) + " are accepted";
-        return RAD_E_INVAL;
-    }
-
-    /* An unresolved sampler is a named refusal, never a silent skip. */
-    auto need = [&](bool wanted, rad_op h, const char* n) -> const char* {
-        return (wanted && !h) ? n : nullptr;
-    };
-    /* Under a split vocabulary, or when it asks for logprobs, a greedy request is staged as a
-     * top-1 chain row (see build_step), so it needs the chain ops (temperature, top-k, pick)
-     * rather than the argmax. run() issues the temperature stage only when some chain row has a
-     * temperature other than 0 or 1, the two the stage leaves as they are. */
-    const bool lp = sp.n_probs >= 0;
-    const bool greedy_chain = sp.greedy() && (vocab_parallel() || lp);
-    const char* missing = nullptr;
-    if (!missing) missing = need(lp, op_logprobs_, "sample_logprobs");
-    if (!missing) missing = need(sp.greedy() && !greedy_chain, op_argmax_, "sample_argmax");
-    if (!missing) missing = need(!sp.greedy() || greedy_chain, op_temp_, "sample_temp");
-    if (!missing) missing = need(!sp.greedy() || greedy_chain, op_pick_, "sample_pick");
-    /* Every chain row needs top-k, whatever its top_k: it writes the candidate set the later
-     * stages read. top_k = 0 means the whole candidate width (max_candidates). */
-    if (!missing) missing = need(!sp.greedy() || greedy_chain, op_topk_, "sample_topk");
-    if (!missing) missing = need(sp.top_p < 1.0f, op_topp_, "sample_topp");
-    if (!missing) missing = need(sp.min_p > 0.0f, op_minp_, "sample_minp");
-    if (!missing) missing = need(sp.typical_p < 1.0f, op_typical_, "sample_typical");
-    if (!missing) missing = need(sp.xtc_probability > 0.0f, op_xtc_, "sample_xtc");
-    if (!missing) missing = need(!sp.greedy() && sp.temp_last, op_temp_late_,
-                                 "sample_temp (over the candidates, for temperature last)");
-    if (!missing) missing = need(dry_on(sp), op_dry_, "sample_dry");
-    if (!missing) missing = need(ngram_ban_on(sp), op_ngram_ban_, "sample_ngram_ban");
-    if (!missing) missing = need(!sp.grammar.empty() || sp.thinking_min_tokens > 0 ||
-                                 sp.thinking_budget >= 0 || !sp.suppress_tokens.empty(),
-                                 op_mask_, "sample_mask");
-    if (!missing) missing = need(penalties_on(sp), op_penalties_, "sample_penalties");
-    if (missing) {
-        if (why) *why = std::string("no kernel resolved for '") + missing + "'";
-        return RAD_E_NOKERNEL;
-    }
-
-    if (!sp.grammar.empty() && !vocab_)
-        return refuse("a grammar was requested before the vocabulary was attached", RAD_E_STATE);
-
-    /* Resolved here as well as in begin_request, so unsupported triggers are refused at
-     * admission rather than cancelling the request on the scheduler thread. */
-    if (!sp.grammar.empty() && (sp.grammar_lazy || !sp.grammar_triggers.empty())) {
-        std::vector<std::string> words;
-        std::vector<int32_t>     tokens;
-        std::string              e;
-        const int st = resolve_triggers(*vocab_, sp.grammar_triggers, &words, &tokens, &e);
-        if (st < 0) {
-            if (why) *why = e;
-            return st;
-        }
-        if (sp.grammar_lazy && words.empty() && tokens.empty())
-            return refuse(kLazyNoTrigger, RAD_E_INVAL);
-    }
-
-    return RAD_OK;
+    char err_buf[512] = "";
+    const int32_t rc = rad_rust_sampler_check_request(
+        &spec, cb_tokenize_special, const_cast<VocabView*>(vocab_),
+        reinterpret_cast<uint8_t*>(err_buf), sizeof(err_buf));
+    if (rc < 0 && why && err_buf[0]) *why = err_buf;
+    return (int)rc;
 }
 
 int Sampler::begin_request(uint64_t req_id, const SamplingParams& sp, std::string* err) {
@@ -806,7 +520,6 @@ int Sampler::begin_request(uint64_t req_id, const SamplingParams& sp, std::strin
          * whole assistant turn, which opens with text already in the prompt. A lazy grammar's
          * root starts at its trigger (e.g. `<tool_call>`) and would fail on that prefix. */
         spec.prefix = sp.grammar_lazy ? std::string() : sp.grammar_prefix;
-        spec.program = sp.grammar_program;
         RAD_TRY(resolve_triggers(*vocab_, sp.grammar_triggers, &spec.trigger_words,
                                  &spec.trigger_tokens, err));
         RAD_TRY(grammar_create(spec, *vocab_, &st.grammar, err));
@@ -832,9 +545,6 @@ int Sampler::begin_request(uint64_t req_id, const SamplingParams& sp, std::strin
     st.think.start(sp.reasoning);
     st.think_start_out = sp.reasoning.starts_open ? 0 : -1;
     st.dry_floor = 0;
-    st.gate = st.grammar && sp.grammar_lazy && sp.grammar_after_reasoning && sp.reasoning.known();
-    st.span = sp.reasoning;
-    st.gthink.start(sp.reasoning);
     seqs_[req_id] = std::move(st);
     return RAD_OK;
 }
@@ -848,21 +558,10 @@ std::vector<uint64_t> Sampler::take_failed() {
     return v;
 }
 
-/* Whether `token`, read after `c`, is reasoning a gated lazy grammar does not see: inside the
- * block, its opener or its close. Advances `c`. */
-static bool reasoning_token(ReasoningCount& c, const ReasoningSpan& s, int32_t token) {
-    const bool before = c.inside();
-    c.push(s, token);
-    return before || c.inside() || c.opening();
-}
-
 int Sampler::accept_token(uint64_t req_id, int32_t token) {
     auto it = seqs_.find(req_id);
     if (it == seqs_.end()) return RAD_OK;      /* no grammar, nothing to advance */
     if (!it->second.grammar) return RAD_OK;
-    SeqState& sq = it->second;
-    if (sq.gate && reasoning_token(sq.gthink, sq.span, token) && !sq.grammar->constrains())
-        return RAD_OK;
     /* Timed at Debug, like build_step: runs once per accepted token per rank on the step thread,
      * so it is wall time on every constrained token. */
     if ((int)log_level() < (int)Log::Debug) return it->second.grammar->accept_token(token);
@@ -919,46 +618,11 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
     any_ngram_wl_ = false;
     any_couple_ = false;
     cur_stage_ = params_stage_;
-    short_.issued = false;
     lp_rows_.clear();
     /* The evidence snapshot this build owns; build_greedy never touches it. */
     couple_build_.step = step;
     couple_build_.rows = 0;
     couple_build_.seqs.clear();
-
-    /* DRY's host half for one row whose history `h[0, take)` is staged. Over the window the
-     * kernel uses (the tail of the row, `dry_penalty_last_n` long when positive) it computes the
-     * repeat limit from the most recent breaker (llama.cpp's step 1) and marks whole-breaker
-     * tokens, which are never penalised.
-     *
-     * Returns false when a breaker closer to the end than `allowed_length` rules DRY out for the
-     * row. A row without breakers still gets zero marks, because the plane is shared by the
-     * batch. */
-    auto stage_dry = [&](DeviceSampleParams& p, const int32_t* h, int64_t take,
-                         const DryBreakers* brk, int64_t row) -> bool {
-        const int64_t last_n  = p.dry_penalty_last_n;
-        const int64_t win     = last_n > 0 ? std::min<int64_t>(take, last_n) : take;
-        const int64_t w0      = take - win;
-        const int32_t allowed = p.dry_allowed_length > 0 ? p.dry_allowed_length : 2;
-        uint8_t* f = brk_stage_ + row * cfg_.max_hist + w0;
-        if (!brk) {
-            std::memset(f, 0, (size_t)win);
-            return true;
-        }
-        if (win <= allowed) return true;     /* the kernel takes its own early out */
-        const int rep = dry_rep_limit(*brk, h + w0, (int)win);
-        if (rep < allowed) return false;
-        p.dry_rep_limit = rep < win ? rep : 0;
-        /* Marked from the indexed bitset when there is one (dry_prepare_breakers built it);
-         * is_single answers the same from the map for a set filled by hand. */
-        if (!brk->singles.empty())
-            simd::bitmap_marks(f, h + w0, (size_t)win, brk->singles.data(),
-                               brk->singles.size());
-        else
-            for (int64_t i = 0; i < win; ++i) f[i] = brk->is_single(h[w0 + i]) ? 1 : 0;
-        any_brk_ = true;
-        return true;
-    };
 
     for (Request* r : reqs) {
         if (!r) continue;
@@ -980,7 +644,6 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
 
         const int64_t n_prompt = (int64_t)r->prompt.size();
         const int64_t n_out    = (int64_t)r->output.size();
-        const int64_t n_total  = n_prompt + n_out;
         const bool    pen      = penalties_on(sp);
         const bool    dry      = dry_on(sp);
         const bool    ngram    = ngram_ban_on(sp);
@@ -1005,18 +668,16 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
         const bool walk_tree = gr && n_pos > 1 && tpar;
         if (walk) gr->push_state();
         bool dead = false;
-        ReasoningCount gwalk = st ? st->gthink : ReasoningCount{};
 
         /* The reasoning budget is walked over the window like the grammar: position k is
          * judged by the committed reply plus drafts 0..k-1. */
-        const bool bounded = st && (sp.thinking_min_tokens > 0 || sp.thinking_budget >= 0) &&
-                             sp.reasoning.known();
+        const bool budget = st && sp.thinking_budget >= 0 && sp.reasoning.known();
         const bool track_think = st && sp.reasoning.known();
-        const bool dry_gen_only = sampler_dry_gen_only();
-        const bool dry_reset_think = sampler_dry_reset_on_think_close();
-        const bool dry_skip_constrained = sampler_dry_skip_constrained();
-        const bool dry_skip_think = sampler_dry_skip_think();
-        const bool walk_think = bounded || (dry_skip_think && track_think);
+        const bool dry_gen_only         = rad_rust_sampler_dry_gen_only();
+        const bool dry_reset_think      = rad_rust_sampler_dry_reset_on_think_close();
+        const bool dry_skip_constrained = rad_rust_sampler_dry_skip_constrained();
+        const bool dry_skip_think       = rad_rust_sampler_dry_skip_think();
+        const bool walk_think           = budget || (dry_skip_think && track_think);
         ReasoningCount think;
         if (track_think) {
             if (st->think_seen > (size_t)n_out) {
@@ -1038,50 +699,30 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
             think = st->think;
         }
         const bool think_frozen =
-            track_think && think.inside() && st->think_start_out >= 0 &&
-            n_out > st->think_start_out && sampler_think_freeze_enabled() &&
-            sampler_think_freeze_tripped(r->output.data() + st->think_start_out,
-                                         n_out - st->think_start_out);
+            track_think && think.inside() && st->think_start_out >= 0 && n_out > st->think_start_out &&
+            rad_rust_sampler_think_freeze(r->output.data() + st->think_start_out,
+                                          n_out - st->think_start_out);
         const ReasoningCount think0 = think;
         /* --draft-verify block: the chain rows bound from round 1 on, consecutively, are one block
-         * (abi/rad_spechub.h); each carries the block's length in `blk` so the verify's round-1
+         * (abi/rad_mtp_block.h); each carries the block's length in `blk` so the verify's round-1
          * row decides them together. */
         int64_t blk_row0 = -1;
         int     blk_len = 0;
 
         for (int k = 0; k < n_pos; ++k) {
-            /* Row k's drafts before it: 0..k-1 on a chain, its ancestors (root first) on a tree. */
             int32_t anc[RAD_SCHED_MAX_SPEC];
             int32_t dk = 0;
-            if (tpar) {
-                int32_t chain[RAD_SCHED_MAX_SPEC];
-                for (int32_t j = k; j > 0 && dk < RAD_SCHED_MAX_SPEC;) {
-                    chain[dk++] = j;
-                    int32_t pj = tpar[j - 1];
-                    j = (pj < 0 || pj >= j) ? j - 1 : pj;
-                }
-                for (int32_t t = 0; t < dk; ++t) anc[t] = r->draft[chain[dk - 1 - t] - 1];
-            } else {
-                for (; dk < k; ++dk) anc[dk] = r->draft[dk];
-            }
-            /* A gated lazy grammar is offered the drafts as accept_token offers tokens: none of
-             * the reasoning, while it waits for its trigger. */
-            if (walk && k > 0 && !dead &&
-                !(st->gate && reasoning_token(gwalk, st->span, r->draft[k - 1]) &&
-                  !gr->constrains()) &&
-                gr->accept_token(r->draft[k - 1]) < 0)
-                dead = true;
+            const int64_t row = n_seq_++;
+            rad_rust_sampler_build_ancestors(
+                k, r->draft, tpar, anc, &dk, trav_ ? (trav_stage_ + 2 * row) : nullptr, row);
+            if (walk && k > 0 && !dead && gr->accept_token(r->draft[k - 1]) < 0) dead = true;
             bool row_dead = false;   /* a tree row whose path the grammar refuses */
             bool pushed   = false;
             if (walk_tree && dk > 0) {
                 RAD_TRY(gr->push_state());
                 pushed = true;
-                ReasoningCount gk = st->gthink;
-                for (int32_t t = 0; t < dk && !row_dead; ++t) {
-                    if (st->gate && reasoning_token(gk, st->span, anc[t]) && !gr->constrains())
-                        continue;
+                for (int32_t t = 0; t < dk && !row_dead; ++t)
                     row_dead = gr->accept_token(anc[t]) < 0;
-                }
             }
             if (walk_think && tpar) {
                 think = think0;
@@ -1089,37 +730,16 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
             } else if (walk_think && k > 0) {
                 think.push(sp.reasoning, r->draft[k - 1]);
             }
-            const int64_t row = n_seq_++;
-            /* The traversal verify's tree: this row's parent row in the step (-1 for the
-             * request's first row) and its own draft token. A chain's row k hangs off row k - 1. */
-            if (trav_) {
-                int32_t pk = -1;
-                if (k > 0) {
-                    pk = k - 1;
-                    if (tpar) { const int32_t pj = tpar[k - 1]; if (pj >= 0 && pj < k) pk = pj; }
-                }
-                trav_stage_[2 * row]     = pk < 0 ? -1 : (int32_t)(row - k + pk);
-                trav_stage_[2 * row + 1] = k > 0 && r->draft ? r->draft[k - 1] : 0;
-            }
-            /* Row k verifies draft k against the state its round left. A row with no bound state
-             * (the bonus row, a greedy row, an uncoupled step) gets a zeroed one, and the verify
-             * leaves the pick's token alone. */
             if (couple_) {
                 couple_stage_[row] = RadMtpCoupleState{};
                 const auto sit = seqs_.find(r->id);
-                /* A suffix or hybrid prompt-lookup chain (Request::draft_suffix / draft_ngram) was
-                 * not drawn from the head's law: no row of it binds a state, so each is the
-                 * target's plain draw. */
                 if (sit != seqs_.end() && !sp.greedy() && r->draft && !r->draft_suffix &&
-                    !r->draft_ngram && k + 1 < n_pos && k < sit->second.couple_n) {
+                    k + 1 < n_pos && k < sit->second.couple_n) {
                     const RadMtpCoupleState& c = sit->second.couple[k];
-                    /* Same request and seed, this row's round, position and proposed token
-                     * (rad_mtp_couple_binds); anything else is a stale state from another step. */
-                    if (rad_mtp_couple_binds(c, r->id, sp.seed, (uint64_t)n_out, k, r->draft[k],
-                                             cfg_.n_vocab)) {
+                    if (rad_rust_sampler_couple_bind(
+                            reinterpret_cast<const RadRustMtpCoupleState*>(&c), r->id, sp.seed,
+                            (uint64_t)n_out, k, r->draft[k], cfg_.n_vocab)) {
                         couple_stage_[row] = c;
-                        couple_stage_[row].blk = 0;
-                        couple_stage_[row].pad_ = 0;
                         if (cfg_.draft_verify_block && !tpar) {
                             if (k == 0) { blk_row0 = row; blk_len = 0; }
                             if (blk_row0 >= 0 && k == blk_len) {
@@ -1138,138 +758,72 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
                 }
             }
 
-            DeviceSampleParams& p = params_stage_[row];
-            std::memset(&p, 0, sizeof p);
-
-            p.seed = sp.seed;
-            /* Output position: draft position k is token n_out + k, so its draw is the same with
-             * or without speculation. On a tree it is the row's depth: siblings share a prefix
-             * length, hence a coordinate, hence the target's draw there. */
-            p.pos = (uint64_t)(n_out + dk);
-
-            p.temp        = sp.temp;
-            p.top_p       = sp.top_p;
-            p.min_p       = sp.min_p;
-            p.typical_p   = sp.typical_p;
-            p.rep_penalty = sp.rep_penalty;
-            p.freq_penalty = sp.freq_penalty;
-            p.pres_penalty = sp.pres_penalty;
-            p.xtc_probability = sp.xtc_probability;
-            p.xtc_threshold   = sp.xtc_threshold;
-            p.dry_multiplier  = sp.dry_multiplier;
-            p.dry_base        = sp.dry_base;
-            p.top_k              = sp.top_k;
-            p.penalty_last_n     = sp.penalty_last_n;
-            p.dry_allowed_length = sp.dry_allowed_length;
-            p.dry_penalty_last_n = sp.dry_penalty_last_n;
-            p.mask_row = -1;
-
-            /* The n-gram ban's pair, staged for every row so a row that turns it off cannot inherit
-             * its predecessor's values. */
-            ngram_stage_[2 * row]     = (int32_t)sp.ngram_ban_n;
-            ngram_stage_[2 * row + 1] = (int32_t)sp.ngram_window;
-
-            /* The ban's whitelist, cut to this rank's shard like the grammar mask (shard_mask):
-             * global ids outside it exempt nothing here. Every row that runs the ban gets its
-             * words freshly written -- the plane is uploaded whole with the ban, so a row must
-             * never read another request's stale exemptions. */
-            if (ngram) {
-                uint32_t* w = ngram_wl_stage_ + row * mask_words_;
-                std::memset(w, 0, (size_t)mask_words_ * 4);
-                for (int32_t id : sp.ngram_whitelist) {
-                    const int64_t at = (int64_t)id - cfg_.vocab_off;
-                    if (at < 0 || at >= cfg_.n_vocab_local) continue;
-                    w[at >> 5] |= 1u << (uint32_t)(at & 31);
-                    any_ngram_wl_ = true;
-                }
-            }
-
-            /* Greedy over a split vocabulary is a top-1 chain row, not an argmax: sample_argmax
-             * writes a column of this rank's shard, not a token id. Top-k plus the merge produce
-             * global ids, and the pick over one candidate is deterministic. A greedy row asking
-             * for logprobs is staged the same way, because logprobs_for reads the drawn value
-             * from the candidate plane; the argmax and top-k share a tie rule, so the token is
-             * unchanged.
-             *
-             * Such a row does not carry RAD_SP_GREEDY: candidate stages skip flagged rows, so the
-             * pick does not overwrite the argmax's token. */
-            const bool want_lp = sp.n_probs >= 0;
-            if (sp.greedy()) {
-                if (vocab_parallel() || want_lp) p.top_k = 1;
-                else                             p.flags |= RAD_SP_GREEDY;
-            }
-            if (want_lp) p.flags |= RAD_SP_LOGPROBS;
-            if (sp.xtc_probability > 0.0f) p.flags |= RAD_SP_XTC;
-            /* Temperature last: the row's temperature goes in the late row and 1 (skipped) in the
-             * early one; otherwise the reverse. Every row gets a late row, because the late stage
-             * is issued over the whole batch. */
-            const bool late = sp.temp_last && !sp.greedy() && sp.temp != 1.0f;
-            DeviceSampleParams& lp = late_stage_[row];
-            lp = p;
-            lp.temp = late ? sp.temp : 1.0f;
-            if (late) {
-                p.temp = 1.0f;
-                any_late_ = true;
-            }
-
-            /* History for the penalties, DRY and the n-gram ban, staged only for rows that run one
-             * of them: prompt, output so far and, at draft position k, the k drafts before it (they
-             * are emitted only if accepted, as one token at a time). Oldest first, truncated to
-             * max_hist; penalty_last_n still decides how much counts. Each row owns its row of the
-             * plane, so hist_off stays 0. The n-gram ban's own window is `ngram_window`, applied to
-             * this span, so the reference's update order holds at a verify: position k sees the
-             * drafts before it, as the processor would after emitting them. */
-            const bool constrained_row = gr && !dead && !row_dead && gr->constrains();
+            const bool constrained_row   = gr && !dead && !row_dead && gr->constrains();
             const bool clean_constrained = constrained_row && dry_skip_constrained;
-            const bool skip_dry_think = dry_skip_think && track_think && think.inside();
-            const bool row_pen = pen && !clean_constrained;
-            const bool row_dry = dry && !clean_constrained && !skip_dry_think;
+            const bool skip_dry_think    = dry_skip_think && track_think && think.inside();
 
-            if (row_pen || row_dry || ngram) {
-                const int64_t len  = n_total + dk;
-                const int64_t take = std::min<int64_t>(len, cfg_.max_hist);
-                int32_t* h = hist_stage_ + row * cfg_.max_hist;
-                /* The three sources are contiguous runs of one logical sequence, so the tail
-                 * `take` long is at most three memcpys where the element loop branched per token
-                 * (per row per step: at 8k of history the copies are the difference between a
-                 * few microseconds of memcpy and tens of the branchy loop). */
-                {
-                    int64_t i = 0, src = len - take;
-                    auto seg = [&](const int32_t* p, int64_t base, int64_t end) {
-                        if (src >= end || i >= take) return;
-                        const int64_t n = std::min(end - src, take - i);
-                        if (n > 0) {
-                            std::memcpy(h + i, p + (src - base), (size_t)n * sizeof(int32_t));
-                            i += n;
-                            src += n;
-                        }
-                    };
-                    seg(r->prompt.data(), 0, n_prompt);
-                    seg(r->output.data(), n_prompt, n_total);
-                    seg(anc, n_total, len);
-                }
-                p.hist_len = (int32_t)take;
-                if (row_pen) p.flags |= RAD_SP_PENALTY;
-                if (row_dry) {
-                    const int64_t dry_floor =
-                        std::max<int64_t>(dry_gen_only ? n_prompt : 0, st ? st->dry_floor : 0);
-                    if (dry_floor > 0) {
-                        const int64_t avail_dry = std::max<int64_t>(0, len - dry_floor);
-                        if (avail_dry > 0) {
-                            const int64_t eff = p.dry_penalty_last_n > 0
-                                ? std::min<int64_t>(p.dry_penalty_last_n, avail_dry)
-                                : avail_dry;
-                            p.dry_penalty_last_n = (int32_t)std::min<int64_t>(eff, take);
-                            if (stage_dry(p, h, take, brk, row)) p.flags |= RAD_SP_DRY;
-                        }
-                    } else if (stage_dry(p, h, take, brk, row)) {
-                        p.flags |= RAD_SP_DRY;
-                    }
-                }
-                /* A row whose history is shorter than its n-gram has nothing to ban (the reference
-                 * skips it too), so the op is issued only when some row has a full n-gram. */
-                if (ngram && take >= sp.ngram_ban_n) any_ngram_ = true;
-            }
+            DeviceSampleParams& p = params_stage_[row];
+            RadRustSamplerStageRowIn sr{};
+            sr.row                = row;
+            sr.seed               = sp.seed;
+            sr.n_out              = n_out;
+            sr.dk                 = dk;
+            sr.vocab_off          = cfg_.vocab_off;
+            sr.n_vocab_local      = cfg_.n_vocab_local;
+            sr.max_hist           = cfg_.max_hist;
+            sr.mask_words         = mask_words_;
+            sr.vocab_parallel     = vocab_parallel();
+            sr.temp               = sp.temp;
+            sr.top_p              = sp.top_p;
+            sr.min_p              = sp.min_p;
+            sr.typical_p          = sp.typical_p;
+            sr.rep_penalty        = sp.rep_penalty;
+            sr.freq_penalty       = sp.freq_penalty;
+            sr.pres_penalty       = sp.pres_penalty;
+            sr.xtc_probability    = sp.xtc_probability;
+            sr.xtc_threshold      = sp.xtc_threshold;
+            sr.dry_multiplier     = sp.dry_multiplier;
+            sr.dry_base           = sp.dry_base;
+            sr.top_k              = sp.top_k;
+            sr.penalty_last_n     = sp.penalty_last_n;
+            sr.dry_allowed_length = sp.dry_allowed_length;
+            sr.dry_penalty_last_n = sp.dry_penalty_last_n;
+            sr.ngram_ban_n        = (int32_t)sp.ngram_ban_n;
+            sr.ngram_window       = (int32_t)sp.ngram_window;
+            sr.n_probs            = sp.n_probs;
+            sr.greedy             = sp.greedy();
+            sr.temp_last          = sp.temp_last;
+            sr.pen                = pen && !clean_constrained;
+            sr.dry                = dry && !clean_constrained && !skip_dry_think;
+            sr.ngram              = ngram;
+            sr.prompt             = r->prompt.data();
+            sr.n_prompt           = n_prompt;
+            sr.output             = r->output.data();
+            sr.anc                = anc;
+            sr.ngram_whitelist    = sp.ngram_whitelist.data();
+            sr.ngram_wl_len       = sp.ngram_whitelist.size();
+            sr.brk_ctx            = brk;
+            sr.brk_singles        = brk ? brk->singles.data() : nullptr;
+            sr.brk_singles_len    = brk ? brk->singles.size() : 0;
+            sr.rep_limit_cb       = cb_dry_rep_limit;
+            sr.is_single_cb       = cb_dry_is_single;
+            sr.dry_floor          = std::max<int64_t>(dry_gen_only ? n_prompt : 0, st ? st->dry_floor : 0);
+
+            RadRustSamplerStageRowOut sro{};
+            rad_rust_sampler_stage_row(
+                &sr,
+                reinterpret_cast<RadRustSampleParams*>(&p),
+                reinterpret_cast<RadRustSampleParams*>(&late_stage_[row]),
+                ngram_stage_ + 2 * row,
+                ngram_wl_stage_ + row * mask_words_,
+                hist_stage_ + row * cfg_.max_hist,
+                brk_stage_ + row * cfg_.max_hist,
+                &sro);
+            any_brk_      |= sro.any_brk;
+            any_late_     |= sro.any_late;
+            any_ngram_    |= sro.any_ngram;
+            any_ngram_wl_ |= sro.any_ngram_wl;
+            const bool want_lp = sp.n_probs >= 0;
 
             if (constrained_row) {
                 uint32_t* dst = mask_stage_ + row * mask_words_;
@@ -1342,39 +896,23 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
             const int32_t prev_tok =
                 k == 0 ? (n_out > 0 ? r->output[(size_t)(n_out - 1)] : -1)
                        : (tpar ? (dk > 0 ? anc[dk - 1] : -1) : r->draft[k - 1]);
-            const float soft_frac = sampler_think_soft_close_frac();
+            const float soft_frac = rad_rust_sampler_think_soft_close_frac();
             const bool soft_close =
-                bounded && think.inside() && soft_frac > 0.0f && sp.thinking_budget > 0 &&
-                think.body >= sp.thinking_min_tokens &&
+                budget && think.inside() && soft_frac > 0.0f && sp.thinking_budget > 0 &&
                 think.body >= (int64_t)((double)sp.thinking_budget * (double)soft_frac) &&
                 prev_tok >= 0 && (size_t)prev_tok < think_boundary_.size() &&
                 think_boundary_[(size_t)prev_tok] != 0;
-            if (bounded && think.inside()) {
-                if (think.body < sp.thinking_min_tokens) {
-                    if (sp.reasoning.n_close <= 1) {
-                        suppress_token(p, row, sp.reasoning.close);
-                    } else if (think.close_pos + 1 == sp.reasoning.n_close) {
-                        suppress_token(p, row, sp.reasoning.close_seq[sp.reasoning.n_close - 1]);
-                        if (sp.reasoning.close_alt_last >= 0)
-                            suppress_token(p, row, sp.reasoning.close_alt_last);
-                    }
-                } else if ((sp.thinking_budget >= 0 && think.body >= sp.thinking_budget) ||
-                           soft_close || think_frozen) {
-                    force_close(p, row, think.next_close(sp.reasoning));
-                }
-            } else if (think_frozen && think.inside() && think.body >= sp.thinking_min_tokens) {
-                force_close(p, row, think.next_close(sp.reasoning));
-            }
+            if (((budget && think.inside() && think.body >= sp.thinking_budget) ||
+                 soft_close || (think_frozen && think.inside())) &&
+                sp.reasoning.close >= 0)
+                force_close(p, row, sp.reasoning.close);
             if (!sp.suppress_tokens.empty()) suppress(p, row, sp.suppress_tokens);
 
             if (want_lp) {
-                /* Temperature the candidate value carries: early and late, each counted only
-                 * where its kernel applies it (temp > 0 and not 1). */
-                auto t_of = [](float t) { return t > 0.0f && t != 1.0f ? t : 1.0f; };
                 LpRow L;
                 L.row   = row;
                 L.n_top = sp.n_probs;
-                L.temp  = t_of(p.temp) * t_of(late_stage_[row].temp);
+                L.temp  = sro.lp_temp;
                 L.p     = p;
                 if (p.hist_len > 0) {
                     const int32_t* h = hist_stage_ + row * cfg_.max_hist;
@@ -1403,41 +941,16 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
 }
 
 void Sampler::force_close(DeviceSampleParams& p, int64_t row, int32_t close) {
-    if (close < 0) return;
-    uint32_t* dst = mask_stage_ + row * mask_words_;
-    const int64_t at = (int64_t)close - cfg_.vocab_off;
-    const bool local = at >= 0 && at < cfg_.n_vocab_local;
-    if (p.flags & RAD_SP_MASK) {
-        /* Check the grammar's mask. Under a split vocabulary use mask_full_, since the close may
-         * be another rank's column. */
-        const bool admitted =
-            vocab_parallel()
-                ? close >= 0 && close < (int64_t)mask_full_.size() * 32 &&
-                      (mask_full_[(size_t)(close >> 5)] >> (uint32_t)(close & 31)) & 1u
-                : local && (dst[at >> 5] >> (uint32_t)(at & 31)) & 1u;
-        if (!admitted) return;
-    }
-    /* One admissible token, on the rank that holds its column. Other ranks mask the whole row,
-     * which the candidate merge reads as no candidates from them. */
-    std::memset(dst, 0, (size_t)mask_words_ * 4);
-    if (local) dst[at >> 5] |= 1u << (uint32_t)(at & 31);
-    p.mask_row = (int32_t)row;
-    p.flags |= RAD_SP_MASK;
-}
-
-void Sampler::suppress_token(DeviceSampleParams& p, int64_t row, int32_t id) {
-    uint32_t* dst = mask_stage_ + row * mask_words_;
-    if (!(p.flags & RAD_SP_MASK)) {
-        std::memset(dst, 0xff, (size_t)mask_words_ * 4);
-        p.mask_row = (int32_t)row;
-        p.flags |= RAD_SP_MASK;
-    }
-    const int64_t at = (int64_t)id - cfg_.vocab_off;
-    if (at >= 0 && at < cfg_.n_vocab_local) dst[at >> 5] &= ~(1u << (uint32_t)(at & 31));
+    rad_rust_sampler_force_close(
+        reinterpret_cast<RadRustSampleParams*>(&p), row, close, cfg_.vocab_off,
+        cfg_.n_vocab_local, vocab_parallel(), mask_full_.data(), mask_full_.size(),
+        mask_stage_ + row * mask_words_, mask_words_);
 }
 
 void Sampler::suppress(DeviceSampleParams& p, int64_t row, const std::vector<int32_t>& ids) {
-    for (int32_t id : ids) suppress_token(p, row, id);
+    rad_rust_sampler_suppress(
+        reinterpret_cast<RadRustSampleParams*>(&p), row, ids.data(), ids.size(), cfg_.vocab_off,
+        cfg_.n_vocab_local, mask_stage_ + row * mask_words_, mask_words_);
 }
 
 int Sampler::build_greedy(int64_t n) {
@@ -1456,21 +969,9 @@ int Sampler::build_greedy(int64_t n) {
     any_ngram_wl_ = false;
     any_couple_ = false;
     cur_stage_ = greedy_stage_;
-    /* Nothing a step's build staged is written here: a drafter's pass is built right after the
-     * step's chain was issued, whose uploads read the pinned staging only when the stream reaches
-     * them, behind the step's forward. So the n-gram pairs stay as the step staged them and the
-     * ban is gated on any_ngram_, which this clears; before, the pairs were zeroed here and a
-     * banning step with drafter passes uploaded the zeros, so the ban never ran on the card. */
     if (greedy_ready_) return RAD_OK;
-    for (int64_t i = 0; i < cap; ++i) {
-        DeviceSampleParams& p = greedy_stage_[i];
-        std::memset(&p, 0, sizeof p);
-        p.top_k    = 1;
-        p.mask_row = -1;
-        /* Over a split vocabulary a greedy row is an unflagged top-1 chain row (see
-         * build_step). */
-        p.flags    = vocab_parallel() ? 0 : RAD_SP_GREEDY;
-    }
+    rad_rust_sampler_init_greedy_stage(
+        reinterpret_cast<RadRustSampleParams*>(greedy_stage_), cap, vocab_parallel());
     greedy_ready_ = true;
     return RAD_OK;
 }
@@ -1482,35 +983,19 @@ int Sampler::run(RadCtx* c, rad_buf logits, rad_buf out_tokens) {
 
     const RadStream s = rad_stream(c);
 
-    bool any_mask = false, any_greedy = false, any_chain = false;
-    bool any_penalty = false, any_dry = false, any_xtc = false;
-    bool any_topp = false, any_minp = false, any_typ = false, any_temp = false;
-    for (int64_t i = 0; i < n_seq_; ++i) {
-        const DeviceSampleParams& p = cur_stage_[i];
-        any_mask    |= (p.flags & RAD_SP_MASK)    != 0;
-        any_penalty |= (p.flags & RAD_SP_PENALTY) != 0;
-        any_dry     |= (p.flags & RAD_SP_DRY)     != 0;
-        if (p.flags & RAD_SP_GREEDY) any_greedy = true;
-        else {
-            any_chain = true;
-            /* sample_temp leaves a row at temperature <= 0 or exactly 1 as it is */
-            any_temp |= p.temp > 0.0f && p.temp != 1.0f;
-            /* The cuts only remove candidates, and a top-1 row has one: a greedy row over a split
-             * vocabulary or asking for logprobs, and every row of a drafter's greedy pass. Every
-             * implementation keeps it (top-p and min-p keep the best, typical keeps a lone
-             * candidate, XTC needs two above its threshold), so such a row issues none of them;
-             * nor does a top_p or typical_p outside (0, 1), which every kernel skips. A drafter's
-             * greedy pass under a split vocabulary, whose rows are zeroed, issued top-p and
-             * typical every round: two launches with a max and a sum over the candidate width a
-             * row, for nothing. */
-            if (p.top_k != 1) {
-                any_topp |= p.top_p > 0.0f && p.top_p < 1.0f;
-                any_minp |= p.min_p > 0.0f;
-                any_typ  |= p.typical_p > 0.0f && p.typical_p < 1.0f;
-                any_xtc  |= (p.flags & RAD_SP_XTC) != 0;
-            }
-        }
-    }
+    RadRustSamplerRunFlags rf{};
+    rad_rust_sampler_scan_run_flags(
+        reinterpret_cast<const RadRustSampleParams*>(cur_stage_), n_seq_, &rf);
+    const bool any_mask    = rf.any_mask;
+    const bool any_greedy  = rf.any_greedy;
+    const bool any_chain   = rf.any_chain;
+    const bool any_penalty = rf.any_penalty;
+    const bool any_dry     = rf.any_dry;
+    const bool any_xtc     = rf.any_xtc;
+    const bool any_topp    = rf.any_topp;
+    const bool any_minp    = rf.any_minp;
+    const bool any_typ     = rf.any_typ;
+    const bool any_temp    = rf.any_temp;
 
     /* A greedy-flagged row under a split vocabulary is a staging bug (the argmax would return a
      * shard column), so it is refused. */
@@ -1631,29 +1116,6 @@ int Sampler::run(RadCtx* c, rad_buf logits, rad_buf out_tokens) {
     if (any_mask && !any_greedy)
         RAD_TRY(issue(op_mask_, { o_logits, o_params, o_mask }));
 
-    // Each rank contributes at most top_k live entries. Make the collective
-    // choice from the same staged request metadata on every rank. Keep the
-    // full planes for unrestricted top-k, extra filters and logprob readback.
-    const bool compact = has_compact_traversal() && cur_stage_ == params_stage_ &&
-        any_couple_ && any_chain && !any_greedy && !any_mask && !any_penalty && !any_dry &&
-        !any_ngram && !any_minp && !any_typ && !any_xtc && !late && lp_rows_.empty() &&
-        compact_traversal(cur_stage_, n_seq_, couple_build_.rows, couple_build_.seqs.size());
-    if (compact) {
-        const auto& f = short_;
-        const auto ci = opd_rows(f.ids, n_seq_), cv = opd_rows(f.vals, n_seq_);
-        const auto pairs = opd_rows(f.pairs, n_seq_), all = opd_rows(f.gathered, n_seq_);
-        RAD_TRY(issue(op_topk_, { o_logits, o_params, ci, cv, pairs }));
-        RAD_TRY(issue(f.gather, { pairs, all }));
-        RAD_TRY(issue(f.merge, { all, o_params, ci, cv }));
-        if (any_topp) RAD_TRY(issue(f.topp, { ci, cv, o_params }));
-        RAD_TRY(issue(f.pick, { ci, cv, o_params, o_tok }));
-        RAD_TRY(issue(f.verify, { ci, cv, o_params, opd_rows(buf_couple_, n_seq_), o_tok,
-                                  opd_rows(buf_trav_, n_seq_) }));
-        short_.issued = true;
-        couple_issued_step_ = couple_build_.step;
-        return RAD_OK;
-    }
-
     /* Top-k reduces the vocabulary to the candidate set the rest works on; under tensor parallel
      * it is per shard and the sets are merged below (spec §9). Always issued when the chain runs:
      * top_k = 0 means the full candidate width, and the transient candidate planes hold stale
@@ -1712,82 +1174,15 @@ int Sampler::run(RadCtx* c, rad_buf logits, rad_buf out_tokens) {
 /* ================================================================== logprobs */
 
 float Sampler::raw_logit(const LpRow& L, int32_t token, float v) const {
-    const DeviceSampleParams& p = L.p;
-    double y = (double)v * (double)L.temp;
-    /* DRY's penalty depends only on the token and the window, so the host reference recomputes
-     * it on a single candidate at 0, which comes back as minus the penalty. */
-    if (p.flags & RAD_SP_DRY) {
-        static const DryBreakers kNone;
-        CandidateSet s;
-        s.c.push_back(Candidate{ token, 0.0f, 0.0f });
-        DryParams dp;
-        dp.multiplier     = p.dry_multiplier;
-        dp.base           = p.dry_base;
-        dp.allowed_length = p.dry_allowed_length > 0 ? p.dry_allowed_length : 2;
-        dp.penalty_last_n = p.dry_penalty_last_n < 0 ? -1 : p.dry_penalty_last_n;
-        host_dry(s, L.hist.data(), (int64_t)L.hist.size(), (int64_t)L.hist.size(), dp,
-                 L.dry ? *L.dry : kNone);
-        y -= (double)s.c[0].logit;
-    }
-    /* Penalties inverted: presence and frequency added back, then repetition undone on the
-     * logit's side of zero (it never changes sign). Window: the tail of the staged history,
-     * penalty_last_n long when positive. */
-    if (p.flags & RAD_SP_PENALTY) {
-        int64_t n = (int64_t)L.hist.size(), o = 0;
-        if (p.penalty_last_n > 0 && n > p.penalty_last_n) { o = n - p.penalty_last_n; n = p.penalty_last_n; }
-        const int64_t count = (int64_t)simd::count_eq_i32(
-            n > 0 ? L.hist.data() + o : L.hist.data(), (size_t)std::max<int64_t>(n, 0), token);
-        if (count > 0) {
-            y += (double)count * p.freq_penalty + p.pres_penalty;
-            y = y > 0.0 ? y * p.rep_penalty : y / p.rep_penalty;
-        }
-    }
-    return (float)y;
+    return rad_rust_sampler_raw_logit(
+        reinterpret_cast<const RadRustSampleParams*>(&L.p), L.temp, L.hist.data(),
+        (int64_t)L.hist.size(), L.dry, cb_dry_rep_limit, cb_dry_is_single, token, v);
 }
 
 int merge_logprob_rows(const float* st, int W, int k, double* log_z, int32_t* ids, float* vals,
                        int cap) {
-    const int64_t w = 2 + 2 * (int64_t)k;
-    auto live = [&](int r) {
-        const float m = st[r * w], z = st[r * w + 1];
-        return std::isfinite(m) && std::isfinite(z) && z > 0.0f;
-    };
-    double mx = -INFINITY;
-    for (int r = 0; r < W; ++r)
-        if (live(r)) mx = std::max(mx, (double)st[r * w]);
-    double sum = 0.0;
-    for (int r = 0; r < W; ++r)
-        if (live(r)) sum += (double)st[r * w + 1] * std::exp((double)st[r * w] - mx);
-    *log_z = sum > 0.0 ? mx + std::log(sum) : NAN;
-
-    /* Stack buffer covers up to eight ranks of 21 pairs (168); more falls back to the heap.
-     * Runs once per emitted token on collect_step's path. */
-    struct Pair { float v; int32_t id; };
-    Pair buf[256];
-    std::vector<Pair> heap;
-    Pair* top = buf;
-    if ((int64_t)W * k > (int64_t)(sizeof buf / sizeof buf[0])) {
-        heap.resize((size_t)W * (size_t)k);
-        top = heap.data();
-    }
-    int m = 0;
-    for (int r = 0; r < W; ++r) {
-        if (!live(r)) continue;
-        for (int j = 0; j < k; ++j) {
-            const int32_t id = (int32_t)st[r * w + 2 + 2 * j];
-            const float   v  = st[r * w + 3 + 2 * j];
-            if (id >= 0 && std::isfinite(v)) top[m++] = Pair{ v, id };
-        }
-    }
-    std::sort(top, top + m, [](const Pair& a, const Pair& b) {
-        return a.v > b.v || (a.v == b.v && a.id < b.id);
-    });
-    const int n = std::min(cap, m);
-    for (int j = 0; j < n; ++j) {
-        ids[j]  = top[j].id;
-        vals[j] = top[j].v;
-    }
-    return n;
+    return (int)rad_rust_sampler_merge_logprob_rows(st, (int32_t)W, (int32_t)k, log_z, ids, vals,
+                                                    (int32_t)cap);
 }
 
 int Sampler::logprobs_for(int64_t row, int32_t token, TokenLogprobs* out) const {
@@ -1797,48 +1192,22 @@ int Sampler::logprobs_for(int64_t row, int32_t token, TokenLogprobs* out) const 
         if (x.row == row) { L = &x; break; }
     if (!L) return RAD_E_STATE;
 
-    /* Merge every rank's shard summary. */
     const int W = vocab_parallel() ? cfg_.world_size : 1;
-    double log_z = 0.0;
-    int32_t ids[kLpK * 8];
-    float   vals[kLpK * 8];
-    const int n = merge_logprob_rows(lp_host_ + row * W * lp_width(), W, kLpK, &log_z, ids, vals,
-                                     (int)(sizeof ids / sizeof ids[0]));
-    /* No finite logit (NaN from the model, or all -inf) means no distribution to report. */
-    if (!std::isfinite(log_z)) {
+    const int64_t nc = cfg_.max_candidates;
+    int32_t warn_code = 0;
+    const int rc = (int)rad_rust_sampler_logprobs_for(
+        lp_host_ + row * W * lp_width(), (int32_t)W, (int32_t)kLpK, L->n_top, token,
+        reinterpret_cast<const RadRustSampleParams*>(&L->p), L->temp, L->hist.data(),
+        (int64_t)L->hist.size(), L->dry, cb_dry_rep_limit, cb_dry_is_single,
+        lp_ci_host_ + row * nc, lp_cv_host_ + row * nc, nc,
+        reinterpret_cast<RadRustTokenLogprobs*>(out), &warn_code);
+    if (warn_code == 1)
         RAD_WARN("sampler: row %lld has no finite logit; its logprobs cannot be computed",
                  (long long)row);
-        out->token = -1;
-        return RAD_E_INVAL;
-    }
-
-    out->token = token;
-    out->n_top = std::min(L->n_top, n);
-    for (int j = 0; j < out->n_top; ++j) {
-        out->top_id[j] = ids[j];
-        out->top_lp[j] = (float)((double)vals[j] - log_z);
-    }
-
-    /* The token's raw logit: exact if among the largest, else recovered from the value the pick
-     * drew it at. */
-    double own = NAN;
-    for (int j = 0; j < n && std::isnan(own); ++j)
-        if (ids[j] == token) own = (double)vals[j];
-    if (std::isnan(own)) {
-        const int64_t nc = cfg_.max_candidates;
-        const int32_t* ci = lp_ci_host_ + row * nc;
-        const float*   cv = lp_cv_host_ + row * nc;
-        for (int64_t c = 0; c < nc && std::isnan(own); ++c)
-            if (ci[c] == token) own = (double)raw_logit(*L, token, cv[c]);
-    }
-    if (!std::isfinite(own)) {
+    else if (warn_code == 2)
         RAD_WARN("sampler: row %lld sampled token %d, which has no finite logit on the candidate "
                  "plane it was drawn from; its logprobs cannot be computed", (long long)row, token);
-        out->token = -1;
-        return RAD_E_INVAL;
-    }
-    out->logprob = (float)(own - log_z);
-    return RAD_OK;
+    return rc;
 }
 
 }  /* namespace rad */
