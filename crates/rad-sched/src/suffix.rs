@@ -287,9 +287,9 @@ impl SuffixGate {
         let v2 = match std::env::var("RADIANCE_SUFFIX_GATE_V2") {
             Ok(v) => {
                 let s = v.trim();
-                !(s == "0" || s.eq_ignore_ascii_case("false"))
+                s == "1" || s.eq_ignore_ascii_case("true")
             }
-            Err(_) => true,
+            Err(_) => false,
         };
         let burst = std::env::var("RADIANCE_DRAFT_SUFFIX_BURST_MAX")
             .ok()
