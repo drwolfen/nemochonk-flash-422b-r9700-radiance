@@ -159,6 +159,10 @@ size_t             rad_rust_ngram_bytes(const RadRustNgramIndex* ix);
 int64_t            rad_rust_ngram_find_suffix(const RadRustNgramIndex* ix,
                                               const int32_t* a, int64_t na,
                                               const int32_t* b, int64_t nb, int32_t n);
+bool               rad_rust_ngram_may_repeat(RadRustNgramIndex* ix,
+                                             const int32_t* a, int64_t na,
+                                             const int32_t* b, int64_t nb,
+                                             int32_t n, const int32_t* draft, int32_t count);
 int32_t            rad_rust_ngram_propose(RadRustNgramIndex* ix,
                                           const int32_t* a, int64_t na,
                                           const int32_t* b, int64_t nb,
