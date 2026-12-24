@@ -137,6 +137,7 @@ int32_t rad_rust_heat_tier_published(const void* h, int32_t unit);
 bool    rad_rust_heat_busy(const void* h, int32_t unit);
 bool    rad_rust_heat_evictable(const void* h, int32_t unit);
 bool    rad_rust_heat_admit_hot(const void* h, int32_t unit);
+bool    rad_rust_heat_can_demote_unit(const void* h, int32_t unit);
 float   rad_rust_heat_heat(const void* h, int32_t unit);
 int32_t rad_rust_heat_layer_residents(const void* h, int32_t unit);
 int32_t rad_rust_heat_stats(const void* h, RadRustHeatStats* out);

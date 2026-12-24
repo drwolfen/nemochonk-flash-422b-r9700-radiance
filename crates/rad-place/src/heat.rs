@@ -845,6 +845,20 @@ impl HeatEngine {
             && self.heat_[self.pos_[u] as usize] >= self.params_.admit_heat
     }
 
+    pub fn can_demote_unit(&self, unit: i32) -> bool {
+        if !self.enabled_ || unit < 0 || (unit as usize) >= self.tier_.len() {
+            return false;
+        }
+        let i = unit as usize;
+        if self.tier_[i] != Tier::VRAM || self.busy_[i] != 0 || self.pinned_[i] != 0 {
+            return false;
+        }
+        if self.movable_[i] == 0 && self.evictable_[i] == 0 {
+            return false;
+        }
+        self.layer_can_demote(self.cls_[i], self.layer_of_[i])
+    }
+
     /// Current heat of `unit`.
     pub fn heat(&self, unit: i32) -> f32 {
         if unit < 0 || (unit as usize) >= self.pos_.len() {
@@ -1594,6 +1608,19 @@ pub unsafe extern "C" fn rad_rust_heat_admit_hot(h: *const c_void, unit: i32) ->
         return false;
     }
     unsafe { &*h.cast::<HeatEngine>() }.admit_hot(unit)
+}
+
+/// Returns whether a VRAM resident unit is non-busy, non-pinned, movable/evictable,
+/// and its layer is above `layer_floor_frac`.
+///
+/// # Safety
+/// `h` must be null or a valid `HeatEngine` handle.
+#[no_mangle]
+pub unsafe extern "C" fn rad_rust_heat_can_demote_unit(h: *const c_void, unit: i32) -> bool {
+    if h.is_null() {
+        return false;
+    }
+    unsafe { &*h.cast::<HeatEngine>() }.can_demote_unit(unit)
 }
 
 /// Deep-clones an opaque `HeatEngine` handle (returning null if `h` is null).

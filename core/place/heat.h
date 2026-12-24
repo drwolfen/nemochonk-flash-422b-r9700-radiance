@@ -274,6 +274,9 @@ public:
     void set_movable(int32_t unit, bool movable);
     bool evictable(int32_t unit) const { return rad_rust_heat_evictable(rust_, unit); }
     bool admit_hot(int32_t unit) const { return rad_rust_heat_admit_hot(rust_, unit); }
+    bool can_demote_unit(int32_t unit) const {
+        return rust_ && rad_rust_heat_can_demote_unit(rust_, unit);
+    }
 
     /* The best swap available, or false when the guards refuse. */
     bool pick(Swap* out) const;

@@ -2924,12 +2924,14 @@ __global__ __launch_bounds__(256) R4D_WAVES(8) void moe_mxfp4_run_kernel(
 
 /* K_CHUNK=512 (16 elems/lane) LUT-free MXFP4 decode run kernel for K=3584 (KC=7), N<=1536.
  * Streams each expert weight row exactly once with zero barriers and zero A/W LDS. */
+typedef uint32_t mx_u32x2 __attribute__((ext_vector_type(2)));
+typedef mx_u32x2 mx_g8 __attribute__((aligned(1)));
 struct MxRunCol512 {
-    uint2 w;
+    mx_u32x2 w;
     uint32_t e;
 };
-__device__ __forceinline__ uint2 mx_ldg8(const uint8_t* p) {
-    return *(const __attribute__((address_space(1))) uint2*)p;
+__device__ __forceinline__ mx_u32x2 mx_ldg8(const uint8_t* p) {
+    return *(const __attribute__((address_space(1))) mx_g8*)p;
 }
 template <int NR, int KC>
 __device__ __forceinline__ void mx_run_rows_k512(const uint8_t* a, const float* as,
@@ -2989,8 +2991,8 @@ __device__ __forceinline__ void mx_run_rows_k512(const uint8_t* a, const float* 
 #pragma unroll
                 for (int q = 0; q < 2; ++q) {
                     uint32_t w[4];
-                    mx_run_codes(b[q].w.x, w[0], w[1]);
-                    mx_run_codes(b[q].w.y, w[2], w[3]);
+                    mx_run_codes(b[q].w[0], w[0], w[1]);
+                    mx_run_codes(b[q].w[1], w[2], w[3]);
                     float g = 0.0f;
 #pragma unroll
                     for (int k = 0; k < 4; ++k)
@@ -3034,8 +3036,8 @@ __device__ __forceinline__ void mx_run_rows_k512(const uint8_t* a, const float* 
                     const MxRunCol512 cur = b[q & 1];
                     if (q + 2 < p) fetch(b[q & 1], c0 + q + 2, kc);
                     uint32_t w[4];
-                    mx_run_codes(cur.w.x, w[0], w[1]);
-                    mx_run_codes(cur.w.y, w[2], w[3]);
+                    mx_run_codes(cur.w[0], w[0], w[1]);
+                    mx_run_codes(cur.w[1], w[2], w[3]);
                     const int exp_s = (int)cur.e - 127 + 6;
                     const bool is_nan = cur.e == 255u;
 #pragma unroll
