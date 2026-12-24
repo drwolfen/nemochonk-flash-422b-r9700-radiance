@@ -874,8 +874,9 @@ private:
      * `out` (RAD_SCHED_MAX_SPEC entries). Returns its length, 0 for none. */
     int suffix_propose(SchedReq& s, int32_t* out, int* match = nullptr, float* expect = nullptr);
     /* The rows one sequence's chain verify may carry: 1 + RAD_SCHED_MAX_SPEC, or fewer when a
-     * gated-delta-net op keeps its state under the anchor form, whose replay records hold
-     * rad_gdn_anchor_tmax rows (abi/rad_gdn_anchor.h). Set by init() from the program's ops. */
+     * gated-delta-net or gated DeltaProduct op keeps its state under the anchor form, whose replay
+     * records hold rad_gdn_anchor_tmax (abi/rad_gdn_anchor.h) or rad_gdp_anchor_tmax rows
+     * (abi/rad_gdp_anchor.h). Set by init() from the program's ops. */
     int verify_rows_ = RAD_SCHED_MAX_SPEC + 1;
     /* The same lookup into `out` rather than s.draft, the match counted up to `match_cap`; never the
      * oracle's ids. For the hybrid, which must not touch a head's published proposal until it

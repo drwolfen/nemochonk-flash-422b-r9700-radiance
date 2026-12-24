@@ -238,7 +238,12 @@ int PrefillStager::stage_layer(int32_t li, bool now, RadEvent gate, int* got) {
     int64_t unit = 0;
     const int64_t need = mover_->stage_need(L.units, &unit);
     if (need <= 0) { *got = kNone; return RAD_OK; }
-    if (!now && need > ring_ * 3 / 5) return RAD_OK;
+    static const int64_t max_frac = [] {
+        const char* s = std::getenv("RADIANCE_STAGER_MAX_FRAC");
+        const long v = (s && *s) ? std::atol(s) : 60L;
+        return (v >= 40 && v <= 95) ? (int64_t)v : 60L;
+    }();
+    if (!now && need > ring_ * max_frac / 100) return RAD_OK;
     /* A place that wraps past the region's end is two stretches, and the first may end with less
      * room than a unit, so it asks for one unit extra. */
     const int64_t want = head_ % ring_ + need > ring_ ? need + unit : need;

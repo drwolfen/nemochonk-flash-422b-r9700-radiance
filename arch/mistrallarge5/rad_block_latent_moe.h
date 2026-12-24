@@ -924,6 +924,23 @@ struct NemoChonkMoe {
     /* The same over the first `T` rows of the wires only (the MTP head's history pass runs its
      * MoE at the proposal rows, gathered to the front: rad_block_ml5_mtp.h). */
     void step_rows(RadCtx* c, int64_t T) const { step_impl(c, nullptr, T); }
+    /* Dual-lane variant for MTP layer 92: runs the shared expert on lane 1 behind the routed
+     * CPU-tail wait in step_routed_compute on lane 0, joining before any collective. */
+    void step_rows_overlap(RadCtx* c, int64_t T) const {
+        rad_lane_join(c, 0, 1);
+        rad_lane(c, 1);
+        step_shared(c, T);
+        rad_lane(c, 0);
+        step_routed_compute(c, nullptr, T);
+        rad_lane_join(c, 1, 0);
+        step_routed_ar_norm(c, T);
+        step_routed_finish(c, T);
+        if (op_shared_ar) RAD_ISSUE_N(c, op_shared_ar, T * s.embd, brows(w.sout, T), RAD_NONE);
+        if (op_add)
+            RAD_ISSUE_N(c, op_add, T, brow_slice(w.out, 0, T, s.embd),
+                        brow_slice(w.sout, 0, T, s.embd), brow_slice(w.out, 0, T, s.embd));
+        if (op_trunk_ar) RAD_ISSUE_N(c, op_trunk_ar, T * s.embd, brows(w.out, T), RAD_NONE);
+    }
 
     /* Composable phases for dual-lane overlap on shortcut blocks (can_overlap() == true):
      *   1. step_routed_compute: reads w.shortcut, writes w.lat & w.moe.* (0 collectives)

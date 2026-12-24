@@ -170,6 +170,8 @@ struct Plugin {
     void (*pin_ar_stages)(int) = nullptr;
     void (*pin_ar_form)(int) = nullptr;
     void (*pin_ar4_form)(int) = nullptr;
+    /* The two-rank launches by site and form (libr4d/r4d_ar_form.h). */
+    int (*ar_form_row)(int, const char**, const char**, long long*, long long*) = nullptr;
     /* One rank's card-to-card traffic counters (kernelcommon/rad_ar_entry.h, ar_traffic_rank):
      * `routes` takes calls and payload bytes for each wire form, so a case can tell which form the
      * entry actually took rather than trusting the capability flags. */
@@ -294,6 +296,7 @@ static bool load(Plugin* pl, const char* path) {
     okall &= sym(pl->h, "r4d_ar_coded_stages_pin", &pl->pin_ar_stages);
     okall &= sym(pl->h, "r4d_ar_form_pin", &pl->pin_ar_form);
     okall &= sym(pl->h, "r4d_ar4_form_pin", &pl->pin_ar4_form);
+    okall &= sym(pl->h, "r4d_ar_form_row", &pl->ar_form_row);
     okall &= sym(pl->h, "r4d_ar_traffic_rank", &pl->traffic_rank);
     okall &= sym(pl->h, "r4d_record_dispatches", &pl->record);
     okall &= sym(pl->h, "r4d_ar8_test_settings", &pl->ar8_settings);
@@ -33044,6 +33047,47 @@ static void ar_two_rank(const Plugin& pl, const std::vector<int>& devs, const ch
     ok("2-rank all-reduce fini ran", true);
 }
 
+/* ------------------------------------------------------------------ the forms the launches took */
+/* r4d_ar_form_row (libr4d/r4d_ar_form.h): launches by site and form, over both ranks. Byte equality
+ * cannot tell a coded launch from one that fell back to the plain kernel, so the cases that mean to
+ * run the coded kernels read these counts, which each launcher adds to beside its launch. */
+struct ArForms {
+    long long coded = 0, plain = 0, over = 0;   /* over: plain at or above the coded floor */
+    long long all_plain() const { return plain + over; }
+};
+static ArForms ar_forms(const Plugin& pl, const char* site) {
+    ArForms f;
+    const int n = pl.ar_form_row ? pl.ar_form_row(-1, nullptr, nullptr, nullptr, nullptr) : 0;
+    for (int i = 0; i < n; ++i) {
+        const char *s = "", *form = "";
+        long long calls = 0;
+        pl.ar_form_row(i, &s, &form, &calls, nullptr);
+        if (std::strcmp(s, site)) continue;
+        if (!std::strcmp(form, "coded")) f.coded = calls;
+        else if (!std::strcmp(form, "plain")) f.plain = calls;
+        else if (!std::strcmp(form, "plain_over_floor")) f.over = calls;
+    }
+    return f;
+}
+static ArForms ar_forms_since(const Plugin& pl, const char* site, const ArForms& was) {
+    ArForms f = ar_forms(pl, site);
+    f.coded -= was.coded; f.plain -= was.plain; f.over -= was.over;
+    return f;
+}
+static std::string ar_forms_say(const ArForms& f) {
+    return fmt("%lld coded, %lld plain, %lld plain at or above the floor", f.coded, f.plain, f.over);
+}
+/* The site a row's launcher counts at. */
+static const char* ar_form_site(const std::string& row) {
+    const bool gather = row.find("gather") != std::string::npos;
+    if (row.find("hc_write") != std::string::npos) return gather ? "gather_hc_write" : "hc_write";
+    if (row.find("wres_write_read") != std::string::npos) return "wres_write_read_had_quant";
+    if (row.find("wres_write") != std::string::npos) return "wres_write";
+    if (row.find("rmsnorm_had_quant") != std::string::npos)
+        return gather ? "gather_rmsnorm_had_quant" : "rmsnorm_had_quant";
+    return "oneshot";
+}
+
 /* ------------------------------------------------------------------ changing block counts */
 /* Back-to-back all-reduces on one instance at different block counts. The block count follows the
  * message, so ops sharing an instance run different grids, and consecutive launches must alternate
@@ -33764,6 +33808,7 @@ static void ar_junction_quant_case(const Plugin& pl, const std::vector<int>& dev
 
             std::vector<ArJq> t(2);
             std::vector<std::thread> th;
+            const ArForms was = ar_forms(pl, ar_form_site(nm));
             for (int r = 0; r < 2; ++r) {
                 ArJq& x = t[(size_t)r];
                 x.row = row; x.rank = r; x.dev = devs[(size_t)r];
@@ -33772,6 +33817,7 @@ static void ar_junction_quant_case(const Plugin& pl, const std::vector<int>& dev
                 th.emplace_back(ar_jq_worker, &x);
             }
             for (std::thread& x : th) x.join();
+            const ArForms took = ar_forms_since(pl, ar_form_site(nm), was);
             st_set_device(devs[0]);
             bool up = true;
             std::string rcs;
@@ -33798,6 +33844,12 @@ static void ar_junction_quant_case(const Plugin& pl, const std::vector<int>& dev
                br == 0 && by == 0 && bq == 0 && bs == 0,
                "residual " + std::to_string(br) + ", bf16 out " + std::to_string(by) + ", codes " +
                    std::to_string(bq) + ", scales " + std::to_string(bs) + " differ");
+            /* 64 rows of 4096 are exactly the coded floor, and every window past them is over it
+             * (the last ones 88 and 76 rows). */
+            if (!fp8 && pl.ar_form_row)
+                ok((nm + at + (M >= 64 ? ": coded at and above the floor" : ": plain under the floor")).c_str(),
+                   M >= 64 ? took.coded >= 2 && took.all_plain() == 0
+                           : took.coded == 0 && took.plain >= 2 && took.over == 0, ar_forms_say(took));
             if (row->fini) for (ArJq& x : t) if (x.inst) row->fini(x.inst);
         }
     }
@@ -36233,6 +36285,204 @@ static uint16_t ar_hc_coded_bits(int pat, int rank, int64_t i, uint64_t r) {
     }
 }
 
+/* The plain one-shot's coded form (r4d_ar_oneshot_2rank_exact_coded_staged_kernel), which the
+ * launcher takes by itself for bf16 from 262144 values that are whole waves. The cases above send
+ * fp32, which has no coded form. Sizes: one word under the floor, the floor, one whole wave over it,
+ * one word over it (not whole waves: plain), the staged form's two steps, a full slot, and two
+ * windows whose second is at the floor. Every arm sends the same inputs, launches each size six times
+ * on one instance, and must give the plain arm's bytes and, where no value is subnormal or NaN, the
+ * host's sum; and the library's form counters must say that each size ran the form it is meant to. */
+static const int64_t kArCodedNumel[] = { 262136, 262144, 262400, 262152, 1048576, 2097152,
+                                         2097152 + 262144 };
+constexpr int kArCodedN = (int)(sizeof(kArCodedNumel) / sizeof(kArCodedNumel[0]));
+constexpr int kArCodedRounds = 6;
+/* Whether every launch of the message is coded, and how many there are a rank: a bounded instance's
+ * window is 2097152 bf16 values. */
+static bool ar_coded_size(int64_t n) { return n >= 262144 && n % 256 == 0; }
+static int  ar_coded_windows(int64_t n, int whole) { return !whole && n > 2097152 ? 2 : 1; }
+
+/* Both ranks at one point, so the form pin and the counters change with no launch in between. */
+struct ArMeet {
+    std::mutex m;
+    std::condition_variable cv;
+    int waiting = 0;
+    long long gen = 0;
+    void wait() {
+        std::unique_lock<std::mutex> l(m);
+        const long long g = gen;
+        if (++waiting == 2) { waiting = 0; ++gen; cv.notify_all(); return; }
+        cv.wait(l, [&] { return gen != g; });
+    }
+};
+struct ArCoded {
+    const RadKernelInfo* row = nullptr;
+    const Plugin* pl = nullptr;
+    int rank = 0, dev = 0;
+    std::vector<int> pins;                 /* launch r's r4d_ar_form_pin is [r % size] */
+    ArMeet* meet = nullptr;
+    bool* up = nullptr;                    /* [2]: each rank's init and buffers are ready */
+    const std::vector<std::vector<uint16_t>>* in = nullptr;   /* [size] */
+    std::vector<std::vector<uint16_t>> out;                   /* [size], the last launch's */
+    ArForms seen[kArCodedN];               /* rank 0's: both ranks' launches of the size */
+    int whole = 0;                         /* the instance holds a whole message, not a window */
+    void* inst = nullptr;
+    int rc_init = RAD_E_STATE, rc_launch = RAD_OK;
+};
+
+static void ar_coded_worker(ArCoded* t) {
+    int64_t most = 0;
+    for (int64_t n : kArCodedNumel) most = n > most ? n : most;
+    std::vector<RadParam> ps = { PI("world_size", 2), PI("numel", most), PS("dtype", "bf16"),
+                                 PI("exact", 1) };
+    ask_ar_windows(ps);
+    void *din = nullptr, *dout = nullptr;
+    if (st_set_device(t->dev) != hipSuccess) {
+        t->rc_init = RAD_E_DEVICE;
+    } else {
+        t->rc_init = t->row->init(ps.data(), (int)ps.size(), t->rank, 2, &t->inst);
+        if (t->rc_init == RAD_OK && (hipMalloc(&din, (size_t)most * 2) != hipSuccess ||
+                                     hipMalloc(&dout, (size_t)most * 2) != hipSuccess))
+            t->rc_launch = RAD_E_NOMEM;
+        if (t->rc_init == RAD_OK && t->pl->ar_instance_whole)
+            t->whole = t->pl->ar_instance_whole(t->inst);
+    }
+    t->up[t->rank] = t->rc_init == RAD_OK && t->rc_launch == RAD_OK;
+    t->meet->wait();
+    if (t->up[0] && t->up[1]) {
+        t->out.resize((size_t)kArCodedN);
+        for (int j = 0; j < kArCodedN; ++j) {
+            const int64_t n = kArCodedNumel[j];
+            st_memcpy(din, (*t->in)[(size_t)j].data(), (size_t)n * 2, hipMemcpyHostToDevice);
+            st_memset(dout, 0xA5, (size_t)n * 2);
+            t->meet->wait();
+            ArForms was;
+            if (t->rank == 0) was = ar_forms(*t->pl, "oneshot");
+            for (int r = 0; r < kArCodedRounds; ++r) {
+                /* The pin is the library's one variable: set by rank 0 while neither launches. */
+                t->meet->wait();
+                if (t->rank == 0) t->pl->pin_ar_form(t->pins[(size_t)r % t->pins.size()]);
+                t->meet->wait();
+                RadTensor ts[2] = { T(din, RAD_BF16, { n }), T(dout, RAD_BF16, { n }) };
+                RadArgs a;
+                std::memset(&a, 0, sizeof(a));
+                a.t = ts; a.n_t = 2;
+                a.p = ps.data(); a.n_p = (int)ps.size();
+                a.instance = t->inst;
+                a.rank = t->rank;
+                a.world_size = 2;
+                const int rc = t->row->launch(&a, nullptr);
+                if (t->rc_launch == RAD_OK) t->rc_launch = rc;
+            }
+            t->meet->wait();
+            if (t->rank == 0) t->seen[j] = ar_forms_since(*t->pl, "oneshot", was);
+            t->meet->wait();
+            st_stream_sync(nullptr);
+            t->out[(size_t)j].resize((size_t)n);
+            st_memcpy(t->out[(size_t)j].data(), dout, (size_t)n * 2, hipMemcpyDeviceToHost);
+        }
+    }
+    if (din) st_free(din);
+    if (dout) st_free(dout);
+}
+
+static void ar_two_rank_coded(const Plugin& pl, const std::vector<int>& devs, const char* name) {
+    const std::string nm = std::string(name) + " coded form";
+    const RadKernelInfo* row = find(pl, name);
+    if (!row) { ok(nm.c_str(), false, "row absent"); return; }
+    if (devs.size() < 2) { skip(nm.c_str(), "fewer than two gfx1201 cards"); return; }
+    if (!ar_peer_path_ok(devs, 2) && !std::string(name).ends_with("_host")) { skip(nm.c_str(), "no peer path between the cards (device.p2p)"); return; }
+    if (!pl.pin_late_push || !pl.pin_ar_stages || !pl.pin_ar_form || !pl.ar_form_row) {
+        skip(nm.c_str(), "the plugin lacks the form hooks");
+        return;
+    }
+    static const char* const kPat[] = { "uniform", "rough", "paths" };
+    static const char* const kWhat[] = {
+        "plain", "coded", "coded, every push ~20 us behind its flag", "coded and plain mixed",
+        "coded, the single-phase kernel pinned", "coded, the staged form pinned to 3 parts" };
+    /* 0 plain; -1 the launcher's own choice */
+    static const std::vector<int> kPins[] = { { 0 }, { -1 }, { -1 }, { 0, 0, -1, -1, 0, -1 }, { -1 },
+                                              { -1 } };
+    static const int kStages[] = { -1, -1, -1, -1, 1, 3 };
+    constexpr int kArms = 6;
+    for (int pat = 0; pat < 3; ++pat) {
+        std::vector<std::vector<uint16_t>> in[2];
+        for (int r = 0; r < 2; ++r)
+            for (int j = 0; j < kArCodedN; ++j) {
+                StXorShift64 rnd(0x9E3779B97F4A7C15ull ^ ((uint64_t)(r + 1) * 0xD1B54A32D192ED03ull) ^
+                                 ((uint64_t)kArCodedNumel[j] * 2654435761ull));
+                std::vector<uint16_t> v((size_t)kArCodedNumel[j]);
+                for (size_t i = 0; i < v.size(); ++i)
+                    v[i] = ar_hc_coded_bits(pat, r, (int64_t)i, rnd());
+                in[r].push_back(std::move(v));
+            }
+        std::vector<std::vector<uint16_t>> base[2];
+        for (int arm = 0; arm < kArms; ++arm) {
+            ArMeet meet;
+            bool up[2] = {};
+            ArCoded t[2];
+            pl.pin_late_push(arm == 2 ? 1 : 0);
+            pl.pin_ar_stages(kStages[arm]);
+            std::vector<std::thread> th;
+            for (int r = 0; r < 2; ++r) {
+                t[r].row = row; t[r].pl = &pl; t[r].rank = r; t[r].dev = devs[(size_t)r];
+                t[r].pins = kPins[arm]; t[r].meet = &meet; t[r].up = up; t[r].in = &in[r];
+                th.emplace_back(ar_coded_worker, &t[r]);
+            }
+            for (std::thread& x : th) x.join();
+            pl.pin_late_push(0);
+            pl.pin_ar_stages(-1);
+            pl.pin_ar_form(-1);
+            if (row->fini) for (ArCoded& x : t) if (x.inst) row->fini(x.inst);
+            const std::string at = nm + ", " + kPat[pat] + ", " + kWhat[arm];
+            if (!up[0] || !up[1] || t[0].rc_launch != RAD_OK || t[1].rc_launch != RAD_OK) {
+                ok((at + ": init and launch").c_str(), false,
+                   fmt("init rc %d/%d, launch rc %d/%d", t[0].rc_init, t[1].rc_init,
+                       t[0].rc_launch, t[1].rc_launch));
+                if (!arm) break;
+                continue;
+            }
+            int asked = 0;   /* of a size's six launches, those that leave the form to the launcher */
+            for (int r = 0; r < kArCodedRounds; ++r)
+                asked += kPins[arm][(size_t)r % kPins[arm].size()] != 0;
+            for (int j = 0; j < kArCodedN; ++j) {
+                const int64_t n = kArCodedNumel[j];
+                const std::string sz = at + ", " + std::to_string(n) + " values";
+                /* Both ranks' launches: a window each. The plain arm must not run a coded one. */
+                const int win = ar_coded_windows(n, t[0].whole);
+                const long long all = 2ll * kArCodedRounds * win;
+                const long long want = ar_coded_size(n) ? 2ll * asked * win : 0;
+                ok((sz + (want ? ": the coded kernel is the one issued" : ": the plain kernel is the one issued")).c_str(),
+                   t[0].seen[j].coded == want && t[0].seen[j].all_plain() == all - want,
+                   ar_forms_say(t[0].seen[j]) + fmt("; %lld coded of %lld expected", want, all));
+                int64_t skew = 0, bad = 0;
+                for (size_t i = 0; i < (size_t)n; ++i) {
+                    skew += t[0].out[(size_t)j][i] != t[1].out[(size_t)j][i];
+                    for (int r = 0; arm && r < 2; ++r)
+                        bad += t[r].out[(size_t)j][i] != base[r][(size_t)j][i];
+                }
+                if (arm) {
+                    ok((sz + ": byte-identical to the plain kernel").c_str(), bad == 0 && skew == 0,
+                       fmt("%lld values differ from the plain kernel, %lld between the ranks",
+                           (long long)bad, (long long)skew));
+                    continue;
+                }
+                if (pat == 2) {
+                    ok((sz + ": the ranks agree").c_str(), skew == 0,
+                       fmt("%lld values differ between the ranks", (long long)skew));
+                    continue;
+                }
+                for (size_t i = 0; i < (size_t)n; ++i)
+                    bad += t[0].out[(size_t)j][i] !=
+                           h_to_bf16(h_bf16(in[0][(size_t)j][i]) + h_bf16(in[1][(size_t)j][i]));
+                ok((sz + ": the host's sum on both ranks").c_str(), bad == 0 && skew == 0,
+                   fmt("%lld values differ from the sum, %lld between the ranks", (long long)bad,
+                       (long long)skew));
+            }
+            if (!arm) for (int r = 0; r < 2; ++r) base[r] = std::move(t[r].out);
+        }
+    }
+}
+
 static void ar_hc_coded_case(const Plugin& pl, const std::vector<int>& devs, const char* name,
                              bool want_gather) {
     const RadKernelInfo* row = find(pl, name);
@@ -36321,14 +36571,17 @@ static void ar_hc_coded_case(const Plugin& pl, const std::vector<int>& devs, con
             }
         }
         std::vector<std::vector<ArHc>> runs;
+        std::vector<ArForms> took;
         bool up = true, ran = true;
         for (int arm = 0; arm < kArms && up && ran; ++arm) {
             pl.pin_late_push(arm == 2 ? 1 : 0);
             pl.pin_ar_stages(kStages[arm]);
             std::vector<ArHc> t = proto;
             std::vector<std::thread> th;
+            const ArForms was = ar_forms(pl, ar_form_site(name));
             for (ArHc& x : t) { x.coded_seq = kSeq[arm]; th.emplace_back(ar_hc_worker, &x); }
             for (std::thread& x : th) x.join();
+            took.push_back(ar_forms_since(pl, ar_form_site(name), was));
             for (const ArHc& x : t) { up = up && x.rc_init == RAD_OK; ran = ran && x.rc_launch == RAD_OK; }
             if (row->fini) for (ArHc& x : t) if (x.inst) row->fini(x.inst);
             /* The inputs are compared no further; the outputs are. */
@@ -36348,6 +36601,14 @@ static void ar_hc_coded_case(const Plugin& pl, const std::vector<int>& devs, con
                                    waves ? "" : " (not whole waves: plain)");
         ok((nm + at + ": every arm launches").c_str(), up && ran && runs.size() == (size_t)kArms);
         if (!up || !ran || runs.size() != (size_t)kArms) continue;
+        /* Six launches a rank: none coded in the plain arm, three in the mixed one, all in the rest;
+         * a message that is not whole waves is plain in every arm. */
+        for (int arm = 0; pl.ar_form_row && arm < kArms; ++arm) {
+            const long long want = !waves || arm == 0 ? 0 : arm == 3 ? 6 : 12;
+            ok((nm + at + fmt(", arm %d: the form asked for is the one issued", arm)).c_str(),
+               took[(size_t)arm].coded == want && took[(size_t)arm].all_plain() == 12 - want,
+               ar_forms_say(took[(size_t)arm]) + fmt("; %lld coded of 12 expected", want));
+        }
         static const char* const kWhat[] = { "", "byte-identical to the plain kernels after six launches",
                                              "with every push ~20 us behind its flag: byte-identical too",
                                              "mixed with the plain kernels on one instance: byte-identical too",
@@ -36368,6 +36629,388 @@ static void ar_hc_coded_case(const Plugin& pl, const std::vector<int>& devs, con
             ok((nm + at + ", " + kWhat[f]).c_str(), bad == 0 && skew == 0 && nz > M * hc * n,
                fmt("%lld bytes differ from the plain kernels, %lld between the ranks", (long long)bad,
                    (long long)skew));
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ the coded wide-residual writes */
+/* NemoChonk's two-rank fused collectives: ar_wres_write, ar_wres_write_read_had_quant_i8g/iq8r (one
+ * and two read ports) and ar_gather_rmsnorm_had_quant_i8g/iq8r, over P2P and on the host mailbox
+ * (`_host`). Every arm runs six launches on one instance, the streams carried from one to the next:
+ *   - the plain kernels, held to the single-rank rows over the summed branch (the writes, on the
+ *     patterns without subnormals; the gather's epilogue is ar_junction_quant_case's). The streams
+ *     must be the same bytes. The read ports' RMS norm adds the row's squares in another order than
+ *     the single-rank read does (ar_nc_mean_sq), so its gain may be a few ulps off: a row whose mean
+ *     square rounds alike in both orders must be the same bytes, any other within one step;
+ *   - the coded push, held to the plain arm byte for byte: as the entry sizes it, with every push
+ *     behind its flag, mixed with the plain kernels on the same slots, and on the overlapped lane's
+ *     few blocks. That last arm has far more words a block than the kernels cache in registers, so
+ *     it is the one that decodes from the slot, or on a host mailbox from the VRAM mirror the check
+ *     filled. */
+struct ArNcBuf {
+    uint32_t dtype = RAD_BF16;
+    std::vector<int64_t> shape;
+    std::vector<uint8_t> bytes;      /* what is uploaded; the output's bytes afterwards */
+    bool out = false, every = false; /* compared; uploaded again before every launch */
+};
+struct ArNc {
+    const RadKernelInfo* row = nullptr;
+    int rank = 0, dev = 0, rounds = 6, overlap = 0;
+    std::vector<RadParam> ps;
+    std::vector<int> coded_seq;
+    std::vector<ArNcBuf> buf;        /* in operand order; an empty shape is an absent operand */
+    void* inst = nullptr;
+    int rc_init = RAD_E_STATE, rc_launch = RAD_OK;
+};
+
+template <class V>
+static ArNcBuf ar_nc_buf(uint32_t dt, std::vector<int64_t> shape, const std::vector<V>& v,
+                         bool out = false, bool every = false) {
+    ArNcBuf b;
+    b.dtype = dt; b.shape = std::move(shape); b.out = out; b.every = every;
+    b.bytes.resize(v.size() * sizeof(V));
+    if (!v.empty()) std::memcpy(b.bytes.data(), v.data(), b.bytes.size());
+    return b;
+}
+
+static void ar_nc_worker(ArNc* t) {
+    if (st_set_device(t->dev) != hipSuccess) { t->rc_init = RAD_E_DEVICE; return; }
+    std::vector<RadParam> ps = t->ps;
+    ask_ar_windows(ps);
+    t->rc_init = t->row->init(ps.data(), (int)ps.size(), t->rank, 2, &t->inst);
+    if (t->rc_init != RAD_OK) return;
+    /* Freed here, not through dalloc: g_allocs is one list and the two rank threads would race. */
+    std::vector<void*> d(t->buf.size(), nullptr);
+    std::vector<RadTensor> ts;
+    void* scr = nullptr;
+    for (size_t i = 0; i < t->buf.size(); ++i) {
+        ArNcBuf& b = t->buf[i];
+        if (b.shape.empty()) { ts.push_back(RadTensor{}); continue; }
+        if (hipMalloc(&d[i], b.bytes.size()) != hipSuccess) { t->rc_launch = RAD_E_NOMEM; break; }
+        st_memcpy(d[i], b.bytes.data(), b.bytes.size(), hipMemcpyHostToDevice);
+        ts.push_back(T(d[i], b.dtype, b.shape));
+    }
+    if (t->rc_launch == RAD_OK) {
+        RadArgs a = make_args(ts, ps);
+        a.instance = t->inst; a.rank = t->rank; a.world_size = 2;
+        const int64_t need = t->row->scratch ? t->row->scratch(&a) : 0;
+        if (need > 0) {
+            if (hipMalloc(&scr, (size_t)need) != hipSuccess) t->rc_launch = RAD_E_NOMEM;
+            else { st_memset(scr, 0, (size_t)need); a.scratch = scr; a.scratch_bytes = need; }
+        }
+        for (int r = 0; r < t->rounds && t->rc_launch == RAD_OK; ++r) {
+            for (size_t i = 0; r && i < d.size(); ++i)
+                if (t->buf[i].every && d[i])
+                    st_memcpy(d[i], t->buf[i].bytes.data(), t->buf[i].bytes.size(),
+                              hipMemcpyHostToDevice);
+            std::vector<RadParam> lp = ps;
+            lp.push_back(PI("coded", t->coded_seq[(size_t)r % t->coded_seq.size()]));
+            if (t->overlap) lp.push_back(PI("overlap", 1));
+            a.p = lp.data(); a.n_p = (int)lp.size();
+            t->rc_launch = t->row->launch(&a, nullptr);
+            st_stream_sync(nullptr);
+        }
+        for (size_t i = 0; i < d.size(); ++i)
+            if (d[i] && t->buf[i].out)
+                st_memcpy(t->buf[i].bytes.data(), d[i], t->buf[i].bytes.size(),
+                          hipMemcpyDeviceToHost);
+    }
+    for (void* p : d) if (p) st_free(p);
+    if (scr) st_free(scr);
+}
+
+/* ar_hc_coded_bits without its infinity and its 2^100 groups: these epilogues square, normalise and
+ * quantise what they reduce, and a NaN's bits are not theirs to promise. */
+static uint16_t ar_nc_bits(int pat, int rank, int64_t i, uint64_t r) {
+    const int64_t g = (i / 64) % 16;
+    return ar_hc_coded_bits(pat == 2 && (g == 7 || g == 14) ? 0 : pat, rank, i, r);
+}
+
+/* What a wide-residual read takes the reciprocal root of: the row's squares added as `waves` waves
+ * of 32 lanes add them (a lane its four columns of each of its wave's groups, the lanes by the xor
+ * butterfly, the waves in turn), over n, plus eps. The fused collectives have a wave a scale group
+ * (32 waves here, r4d_ar_wres_i8g.hip); wres_read_had_quant has 8 and gives a wave every eighth
+ * group (r4d_nemochonk_elem_bf16.hip). A bf16 square is exact in fp32, so only the order rounds. */
+static float ar_nc_mean_sq(const std::vector<float>& x, int64_t grp, int waves, float eps) {
+    const int64_t n = (int64_t)x.size();
+    float total = 0.0f;
+    for (int w = 0; w < waves; ++w) {
+        float a[32] = {};
+        for (int64_t c0 = w * grp; c0 < n; c0 += waves * grp)
+            for (int64_t c = 0; c < grp; ++c) {
+                const float v = x[(size_t)(c0 + c)];
+                a[c % 128 / 4] += v * v;
+            }
+        for (int o = 16; o; o >>= 1) {
+            float b[32];
+            for (int l = 0; l < 32; ++l) b[l] = a[l] + a[l ^ o];
+            std::memcpy(a, b, sizeof a);
+        }
+        total += a[0];
+    }
+    return total / (float)n + eps;
+}
+
+static void ar_nc_coded_case(const Plugin& pl, const std::vector<int>& devs, const char* name) {
+    const RadKernelInfo* row = find(pl, name);
+    const std::string nm = name;
+    if (!row) { ok(name, false, "row absent"); return; }
+    if (devs.size() < 2) { skip(name, "needs 2 gfx1201 cards"); return; }
+    if (!nm.ends_with("_host") && !ar_peer_path_ok(devs, 2)) {
+        skip(name, "no peer path between the cards (device.p2p)");
+        return;
+    }
+    if (!pl.pin_late_push) { skip(name, "no r4d_ar_late_push_pin"); return; }
+    if (!pl.pin_ar_stages) { skip(name, "no r4d_ar_coded_stages_pin"); return; }
+    const bool gather = nm.find("gather") != std::string::npos;
+    const bool read = nm.find("write_read") != std::string::npos;
+    const int64_t grp = nm.find("iq8r") != std::string::npos ? 256 : 128;
+    struct Shape { int64_t M, n; int pat, ports; bool u2; };
+    std::vector<Shape> shapes;
+    if (gather) {
+        /* the 768-wide latent, then a width past the register bound of its decode form */
+        for (const int64_t M : { 5, 48, 200, 342, 600, 2048 })
+            shapes.push_back({ M, 768, (int)(M % 3), 0, false });
+        shapes.push_back({ 300, 3072, 2, 0, false });
+    } else {
+        /* the 3072-wide trunk: a decode step, both sides of the 512 KiB floor (86 rows), a chunk */
+        const int two = read ? 2 : 0, one = read ? 1 : 0;
+        for (const int64_t M : { 4, 31, 85, 86, 200, 513, 1024, 2048 })
+            shapes.push_back({ M, 3072, (int)(M % 3), M % 2 ? one : two, M % 4 == 0 });
+        shapes.push_back({ 512, 4096, 1, two, true });
+        shapes.push_back({ 300, 5120, 0, two, false });   /* past 4096: the LDS-staged kernels */
+    }
+    static const char* const kPat[] = { "uniform", "rough", "paths" };
+    for (const Shape& sh : shapes) {
+        const int64_t M = sh.M, n = sh.n, ns = 3, k = gather ? 10 : 0, nkb = n / grp;
+        std::vector<RadParam> ps = { PI("world_size", 2), PI("M", M), PI("n", n),
+                                     PS("dtype", "bf16"), PI("wire", 0) };
+        if (gather) ps.push_back(PI("top_k", k));
+        else { ps.push_back(PI("streams", ns)); ps.push_back(PF("max_forget", 0.9)); }
+        if (gather || read) {
+            ps.push_back(PF("eps", 1e-5)); ps.push_back(PF("wadd", 0.0));
+            ps.push_back(PI("group", grp));
+        }
+        StXorShift64 rc(0x2545F4914F6CDD1Dull ^ (uint64_t)M ^ ((uint64_t)n << 20));
+        std::vector<float> wl((size_t)ns), rl((size_t)ns), rr[2], w[2];
+        for (int64_t i = 0; i < ns; ++i) {
+            wl[(size_t)i] = 0.9f * (float)i - 1.1f;
+            rl[(size_t)i] = i == 0 ? -12.0f : 2.3f - 1.4f * (float)i;
+        }
+        for (int p = 0; p < 2; ++p) {
+            for (int64_t i = 0; i < ns; ++i) rr[p].push_back((1.2f - 0.5f * (float)p) * (float)i - 0.7f);
+            for (int64_t i = 0; i < n; ++i) w[p].push_back(0.5f + (float)(rc() % 1000) / 1000.0f);
+        }
+        std::vector<uint16_t> s0;
+        if (!gather) {
+            s0.resize((size_t)(M * ns * n));
+            for (auto& v : s0) v = h_to_bf16(((int64_t)(rc() % 4001) - 2000) / 512.0f);
+        }
+        const std::vector<uint8_t> q0((size_t)(M * n), 0x5a);
+        const std::vector<float> sc0((size_t)(M * nkb), -7.0f);
+        const std::vector<uint16_t> y0((size_t)(M * n), 0x1234);
+        /* The gather's routing, the same on both ranks: every slot of every token is some rank's
+         * expert row, and a few are neither's. */
+        std::vector<int32_t> sorted((size_t)(M * k), -1);
+        if (gather) {
+            std::vector<std::pair<int32_t, int32_t>> by;
+            for (int64_t i = 0; i < M * k; ++i)
+                if (rc() % 31) by.push_back({ (int32_t)(rc() % 64), (int32_t)i });
+            std::sort(by.begin(), by.end());
+            for (size_t i = 0; i < by.size(); ++i) sorted[i] = by[i].second;
+        }
+        std::vector<float> ew((size_t)(M * k));
+        for (auto& v : ew) v = (float)(rc() % 1000 + 1) / 1024.0f;
+
+        std::vector<ArNc> proto(2);
+        std::vector<uint16_t> sum;         /* the branch both ranks hold after the collective */
+        std::vector<std::vector<uint16_t>> mine(2);
+        for (int r = 0; r < 2; ++r) {
+            ArNc& x = proto[(size_t)r];
+            x.row = row; x.rank = r; x.dev = devs[(size_t)r]; x.ps = ps;
+            StXorShift64 rnd(0x9E3779B97F4A7C15ull ^ ((uint64_t)(r + 1) * 0x9E3779B97F4A7C15ull) ^
+                             ((uint64_t)M * 1315423911ull) ^ ((uint64_t)n * 2654435761ull));
+            const ArNcBuf none;
+            if (gather) {
+                std::vector<uint16_t> ye((size_t)(M * k * n));
+                for (int64_t i = 0; i < M * k; ++i) {
+                    const int64_t tok = sorted[(size_t)i] >= 0 ? sorted[(size_t)i] / k : 0;
+                    for (int64_t e = 0; e < n; ++e)
+                        ye[(size_t)(i * n + e)] = ar_nc_bits(sh.pat, r, tok * n + e, rnd());
+                }
+                x.buf = { ar_nc_buf(RAD_BF16, { M * k, n }, ye), ar_nc_buf(RAD_F32, { M, k }, ew),
+                          ar_nc_buf(RAD_I32, { M * k }, sorted), ar_nc_buf(RAD_F32, { n }, w[0]),
+                          ar_nc_buf(RAD_I8, { M, n }, q0, true), ar_nc_buf(RAD_F32, { M, nkb }, sc0, true),
+                          ar_nc_buf(RAD_BF16, { M, n }, y0, true), ar_nc_buf(RAD_BF16, { M, n }, y0, true) };
+                continue;
+            }
+            std::vector<uint16_t> u((size_t)(M * n)), u2((size_t)(M * n));
+            for (int64_t i = 0; i < M * n; ++i) {
+                u[(size_t)i] = ar_nc_bits(sh.pat, r, i, rnd());
+                u2[(size_t)i] = h_to_bf16(((int64_t)(rnd() % 4001) - 2000) / 2048.0f);
+            }
+            mine[(size_t)r] = u;
+            if (sh.u2)
+                for (int64_t i = 0; i < M * n; ++i)
+                    mine[(size_t)r][(size_t)i] = h_to_bf16(h_bf16(u[(size_t)i]) + h_bf16(u2[(size_t)i]));
+            x.buf = { ar_nc_buf(RAD_BF16, { M, n }, u, false, true),
+                      sh.u2 ? ar_nc_buf(RAD_BF16, { M, n }, u2, false, true) : none,
+                      ar_nc_buf(RAD_F32, { ns }, wl), ar_nc_buf(RAD_F32, { ns }, rl),
+                      ar_nc_buf(RAD_BF16, { M, ns * n }, s0, true) };
+            for (int p = 0; p < sh.ports; ++p) {
+                x.buf.push_back(ar_nc_buf(RAD_F32, { ns }, rr[p]));
+                x.buf.push_back(ar_nc_buf(RAD_F32, { n }, w[p]));
+                x.buf.push_back(ar_nc_buf(RAD_I8, { M, n }, q0, true));
+                x.buf.push_back(ar_nc_buf(RAD_F32, { M, nkb }, sc0, true));
+                x.buf.push_back(p == 0 ? ar_nc_buf(RAD_BF16, { M, n }, y0, true) : none);
+            }
+        }
+        if (!gather) {
+            sum.resize((size_t)(M * n));
+            for (size_t i = 0; i < sum.size(); ++i)
+                sum[i] = h_to_bf16(h_bf16(mine[0][i]) + h_bf16(mine[1][i]));
+        }
+
+        static const std::vector<int> kSeq[] = { { 0 }, { 1 }, { 1 }, { 0, 0, 1, 1, 0, 1 }, { 1 }, { 1 } };
+        static const int kStages[] = { -1, -1, -1, -1, -1, 3 };
+        static const char* const kWhat[] = {
+            "", "coded", "coded, every push ~20 us behind its flag", "coded and plain mixed",
+            "coded on the overlapped lane's blocks", "coded, the staged form pinned to 3 parts" };
+        constexpr int kArms = 6;
+        const std::string at = fmt(" M=%lld n=%lld %s%s%s", (long long)M, (long long)n, kPat[sh.pat],
+                                   sh.ports ? sh.ports == 2 ? ", two reads" : ", one read" : "",
+                                   sh.u2 ? ", u2" : "");
+        std::vector<ArNc> base;
+        for (int arm = 0; arm < kArms; ++arm) {
+            pl.pin_late_push(arm == 2 ? 1 : 0);
+            pl.pin_ar_stages(kStages[arm]);
+            std::vector<ArNc> t = proto;
+            std::vector<std::thread> th;
+            const ArForms was = ar_forms(pl, ar_form_site(name));
+            for (ArNc& x : t) {
+                x.coded_seq = kSeq[arm]; x.overlap = arm == 4;
+                th.emplace_back(ar_nc_worker, &x);
+            }
+            for (std::thread& x : th) x.join();
+            const ArForms took = ar_forms_since(pl, ar_form_site(name), was);
+            pl.pin_late_push(0);
+            pl.pin_ar_stages(-1);
+            bool up = true;
+            std::string rcs;
+            for (const ArNc& x : t) {
+                up = up && x.rc_init == RAD_OK && x.rc_launch == RAD_OK;
+                rcs += std::to_string(x.rc_init) + "/" + std::to_string(x.rc_launch) + " ";
+            }
+            if (row->fini) for (ArNc& x : t) if (x.inst) row->fini(x.inst);
+            if (!up) {
+                ok((nm + at + ", " + (arm ? kWhat[arm] : "plain") + ": init and launch").c_str(), false,
+                   "init/launch rc " + rcs);
+                if (!arm) break;
+                continue;
+            }
+            if (pl.ar_form_row) {   /* six launches a rank; every shape here is whole waves */
+                const long long want = arm == 0 ? 0 : arm == 3 ? 6 : 12;
+                ok((nm + at + ", " + (arm ? kWhat[arm] : "plain") +
+                    ": the form asked for is the one issued").c_str(),
+                   took.coded == want && took.all_plain() == 12 - want,
+                   ar_forms_say(took) + fmt("; %lld coded of 12 expected", want));
+            }
+            if (arm) {
+                int64_t bad = 0, skew = 0;
+                for (size_t i = 0; i < t[0].buf.size(); ++i) {
+                    if (!t[0].buf[i].out) continue;
+                    for (size_t j = 0; j < t[0].buf[i].bytes.size(); ++j) {
+                        const uint8_t g0 = t[0].buf[i].bytes[j], g1 = t[1].buf[i].bytes[j];
+                        bad += (g0 != base[0].buf[i].bytes[j]) + (g1 != base[1].buf[i].bytes[j]);
+                        skew += g0 != g1;
+                    }
+                }
+                ok((nm + at + ", " + kWhat[arm] + ": byte-identical to the plain kernels").c_str(),
+                   bad == 0 && skew == 0,
+                   fmt("%lld bytes differ from the plain kernels, %lld between the ranks",
+                       (long long)bad, (long long)skew));
+                continue;
+            }
+            base = std::move(t);
+            if (gather || sh.pat == 2) continue;
+            /* The plain arm against the single-rank rows over the summed branch. */
+            const RadKernelInfo* rw = find(pl, "wres_write_bf16");
+            const RadKernelInfo* rq = find(pl, grp == 256 ? "wres_read_had_quant_iq8r"
+                                                          : "wres_read_had_quant_i8g");
+            if (!rw || !rq) { ok((nm + at).c_str(), false, "single-rank row absent"); continue; }
+            st_set_device(devs[0]);
+            void* du = dput(sum); void* ds = dput(s0); void* dwl = dput(wl); void* drl = dput(rl);
+            const std::vector<RadParam> pw = { PI("M", M), PI("n", n), PI("streams", ns),
+                                               PF("max_forget", 0.9), PS("dtype", "bf16") };
+            const std::vector<RadParam> pq = { PI("M", M), PI("n", n), PI("streams", ns),
+                                               PF("eps", 1e-5), PF("wadd", 0.0), PI("group", grp),
+                                               PS("dtype", "bf16") };
+            int rc1 = RAD_OK;
+            for (int r = 0; r < 6 && rc1 == RAD_OK; ++r)
+                rc1 = launch_row(rw, { T(du, RAD_BF16, { M, n }), RadTensor{}, T(dwl, RAD_F32, { ns }),
+                                       T(drl, RAD_F32, { ns }), T(ds, RAD_BF16, { M, ns * n }) }, pw);
+            auto differ = [&](void* dev, size_t op) {
+                const std::vector<uint8_t>& g = base[0].buf[op].bytes;
+                const std::vector<uint8_t> want = dget<uint8_t>(dev, g.size());
+                int64_t c = 0;
+                for (size_t j = 0; j < g.size(); ++j) c += g[j] != want[j];
+                return c;
+            };
+            const int64_t bs = rc1 == RAD_OK ? differ(ds, 4) : -1;
+            int64_t bq = 0, far = 0, near = 0, loose = 0;   /* bytes; values; values; rows */
+            const uint16_t* s1 = (const uint16_t*)base[0].buf[4].bytes.data();
+            for (int p = 0; p < sh.ports && rc1 == RAD_OK; ++p) {
+                void* dr = dput(rr[p]); void* dw = dput(w[p]); void* dq = dput(q0);
+                void* dc = dput(sc0); void* dy = dput(y0);
+                rc1 = launch_row(rq, { T(ds, RAD_BF16, { M, ns * n }), T(dr, RAD_F32, { ns }),
+                                       T(dw, RAD_F32, { n }), T(dq, RAD_I8, { M, n }),
+                                       T(dc, RAD_F32, { M, nkb }), T(dy, RAD_BF16, { M, n }) }, pq);
+                if (rc1 != RAD_OK) break;
+                const size_t o = 5 + 5 * (size_t)p;
+                const std::vector<int8_t> q1 = dget<int8_t>(dq, q0.size());
+                const std::vector<float> c1 = dget<float>(dc, sc0.size());
+                const std::vector<uint16_t> y1 = dget<uint16_t>(dy, y0.size());
+                const int8_t* gq = (const int8_t*)base[0].buf[o + 2].bytes.data();
+                const float* gc = (const float*)base[0].buf[o + 3].bytes.data();
+                const uint16_t* gy = p == 0 ? (const uint16_t*)base[0].buf[o + 4].bytes.data() : nullptr;
+                float f[3];
+                for (int64_t i = 0; i < ns; ++i)
+                    f[i] = h_bf16(h_to_bf16(1.0f / (1.0f + expf(-rr[p][(size_t)i]))));
+                std::vector<float> x((size_t)n);
+                for (int64_t m = 0; m < M; ++m) {
+                    for (int64_t i = 0; i < n; ++i) {
+                        float a = 0.0f;
+                        for (int64_t j = 0; j < ns; ++j) a = a + f[j] * h_bf16(s1[(m * ns + j) * n + i]);
+                        x[(size_t)i] = h_bf16(h_to_bf16(a));
+                    }
+                    const bool alike = ar_nc_mean_sq(x, grp, 32, 1e-5f) == ar_nc_mean_sq(x, grp, 8, 1e-5f);
+                    loose += !alike;
+                    int64_t b = 0, fr = 0, nr = 0;
+                    for (int64_t i = m * n; i < (m + 1) * n; ++i) {
+                        const int dq1 = std::abs((int)gq[i] - (int)q1[(size_t)i]);
+                        const int dy1 = gy ? std::abs((int)gy[i] - (int)y1[(size_t)i]) : 0;
+                        b += (dq1 != 0) + (dy1 != 0);
+                        nr += (dq1 != 0) + (dy1 != 0);
+                        fr += (dq1 > 1) + (dy1 > 1);
+                    }
+                    /* a bf16 step of one value is at most 2^-7 of the group's largest coefficient */
+                    for (int64_t i = m * nkb; i < (m + 1) * nkb; ++i) {
+                        const bool d = std::memcmp(&gc[i], &c1[(size_t)i], 4) != 0;
+                        b += d;
+                        nr += d;
+                        fr += !(std::fabs(gc[i] - c1[(size_t)i]) <= c1[(size_t)i] / 128.0f);
+                    }
+                    if (alike) bq += b;
+                    else { near += nr; far += fr; }
+                }
+            }
+            ok((nm + at + ", plain: the single-rank rows over the sum, byte for byte where the mean "
+                          "square rounds alike, within one step elsewhere").c_str(),
+               rc1 == RAD_OK && bs == 0 && bq == 0 && far == 0,
+               fmt("rc %d, %lld stream bytes differ; %lld values differ in rows that must be equal; in "
+                   "the %lld other rows %lld values differ, %lld by more than a step", rc1,
+                   (long long)bs, (long long)bq, (long long)loose, (long long)near, (long long)far));
+            dfree_all();
         }
     }
 }
@@ -43602,6 +44245,7 @@ static void device_phase(const Plugin& pl) {
                     ar_two_rank_sweep(pl, devs, n.c_str());
                     ar_two_rank_late(pl, devs, n.c_str());
                     ar_two_rank_gate(pl, devs, n.c_str());
+                    ar_two_rank_coded(pl, devs, n.c_str());
                 } else {
                     gather_two_rank(pl, devs, n.c_str());
                 }
@@ -43663,9 +44307,10 @@ static void device_phase(const Plugin& pl) {
             ar_hc_write_case(pl, devs, n.c_str(), std::strstr(base, "6rank") ? 6 :
                              std::strstr(base, "4rank") ? 4 : 2,
                              std::strstr(base, "gather") != nullptr);
-            /* The host twins keep the plain kernels: their mailbox is read over the link. */
-            if (!std::strstr(base, "4rank") && !std::strstr(base, "6rank") && n == base) {
-                ar_hc_forms_case(pl, devs, n.c_str(), std::strstr(base, "gather") != nullptr);
+            /* The register form is P2P's; the coded form runs on the host mailbox too. */
+            if (!std::strstr(base, "4rank") && !std::strstr(base, "6rank")) {
+                if (n == base)
+                    ar_hc_forms_case(pl, devs, n.c_str(), std::strstr(base, "gather") != nullptr);
                 ar_hc_coded_case(pl, devs, n.c_str(), std::strstr(base, "gather") != nullptr);
             }
             if (std::strstr(base, "4rank") && n == base)
@@ -43697,6 +44342,17 @@ static void device_phase(const Plugin& pl) {
             if (!g_case) std::printf("\ncross-rank, fused with the fp8 / rotated int8 junction\n");
             std::printf("  %s\n", n.c_str());
             ar_junction_quant_case(pl, devs, n.c_str());
+        }
+    }
+    /* The wide residual's fused writes and the routed latent's gather, plain and coded. */
+    for (const char* base : { "ar_wres_write", "ar_wres_write_read_had_quant_i8g",
+                              "ar_wres_write_read_had_quant_iq8r", "ar_gather_rmsnorm_had_quant_i8g",
+                              "ar_gather_rmsnorm_had_quant_iq8r" }) {
+        for (const std::string& n : { std::string(base), std::string(base) + "_host" }) {
+            if (!sel(n.c_str())) continue;
+            if (!g_case) std::printf("\ncross-rank, fused with the wide residual / routed latent\n");
+            std::printf("  %s\n", n.c_str());
+            ar_nc_coded_case(pl, devs, n.c_str());
         }
     }
     if (sel("ar_rmsnorm_post_had_quant_iq8r")) {

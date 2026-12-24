@@ -35,6 +35,7 @@
 #include "r4d.h"
 #include "r4d_ar_seq.h"   // the all-reduce sequence step the fused all-reduce + norm takes
 #include "r4d_ar_arc2.h"  // two-rank lossless coded push/sum/unpack (12.1 bits per bf16)
+#include "r4d_ar_form.h"  // which form each launch took
 #include "r4d_ar_wide.h"  // the four-rank wide all-reduce transport (ar_rmsnorm_had_quant_iq8r_4rank)
 #include "r4d_quant_args.h"
 #include "r4d_emit.h"
@@ -2447,7 +2448,7 @@ __global__ __launch_bounds__(THR) void ar_rmsnorm_quant_reg_kernel(FqArKargs K_a
     if (CH::on) r4d_chain_done();
 }
 
-// Direct-in-register row-staged lossless coded prefill path (P2P, n <= 4096, n % 256 == 0).
+// Direct-in-register row-staged lossless coded prefill path (n <= 4096, n % 256 == 0).
 // Launches rpar * (n / 256) waves (<= 1024 threads, 0% idle waves) across S = 1, 4, 8, or 16
 // stages in a single pipelined push(j) -> publish(j) -> fold(j - 1) loop, caching up to 8 passes
 // of decoded peer scratch in registers via single-pass fq_arc2_sum_get, using <= 16 KiB dynamic
@@ -2458,7 +2459,7 @@ __global__ __launch_bounds__(1024) void ar_rmsnorm_quant_coded_direct_kernel(FqA
     (void)K_arg;
     {
         const FqArKarg Kw = fq_ar_karg();
-        r4d_ar_link_wake(Kw->peer_flags, Kw->nbw);
+        if (!Kw->stage) r4d_ar_link_wake(Kw->peer_flags, Kw->nbw);
     }
     if (CH::on) r4d_chain_wait();
     extern __shared__ uint16_t d_ss[];
@@ -2569,6 +2570,7 @@ __global__ __launch_bounds__(1024) void ar_rmsnorm_quant_coded_direct_kernel(FqA
                 const int n16 = Kw->M * wpr;
                 const R4dArc2 ms =
                     r4d_arc2_at(Kw->my_base + (size_t)slot * Kw->slot_stride16, n16);
+                const long md = r4d_archk_md(Kw->stage, Kw->my_base);
                 if (tid == 0u) {
                     unsigned long long z = 0;
                     while (r4d_ar_seq_behind(__hip_atomic_load(&Kw->my_flags[v], __ATOMIC_RELAXED,
@@ -2597,11 +2599,12 @@ __global__ __launch_bounds__(1024) void ar_rmsnorm_quant_coded_direct_kernel(FqA
                                 else if (pass == 6) pv6 = dec;
                                 else                pv7 = dec;
                             } else {
-                                hh += r4d_arc2_sum(ms, k0);
+                                hh += r4d_arc2_sum_keep(ms, k0, md);
                             }
                         }
                     }
                 });
+                if (md) __syncthreads();   /* the mirror's stores, before the fold reads them */
                 if (j == S - 1) {
                     r4d_ar_link_landed(Kw->gate, (tid == 0u) ? s_gate_word : 0LL, Kw->gate_ctr,
                                        (unsigned int)nb, tid);
@@ -2643,8 +2646,9 @@ __global__ __launch_bounds__(1024) void ar_rmsnorm_quant_coded_direct_kernel(FqA
                         else if (pass == 6) pv = pv6;
                         else                pv = pv7;
                     } else {
-                        const R4dArc2 ms = r4d_arc2_at(
-                            Kd->my_base + (size_t)s_slot * Kd->slot_stride16, Kd->M * wpr);
+                        const R4dArc2 ms =
+                            r4d_arc2_read(Kd->my_base, s_slot, Kd->slot_stride16,
+                                          Kd->M * wpr, Kd->stage);
                         pv = fq_i4_to_u4(r4d_arc2_get(ms, k0));
                     }
                     const r4d_u32x4 a = fq_add_bf16x8_u4(lv, pv);
@@ -2700,7 +2704,7 @@ __global__ __launch_bounds__(THR) void ar_rmsnorm_quant_coded_staged_kernel(FqAr
     (void)K_arg;
     {
         const FqArKarg Kw = fq_ar_karg();
-        r4d_ar_link_wake(Kw->peer_flags, Kw->nbw);
+        if (!Kw->stage) r4d_ar_link_wake(Kw->peer_flags, Kw->nbw);
     }
     if (CH::on) r4d_chain_wait();
     constexpr uint32_t kNW = THR / kWave;
@@ -2789,6 +2793,7 @@ __global__ __launch_bounds__(THR) void ar_rmsnorm_quant_coded_staged_kernel(FqAr
             const int n16 = Kw->M * wpr;
             const int s0 = rj0 * wpr, e = rj1 * wpr;
             const R4dArc2 ms = r4d_arc2_at(Kw->my_base + (size_t)slot * Kw->slot_stride16, n16);
+            const long md = r4d_archk_md(Kw->stage, Kw->my_base);
             if (tid == 0u) {
                 unsigned long long z = 0;
                 while (r4d_ar_seq_behind(__hip_atomic_load(&Kw->my_flags[v], __ATOMIC_RELAXED,
@@ -2802,8 +2807,9 @@ __global__ __launch_bounds__(THR) void ar_rmsnorm_quant_coded_staged_kernel(FqAr
             fq_archk_wait<THR>(Kw->my_flags, Kw->nbw, slot, v, sq, s_ck_chk, s_ck_ok,
                                [&](unsigned int& hh) {
                 for (int k0 = s0 + (int)(wave * 32u); k0 < e; k0 += (int)THR)
-                    hh += r4d_arc2_sum(ms, k0);
+                    hh += r4d_arc2_sum_keep(ms, k0, md);
             });
+            if (md) __syncthreads();   /* the mirror's stores, before the fold reads them */
             if (j == S - 1)
                 r4d_ar_link_landed(Kw->gate, (tid == 0u) ? s_gate_word : 0LL, Kw->gate_ctr,
                                    (unsigned int)nb, tid);
@@ -2818,7 +2824,8 @@ __global__ __launch_bounds__(THR) void ar_rmsnorm_quant_coded_staged_kernel(FqAr
                 const uint32_t n = Kd->n;
                 const int wpr = (int)(n >> 3);
                 const int n16 = Kd->M * wpr;
-                const R4dArc2 ms = r4d_arc2_at(Kd->my_base + (size_t)s_slot * Kd->slot_stride16, n16);
+                const R4dArc2 ms =
+                    r4d_arc2_read(Kd->my_base, s_slot, Kd->slot_stride16, n16, Kd->stage);
                 int4* const x4 = reinterpret_cast<int4*>(Kd->x);
                 uint16_t* const res = Kd->res;
                 int4* const res4 = RES ? reinterpret_cast<int4*>(res) : nullptr;
@@ -3768,7 +3775,7 @@ __global__ __launch_bounds__(THR) void ar_gather_rmsnorm_quant_coded_staged_kern
     (void)K_arg;
     {
         const FqGatherKarg Kw = fq_gather_karg();
-        r4d_ar_link_wake(Kw->peer_flags, Kw->nbw);
+        if (!Kw->stage) r4d_ar_link_wake(Kw->peer_flags, Kw->nbw);
     }
     if (CH::on) r4d_chain_wait();
     constexpr uint32_t kNW = THR / kWave;
@@ -3898,6 +3905,7 @@ __global__ __launch_bounds__(THR) void ar_gather_rmsnorm_quant_coded_staged_kern
             const int wpr = (int)(Kw->n >> 3);
             const int n16 = Kw->M * wpr;
             const R4dArc2 ms = r4d_arc2_at(Kw->my_base + (size_t)slot * Kw->slot_stride16, n16);
+            const long md = r4d_archk_md(Kw->stage, Kw->my_base);
             const bool need_global_sync =
                 !use_lds_lv && (Kw->ring_buf != nullptr || Kw->x_out != nullptr);
             if (tid == 0u) {
@@ -3928,11 +3936,12 @@ __global__ __launch_bounds__(THR) void ar_gather_rmsnorm_quant_coded_staged_kern
                             else if (pass == 6) pv6 = dec;
                             else                pv7 = dec;
                         } else {
-                            hh += r4d_arc2_sum(ms, k0);
+                            hh += r4d_arc2_sum_keep(ms, k0, md);
                         }
                     }
                 }
             });
+            if (md) __syncthreads();   /* the mirror's stores, before the fold reads them */
             if (j == S - 1)
                 r4d_ar_link_landed(Kw->gate, (tid == 0u) ? s_gate_word : 0LL, Kw->gate_ctr,
                                    (unsigned int)nb, tid);
@@ -3951,7 +3960,8 @@ __global__ __launch_bounds__(THR) void ar_gather_rmsnorm_quant_coded_staged_kern
                 const int wpr = (int)(n >> 3);
                 const int x_wpr = (int)(Kd->x_ld >> 3);
                 const int n16 = Kd->M * wpr;
-                const R4dArc2 ms = r4d_arc2_at(Kd->my_base + (size_t)s_slot * Kd->slot_stride16, n16);
+                const R4dArc2 ms =
+                    r4d_arc2_read(Kd->my_base, s_slot, Kd->slot_stride16, n16, Kd->stage);
                 const int4* const rslot = use_lds_lv ? nullptr : ring_of(Kd, j);
                 int4* const x_out4 = reinterpret_cast<int4*>(Kd->x_out);
                 alias_xy = (x_out4 != nullptr) && (Kd->y != nullptr) &&
@@ -5231,9 +5241,15 @@ static int ar_rmsnorm_quant_launch(long peer_scratch, long my_scratch, long peer
 
     const int wpr = n >> 3;
     const long n16 = (long)M * wpr;
-    if (wire == 0 && !stage && !wp && (hi8 || !qz) && (((uintptr_t)x & 15u) == 0u)) {
-        if (hi8 && qz && coded && (!nthreads || nthreads == 1024) && (wpr % 32 == 0) &&
-            r4d_arc2_bytes(n16) <= (size_t)slot_stride16 * 16u) {
+    /* The coded form runs on either mailbox (a host one decodes from its VRAM mirror past the
+     * register cache); the register forms only over P2P. */
+    const bool cod = hi8 && qz && coded && (!nthreads || nthreads == 1024) && (wpr % 32 == 0) &&
+                     r4d_arc2_bytes(n16) <= (size_t)slot_stride16 * 16u;
+    const bool fast = wire == 0 && (cod || !stage) && !wp && (hi8 || !qz) && (((uintptr_t)x & 15u) == 0u);
+    if (hi8 && qz && wire == 0 && !(fast && cod))
+        r4d_ar_form_note(R4D_ARS_RMSNORM, false, n16, slot_stride16);
+    if (fast) {
+        if (cod) {
             const int stg = (!chain && drain != 4 && nb > 8 && n16 >= 262144L &&
                              nb * 16 <= nbw && M >= nb * 16) ? 16
                           : (!chain && drain != 4 && nb > 8 && n16 >= 131072L &&
@@ -5269,6 +5285,7 @@ static int ar_rmsnorm_quant_launch(long peer_scratch, long my_scratch, long peer
 #undef R4D_ARQCD_S
 #undef R4D_ARQCD_K
                 if (emit_rc != RAD_OK) return -4;
+                r4d_ar_form_note(R4D_ARS_RMSNORM, true, n16, slot_stride16);
                 return hipGetLastError() == hipSuccess ? 0 : -4;
             }
             constexpr size_t kCodedMaxDynLds = 49152u;
@@ -5294,6 +5311,7 @@ static int ar_rmsnorm_quant_launch(long peer_scratch, long my_scratch, long peer
 #undef R4D_ARQC_S
 #undef R4D_ARQC_K
             if (emit_rc != RAD_OK) return -4;
+            r4d_ar_form_note(R4D_ARS_RMSNORM, true, n16, slot_stride16);
             return hipGetLastError() == hipSuccess ? 0 : -4;
         }
         const int max_rpb = (M + nb - 1) / nb;
@@ -5519,7 +5537,7 @@ extern "C" int r4d_ar_gather_rmsnorm_had_quant_i8g(
     K.nbw           = (unsigned int)nbw;
 
     // 1. Row-staged lossless coded prefill path.
-    if (coded && !stage && (wpr % 32 == 0) &&
+    if (coded && (wpr % 32 == 0) &&
         r4d_arc2_bytes(n16) <= (size_t)slot_stride16 * 16u) {
         if (!inv_given) {
             if (!inv_scratch) return -9;
@@ -5573,8 +5591,10 @@ extern "C" int r4d_ar_gather_rmsnorm_had_quant_i8g(
 #undef R4D_AGQC_S
 #undef R4D_AGQC_K
         if (emit_rc != RAD_OK) return -4;
+        r4d_ar_form_note(R4D_ARS_GATHER_RMSNORM, true, n16, slot_stride16);
         return hipGetLastError() == hipSuccess ? 0 : -4;
     }
+    r4d_ar_form_note(R4D_ARS_GATHER_RMSNORM, false, n16, slot_stride16);
 
     // 2A. Direct-in-register decode/verify path (P2P, inv_given, 512 <= n <= 4096, n % 256 == 0).
     if (!stage && !nthreads && inv_given && n >= 512 && n <= 4096 && (wpr % 32 == 0)) {

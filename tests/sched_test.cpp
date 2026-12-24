@@ -9874,8 +9874,10 @@ struct AheadRun {
     int card_host_disagree = 0;
 };
 
-void ahead_setup(Fixture& f, int n_spec, std::vector<uint64_t>& ids) {
+void ahead_setup(Fixture& f, int n_spec, std::vector<uint64_t>& ids,
+                 const std::vector<OpInfo>& ops = {}) {
     f.build();
+    f.prog.ops.insert(f.prog.ops.end(), ops.begin(), ops.end());
     f.cfg.n_spec = n_spec;
     CHECK_OK(f.start());
     for (int n : { 40, 56, 72 }) {
@@ -11593,6 +11595,30 @@ TEST(a_draft_of_another_depth_than_the_step_issued_ahead_was_planned_with_is_ref
     CHECK_OK(f.sch.set_draft(ids[0], d, 2));
 }
 
+/* A drafter that proposes past the records an anchor state keeps (a DFlash2 block of 16 on
+ * NemoChonk): the step issued ahead is cut like one built after the commit, and the longer proposal
+ * published for it is cut to the same drafts. */
+TEST(a_step_issued_ahead_is_cut_to_the_records_a_gdp_anchor_state_keeps) {
+    Fixture f;
+    OpInfo op;
+    op.op = "gdp_update";
+    op.base.set_i("head_k", 128);
+    op.base.set_i("head_v", 64);
+    op.base.set_i("householder", 3);
+    op.base.set_s("state_form", "anchor");
+    std::vector<uint64_t> ids;
+    ahead_setup(f, 15, ids, { op });
+    f.step_req();
+    for (uint64_t id : ids) f.sch.expect_draft(id, 15);
+    const RadBatch* nb = f.sch.step_next();
+    REQUIRE(nb != nullptr);
+    for (int64_t i = 0; i < nb->n_seq; ++i) CHECK_EQ(nb->q_lens[i], 14);
+    CHECK_OK(ahead_commit(f, 0));
+    const std::vector<int32_t> proposal(15, 11);
+    CHECK_OK(f.sch.set_draft(ids[0], proposal.data(), 15));
+    CHECK_EQ(f.sch.find(ids[0])->n_draft, 13);
+}
+
 /* ================================================================== control-vector slots */
 namespace {
 
@@ -12230,6 +12256,31 @@ TEST(a_suffix_chain_is_cut_to_the_rows_an_anchor_state_keeps) {
         CHECK_OK(f.sch.set_draft(a, kHeadDraft, 3));
         const RadBatch* b = f.step_req();
         const int want = anchor ? 15 : 24;
+        CHECK_EQ(b->n_spec, want);
+        CHECK_EQ(b->n_tok, (int64_t)want + 1);
+        CHECK(f.sch.plan().e[0].suffix);
+    }
+}
+
+/* A gated DeltaProduct head (head_k 128, head_v 64, 3 householder steps) holds 14 replay records:
+ * the next step replays no more, so a longer accepted chain loses state updates. */
+TEST(a_suffix_chain_is_cut_to_the_records_a_gdp_anchor_state_keeps) {
+    for (const bool anchor : { false, true }) {
+        Fixture f;
+        suffix_setup(f, 3, 24);
+        OpInfo op;
+        op.op = "gdp_update";
+        op.base.set_i("head_k", 128);
+        op.base.set_i("head_v", 64);
+        op.base.set_i("householder", 3);
+        op.base.set_s("state_form", anchor ? "anchor" : "per_candidate");
+        f.prog.ops.push_back(op);
+        CHECK_OK(f.start());
+        const uint64_t a = ngram_cycle_request(f);
+        f.step_commit(100);
+        CHECK_OK(f.sch.set_draft(a, kHeadDraft, 3));
+        const RadBatch* b = f.step_req();
+        const int want = anchor ? 13 : 24;
         CHECK_EQ(b->n_spec, want);
         CHECK_EQ(b->n_tok, (int64_t)want + 1);
         CHECK(f.sch.plan().e[0].suffix);

@@ -2,6 +2,7 @@
  */
 #include "scheduler.h"
 #include "rad_gdn_anchor.h"
+#include "rad_gdp_anchor.h"
 #include "mem/parcel.h"
 #include "mm/processor.h"
 
@@ -198,24 +199,27 @@ int Scheduler::init(Program& prog, const Config& cfg, IKVManager* kv, IPrefixCac
     else RAD_TRY(chunk_geometry_resolve(prog, cfg, &geo_));
 
     /* A verify of more rows than an anchor-form state keeps replay records for is not served:
-     * the recurrent kernel leaves such a sequence's state and output unwritten. Every chain draft
-     * is cut to fit (the step's window, below), and the cut is said once here. */
+     * the gdn kernel leaves such a sequence's state and output unwritten, and a gdp state has no
+     * record to replay for the rows past them. Every chain draft is cut to fit (step(),
+     * expect_draft(), set_draft()), and the cut is said once here. */
     verify_rows_ = RAD_SCHED_MAX_SPEC + 1;
     for (const OpInfo& o : prog.ops) {
-        if (o.op.rfind("gdn_", 0) != 0) continue;
+        const bool gdp = o.op == "gdp_update";
+        if (!gdp && o.op.rfind("gdn_", 0) != 0) continue;
         const char* form = o.base.get_s("state_form");
-        long long hk = 0, hv = 0;
+        long long hk = 0, hv = 0, householder = 0;
         if (!form || std::strcmp(form, "anchor") != 0 || !o.base.get_i("head_k", &hk) ||
-            !o.base.get_i("head_v", &hv))
+            !o.base.get_i("head_v", &hv) || (gdp && !o.base.get_i("householder", &householder)))
             continue;
-        const int64_t tmax = rad_gdn_anchor_tmax(hk, hv);
+        const int64_t tmax = gdp ? rad_gdp_anchor_tmax(hk, hv, householder) : rad_gdn_anchor_tmax(hk, hv);
         if (tmax > 0 && tmax < verify_rows_) verify_rows_ = (int)tmax;
     }
     const int req_spec = std::max(cfg_.n_spec, cfg_.draft_suffix ? cfg_.draft_suffix_max : 0);
     if (req_spec + 1 > verify_rows_)
-        RAD_WARN("speculation: a gated-delta-net state keeps replay records for %d verified row(s) "
-                 "a sequence (abi/rad_gdn_anchor.h), so a step verifies at most %d draft(s); the "
-                 "window of %d (--num-speculative-tokens, --draft-suffix-max) is cut to that",
+        RAD_WARN("speculation: an anchor-form recurrent state keeps replay records for %d verified "
+                 "row(s) a sequence (abi/rad_gdn_anchor.h, abi/rad_gdp_anchor.h), so a step verifies at "
+                 "most %d draft(s); the window of %d (--num-speculative-tokens, --draft-suffix-max) is "
+                 "cut to that",
                  verify_rows_, verify_rows_ - 1, req_spec);
 
     kvgeom_ = KVGeom::of(prog.kv_groups);
@@ -863,12 +867,14 @@ int Scheduler::set_draft(uint64_t id, const int32_t* tokens, int n, const int32_
     if (parents)
         for (int i = 0; i < n && i < RAD_SCHED_MAX_SPEC; ++i) s.draft_par[i] = parents[i];
     s.req->draft_parent = parents ? s.draft_par : nullptr;
+    if (!parents && n > verify_rows_ - 1) n = verify_rows_ - 1;
 
-    /* The step issued ahead already verifies these: it was planned with the drafter's count and
-     * the card has the tokens. The host copy is what its commit emits accepted tokens from, so it
-     * must match that count, unclamped. Under the adaptive window the rounds ran for the deepest
-     * sequence and expect_draft() cut this one's count to its window, so a longer proposal is cut
-     * to the planned count (the window may have moved at the commit since). */
+    /* The step issued ahead already verifies these: it was planned with the drafter's count, cut
+     * to verify_rows_ by expect_draft() as it is here, and the card has the tokens. The host copy
+     * is what its commit emits accepted tokens from, so it must match that count. Under the
+     * adaptive window the rounds ran for the deepest sequence and expect_draft() cut this one's
+     * count to its window, so a longer proposal is cut to the planned count (the window may have
+     * moved at the commit since). */
     if (next_open_ && s.entry_next >= 0) {
         if (draft_.adaptive() && n > s.draft_next) n = s.draft_next;
         if (n != s.draft_next) {
@@ -4032,6 +4038,7 @@ void Scheduler::expect_draft(uint64_t id, int n) {
         const int cap = draft_cap(s);
         if (n > cap) n = cap;
     }
+    if (!tree_ && n > verify_rows_ - 1) n = verify_rows_ - 1;
     s.draft_next = n > 0 ? n : 0;
 }
 

@@ -67,6 +67,17 @@ int d_count(void) {
 }
 
 int d_set(int device) {
+    static const bool want_spin = [] {
+        const char* s = std::getenv("RADIANCE_HIP_SPIN_SYNC");
+        return s && std::atoi(s) == 2;
+    }();
+    static std::atomic<bool> spin_set[64] = {};
+    if (want_spin && device >= 0 && device < 64 && !spin_set[device].load(std::memory_order_acquire)) {
+        HIP_TRY(hipSetDevice(device));
+        (void)hipSetDeviceFlags(hipDeviceScheduleSpin);
+        spin_set[device].store(true, std::memory_order_release);
+        return RAD_OK;
+    }
     HIP_TRY(hipSetDevice(device));
     return RAD_OK;
 }

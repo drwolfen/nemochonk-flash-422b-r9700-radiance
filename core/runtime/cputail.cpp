@@ -2005,16 +2005,21 @@ void Ctx::ct_open(const uint64_t* lo, const uint64_t* hi, int n) {
     x->q_q.assign((size_t)kCtMaxSlots * kCtMaxFf, 0);
     x->q_bias.assign((size_t)kCtMaxSlots * (kCtMaxFf / 8), 0);
     x->q_sc.assign((size_t)kCtMaxSlots * (kCtMaxFf / 128), 0.f);
-    x->mx_a_even.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 2), 0.f);
-    x->mx_a_odd.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 2), 0.f);
-    x->mx_q_even.assign((size_t)kCtMaxSlots * (kCtMaxFf / 2), 0.f);
-    x->mx_q_odd.assign((size_t)kCtMaxSlots * (kCtMaxFf / 2), 0.f);
-    x->mx_a16_even.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 2), 0);
-    x->mx_a16_odd.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 2), 0);
-    x->mx_a16_sc.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 32), 0.f);
-    x->mx_q16_even.assign((size_t)kCtMaxSlots * (kCtMaxFf / 2), 0);
-    x->mx_q16_odd.assign((size_t)kCtMaxSlots * (kCtMaxFf / 2), 0);
-    x->mx_q16_sc.assign((size_t)kCtMaxSlots * (kCtMaxFf / 32), 0.f);
+    const int isa_cur = ct_isa();
+    if (x->mx_legacy || (isa_cur != 2 && isa_cur != 4)) {
+        x->mx_a_even.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 2), 0.f);
+        x->mx_a_odd.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 2), 0.f);
+        x->mx_q_even.assign((size_t)kCtMaxSlots * (kCtMaxFf / 2), 0.f);
+        x->mx_q_odd.assign((size_t)kCtMaxSlots * (kCtMaxFf / 2), 0.f);
+    }
+    if ((isa_cur == 2 || isa_cur == 4) && !x->mx_legacy) {
+        x->mx_a16_even.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 2), 0);
+        x->mx_a16_odd.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 2), 0);
+        x->mx_a16_sc.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 32), 0.f);
+        x->mx_q16_even.assign((size_t)kCtMaxSlots * (kCtMaxFf / 2), 0);
+        x->mx_q16_odd.assign((size_t)kCtMaxSlots * (kCtMaxFf / 2), 0);
+        x->mx_q16_sc.assign((size_t)kCtMaxSlots * (kCtMaxFf / 32), 0.f);
+    }
     x->last_log_ns = rad_mono_ns();
     x->group_key = registry_;
     x->group_dead = ct_group_dead_acquire(x->group_key);
