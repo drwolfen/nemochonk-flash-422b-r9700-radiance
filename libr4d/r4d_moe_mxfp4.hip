@@ -3059,7 +3059,7 @@ template <int KC, class CH = R4dUnchained>
 __global__ __launch_bounds__(256) R4D_WAVES(8) void moe_mxfp4_run_k512_kernel(
     const uint8_t* a, const float* as, const void* w0, const void* s0, const void* w1,
     const void* s1, const int* sorted, const int* offset, uint16_t* y, MxMeta m) {
-    if (CH::on) r4d_chain_wait_vec();
+    if (CH::on) r4d_chain_wait();
     __shared__ int16_t s_exp[512], s_lo[512], s_hi[512];
     __shared__ uint16_t s_cnt[16];
     const int tid = threadIdx.x, lane = tid & 31, wing = tid >> 5;
