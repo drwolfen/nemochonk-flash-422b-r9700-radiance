@@ -162,6 +162,7 @@ struct CtState {
     int      prefill_max = 256;
     int      fuse_ab_mode = -1;        /* -1 auto, 0 off, 1 on */
     int      pf_dist = 2;
+    bool     mx_legacy = false;        /* RADIANCE_CPU_TAIL_MX_LEGACY=1 keeps FP32 16B kernel */
     int64_t  wq[2] = { 0, 0 }, wmax = 0;
     CtJob    jobs[kCtMaxJobs];
     int32_t  job_ti[kCtMaxJobs + 1];      /* first tail index of each job */
@@ -179,11 +180,17 @@ struct CtState {
     CtAlignedBuf<int8_t>   q_q;         /* [kCtMaxSlots][kCtMaxFf] */
     CtAlignedBuf<int32_t>  q_bias;      /* [kCtMaxSlots][kCtMaxFf / 8] */
     CtAlignedBuf<float>    q_sc;        /* [kCtMaxSlots][kCtMaxFf / 128] */
-    /* MXFP4 scratch (even/odd k-split FP32 activations pre-multiplied by E4M3*scale). */
+    /* MXFP4 scratch (even/odd k-split FP32 for legacy fallback, int16 + scale for vpmaddwd). */
     CtAlignedBuf<float>    mx_a_even;   /* [kCtMaxRows][kCtMaxEmbd / 2] */
     CtAlignedBuf<float>    mx_a_odd;    /* [kCtMaxRows][kCtMaxEmbd / 2] */
     CtAlignedBuf<float>    mx_q_even;   /* [kCtMaxSlots][kCtMaxFf / 2] */
     CtAlignedBuf<float>    mx_q_odd;    /* [kCtMaxSlots][kCtMaxFf / 2] */
+    CtAlignedBuf<int16_t>  mx_a16_even; /* [kCtMaxRows][kCtMaxEmbd / 2] */
+    CtAlignedBuf<int16_t>  mx_a16_odd;  /* [kCtMaxRows][kCtMaxEmbd / 2] */
+    CtAlignedBuf<float>    mx_a16_sc;   /* [kCtMaxRows][kCtMaxEmbd / 32] */
+    CtAlignedBuf<int16_t>  mx_q16_even; /* [kCtMaxSlots][kCtMaxFf / 2] */
+    CtAlignedBuf<int16_t>  mx_q16_odd;  /* [kCtMaxSlots][kCtMaxFf / 2] */
+    CtAlignedBuf<float>    mx_q16_sc;   /* [kCtMaxSlots][kCtMaxFf / 32] */
 
     /* Counters, thread 0's. */
     uint64_t n_layers = 0, n_jobs_tot = 0, n_rows_tot = 0, bytes_tot = 0;

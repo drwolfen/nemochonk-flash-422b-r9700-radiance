@@ -47,22 +47,22 @@ def chart_decode_progression() -> Path:
         w,
         h,
         "NemoChonk-Flash-422B Decode Throughput Progression (Dual R9700 gfx1201)",
-        "Stock v2.13.0 -> Pass 1 -> Pass 2 -> Pass 3 (v1.0.0) | Winner: p3_s2_q1_bal_8k | Higher is better",
+        "Stock v2.13.0 -> Pass 1 -> Pass 2 -> v1.0.0 -> v1.1.0 | Winner: p4_16k_pass2048_s4097 | Higher is better",
     )
 
-    stages = ["Stock\n(v2.13.0)", "Pass 1\n(v1.0.0-p1)", "Pass 2\n(v1.0.0-p2)", "Pass 3\n(v1.0.0)"]
+    stages = ["Stock\n(v2.13.0)", "Pass 1\n(v1.0.0-p1)", "Pass 2\n(v1.0.0-p2)", "Pass 3\n(v1.0.0)", "Pass 4\n(v1.1.0)"]
     series = [
-        ("c=1 Warm Med", [11.75, 18.57, 40.78, 47.70], BLUE),
-        ("c=1 Peak", [14.30, 18.98, 46.05, 49.25], TEAL),
-        ("c=2 Aggregate", [12.84, 17.30, 44.55, 45.62], GREEN),
-        ("114.5K Warm", [8.16, 12.10, 32.35, 32.67], PURPLE),
+        ("c=1 Warm Med", [11.75, 18.57, 40.78, 47.70, 50.15], BLUE),
+        ("c=1 Peak", [14.30, 18.98, 46.05, 49.25, 50.56], TEAL),
+        ("c=2 Aggregate", [12.84, 17.30, 44.55, 45.62, 52.25], GREEN),
+        ("114.5K Warm", [8.16, 12.10, 32.35, 32.67, 34.17], PURPLE),
     ]
 
     x0, y0, pw, ph = 86, 130, 840, 285
-    ymax = 55.0
+    ymax = 60.0
 
     # Grid lines
-    for tick in range(0, 56, 10):
+    for tick in range(0, 61, 10):
         ty = y0 + ph - (tick / ymax) * ph
         s.append(f'  <line x1="{x0}" y1="{ty:.1f}" x2="{x0+pw}" y2="{ty:.1f}" stroke="{GRID}" stroke-width="1"/>')
         s.append(f'  <text x="{x0-12}" y="{ty+4:.1f}" fill="{MUTED}" font-size="12" text-anchor="end">{tick}</text>')
@@ -77,8 +77,8 @@ def chart_decode_progression() -> Path:
 
     # Grouped bars
     group_w = pw / len(stages)
-    bar_w = 36
-    gap = 6
+    bar_w = 30
+    gap = 5
     total_bars_w = len(series) * bar_w + (len(series) - 1) * gap
 
     for gi, stage in enumerate(stages):
@@ -89,15 +89,15 @@ def chart_decode_progression() -> Path:
             bx = gx + si * (bar_w + gap)
             by = y0 + ph - bh
             s.append(f'  <rect x="{bx:.1f}" y="{by:.1f}" width="{bar_w}" height="{bh:.1f}" rx="4" fill="{color}" opacity="0.93"/>')
-            s.append(f'  <text x="{bx+bar_w/2:.1f}" y="{by-6:.1f}" fill="{TEXT}" font-size="11" font-weight="600" text-anchor="middle">{val:.1f}</text>')
+            s.append(f'  <text x="{bx+bar_w/2:.1f}" y="{by-6:.1f}" fill="{TEXT}" font-size="10.5" font-weight="600" text-anchor="middle">{val:.1f}</text>')
         l1, l2 = stage.split("\n")
         cx = x0 + gi * group_w + group_w / 2
         s.append(f'  <text x="{cx:.1f}" y="{y0+ph+24}" fill="{TEXT}" font-size="13" font-weight="600" text-anchor="middle">{l1}</text>')
         s.append(f'  <text x="{cx:.1f}" y="{y0+ph+41}" fill="{MUTED}" font-size="11" text-anchor="middle">{l2}</text>')
 
-    # Callout badge on Pass 3
-    s.append(f'  <rect x="708" y="96" width="222" height="24" rx="6" fill="#1f3a29" stroke="{GREEN}" stroke-width="1"/>')
-    s.append(f'  <text x="819" y="112" fill="{GREEN}" font-size="12" font-weight="700" text-anchor="middle">v1.0.0: 4.06x c=1 | 4.00x 114.5K</text>')
+    # Callout badge on Pass 4
+    s.append(f'  <rect x="692" y="96" width="238" height="24" rx="6" fill="#1f3a29" stroke="{GREEN}" stroke-width="1"/>')
+    s.append(f'  <text x="811" y="112" fill="{GREEN}" font-size="12" font-weight="700" text-anchor="middle">v1.1.0: 4.27x c=1 | 4.07x c=2</text>')
 
     # Legend
     lx = 86
@@ -118,10 +118,10 @@ def chart_agentic_progression() -> Path:
         "End-to-end wall time (left, lower is better) and warm decode throughput (right, higher is better)",
     )
 
-    stages = ["Stock", "Pass 1", "Pass 2", "Pass 3\n(v1.0.0)"]
-    wall_s = [298.72, 207.36, 144.48, 141.73]
-    warm_med = [11.55, 19.00, 42.73, 41.36]
-    warm_pk = [13.37, 21.10, 53.00, 47.51]
+    stages = ["Stock", "Pass 1", "Pass 2", "v1.0.0", "v1.1.0"]
+    wall_s = [298.72, 207.36, 144.48, 141.73, 135.52]
+    warm_med = [11.55, 19.00, 42.73, 41.36, 46.70]
+    warm_pk = [13.37, 21.10, 53.00, 47.51, 48.25]
 
     # Left panel: Wall time
     lx0, ly0, pw, ph = 84, 128, 360, 230
@@ -133,20 +133,20 @@ def chart_agentic_progression() -> Path:
         s.append(f'  <text x="{lx0-10}" y="{ty+4:.1f}" fill="{MUTED}" font-size="11" text-anchor="end">{tick}s</text>')
 
     gw = pw / len(stages)
-    bw = 52
-    wall_colors = [RED, AMBER, TEAL, GREEN]
+    bw = 44
+    wall_colors = [RED, AMBER, TEAL, BLUE, GREEN]
     for i, val in enumerate(wall_s):
         bh = (val / ymax_w) * ph
         bx = lx0 + i * gw + (gw - bw) / 2
         by = ly0 + ph - bh
         s.append(f'  <rect x="{bx:.1f}" y="{by:.1f}" width="{bw}" height="{bh:.1f}" rx="5" fill="{wall_colors[i]}" opacity="0.92"/>')
-        s.append(f'  <text x="{bx+bw/2:.1f}" y="{by-7:.1f}" fill="{TEXT}" font-size="12" font-weight="700" text-anchor="middle">{val:.1f}s</text>')
+        s.append(f'  <text x="{bx+bw/2:.1f}" y="{by-7:.1f}" fill="{TEXT}" font-size="11.5" font-weight="700" text-anchor="middle">{val:.1f}s</text>')
         cx = lx0 + i * gw + gw / 2
         parts = stages[i].split("\n")
         s.append(f'  <text x="{cx:.1f}" y="{ly0+ph+22}" fill="{TEXT}" font-size="12" font-weight="600" text-anchor="middle">{parts[0]}</text>')
         if len(parts) > 1:
             s.append(f'  <text x="{cx:.1f}" y="{ly0+ph+38}" fill="{MUTED}" font-size="11" text-anchor="middle">{parts[1]}</text>')
-    s.append(f'  <text x="{lx0+pw/2}" y="406" fill="{GREEN}" font-size="12" font-weight="600" text-anchor="middle">-52.6% wall time vs stock (2.11x faster)</text>')
+    s.append(f'  <text x="{lx0+pw/2}" y="406" fill="{GREEN}" font-size="12" font-weight="600" text-anchor="middle">-54.6% wall time vs stock (2.20x faster)</text>')
 
     # Right panel: Warm decode median & peak
     rx0, ry0 = 556, 128
@@ -157,8 +157,8 @@ def chart_agentic_progression() -> Path:
         s.append(f'  <line x1="{rx0}" y1="{ty:.1f}" x2="{rx0+pw}" y2="{ty:.1f}" stroke="{GRID}" stroke-width="1"/>')
         s.append(f'  <text x="{rx0-10}" y="{ty+4:.1f}" fill="{MUTED}" font-size="11" text-anchor="end">{tick}</text>')
 
-    bw2 = 30
-    gap2 = 6
+    bw2 = 26
+    gap2 = 4
     for i in range(len(stages)):
         gx = rx0 + i * gw + (gw - (2 * bw2 + gap2)) / 2
         for j, (val, col) in enumerate([(warm_med[i], BLUE), (warm_pk[i], PURPLE)]):

@@ -1,0 +1,50 @@
+{
+  "p_1k": {
+    "prompt_tokens": 1028,
+    "completion_tokens": 64,
+    "ttft_s": 6.923,
+    "prefill_tok_s": 148.5,
+    "decode_tok_s": 39.73,
+    "avg_gpu_w": [
+      119.7,
+      123.3
+    ],
+    "avg_mem_busy_pct": [
+      9.0,
+      9.1
+    ],
+    "n_samples": 18
+  },
+  "p_2k5": {
+    "prompt_tokens": 2739,
+    "completion_tokens": 64,
+    "ttft_s": 7.187,
+    "prefill_tok_s": 381.1,
+    "decode_tok_s": 41.96,
+    "avg_gpu_w": [
+      115.9,
+      126.4
+    ],
+    "avg_mem_busy_pct": [
+      10.1,
+      9.9
+    ],
+    "n_samples": 18
+  },
+  "p_33k": {
+    "prompt_tokens": 34238,
+    "completion_tokens": 64,
+    "ttft_s": 39.998,
+    "prefill_tok_s": 856.0,
+    "decode_tok_s": 38.44,
+    "avg_gpu_w": [
+      136.2,
+      145.0
+    ],
+    "avg_mem_busy_pct": [
+      10.7,
+      10.5
+    ],
+    "n_samples": 84
+  }
+}

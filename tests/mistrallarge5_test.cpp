@@ -1701,4 +1701,30 @@ TEST(mistrallarge5_tp4_shards_group128_fc2) {
     }
 }
 
+TEST(pass4_moe_pass_rows_and_shexp_overlap_declare) {
+    Chonk f;
+    RadBuilder b;
+    iq8r_encs(b);
+    setenv("RADIANCE_ML5_MOE_PASS_ROWS", "2048", 1);
+    setenv("RADIANCE_ML5_SHEXP_OVERLAP", "1", 1);
+    RadBuildCtx ctx = build_ctx(0, 2);
+    ctx.max_tok = 8192;
+    ctx.max_spec = 0;
+    const int rc = mistrallarge5::declare(&b, f.meta(), &ctx);
+    unsetenv("RADIANCE_ML5_MOE_PASS_ROWS");
+    unsetenv("RADIANCE_ML5_SHEXP_OVERLAP");
+    REQUIRE_EQ(rc, RAD_OK);
+    const auto& m = *mistrallarge5::models[0];
+    CHECK_EQ(m.moe_cfg.rows, (int64_t)2048);
+    CHECK(m.shexp_overlap);
+    const int egu = buf_named(b, "mistrallarge5_moe.egu");
+    REQUIRE(egu > 0);
+    CHECK_EQ(b.bufs[(size_t)(egu - 1)].d.shape[0], (int64_t)2048 * 10);
+    if (m.dual_lane) {
+        CHECK(std::find(b.concurrent.begin(), b.concurrent.end(), m.moe_wire.sup) != b.concurrent.end());
+        CHECK(std::find(b.concurrent.begin(), b.concurrent.end(), m.moe_wire.sout) != b.concurrent.end());
+        CHECK(std::find(b.concurrent.begin(), b.concurrent.end(), m.moe_wire.moe.edn) == b.concurrent.end());
+    }
+}
+
 RAD_TEST_MAIN()

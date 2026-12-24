@@ -1,0 +1,54 @@
+NemoChonk-Flash-422B-A24B-Derisked Radiance v1.1.0 (Window #5 w5_s2049, binary-identical to s4097) --profile-ops Summary
+Source: docs/pass4/profile_ops_v1.1.0.txt (22447 lines, 22 cumulative tables; p4_prof_warm.json 43.0 med / 43.2 peak tok/s)
+Rank 0 cumulative op total: 13012.5 ms
+Rank 1 cumulative op total: 13321.1 ms
+Cross-rank skew: 2.32%
+
+=== Rank 0 Top 15 Ops (13012.5 ms total) ===
+Op                                         Total ms   Share    Calls
+gemm_nt_q                                    4583.5  35.22%    90074
+moe_gemm_q                                   2023.0  15.55%    12799
+moe_gemm_q_relu2_fp8                         1959.7  15.06%    12799
+ar_wres_write_read_had_quant_i8g              814.6   6.26%    30212
+ar_gather_rmsnorm_had_quant_i8g               708.1   5.44%    12799
+logits_gemm                                   623.0   4.79%     1179
+gemm_nt_f32                                   543.9   4.18%    12799
+gdp_update                                    287.1   2.21%    13120
+gemm_nt                                       172.0   1.32%     5838
+router_scored_topk                            156.9   1.21%    12799
+had_quant_act_i8g                             119.1   0.92%    14127
+relu2_clamped                                 116.3   0.89%    14127
+moe_scatter_inv                               113.2   0.87%    12799
+quant_act_fp8                                 100.7   0.77%    12799
+ar_rmsnorm                                     86.4   0.66%     1694
+
+=== Rank 1 Top 15 Ops (13321.1 ms total) ===
+Op                                         Total ms   Share    Calls
+gemm_nt_q                                    4587.3  34.44%    90074
+moe_gemm_q                                   2019.5  15.16%    12799
+moe_gemm_q_relu2_fp8                         1957.3  14.69%    12799
+ar_gather_rmsnorm_had_quant_i8g              1012.8   7.60%    12799
+ar_wres_write_read_had_quant_i8g              802.6   6.02%    30212
+logits_gemm                                   625.5   4.70%     1179
+gemm_nt_f32                                   551.4   4.14%    12799
+gdp_update                                    285.5   2.14%    13120
+gemm_nt                                       173.0   1.30%     5838
+router_scored_topk                            159.2   1.19%    12799
+had_quant_act_i8g                             119.4   0.90%    14127
+relu2_clamped                                 116.7   0.88%    14127
+moe_scatter_inv                               112.6   0.85%    12799
+quant_act_fp8                                 101.8   0.76%    12799
+ar_rmsnorm                                    101.0   0.76%     1694
+
+=== Heat Engine / Mover / CPU-TAIL Final Counters ===
+       total    13321.071   (waited 28034.470 ms besides)
+I[0] heat engine: 12247 dispatches, 4528 swaps proposed, 6983 promotions, 4588 demotions
+I[0]   routing evidence: 12247 layer-histograms credited, 18629 layer-sweeps found nothing new, 0 dropped by a ring shallower than the run-ahead
+I[0] mover: 332 dispatches, 6983 promotions, 4588 demotions, 0 staged (38.04 GiB h2d, 8.00 GiB d2h)
+  247 host copies given by lent units to budgeted victims, 0 such units moved by a recall, 0 left past one with no free slot
+I[1] heat engine: 12247 dispatches, 4524 swaps proposed, 6977 promotions, 4584 demotions
+I[1]   routing evidence: 12247 layer-histograms credited, 18629 layer-sweeps found nothing new, 0 dropped by a ring shallower than the run-ahead
+I[1] mover: 332 dispatches, 6977 promotions, 4584 demotions, 0 staged (38.01 GiB h2d, 8.11 GiB d2h)
+  243 host copies given by lent units to budgeted victims, 0 such units moved by a recall, 0 left past one with no free slot
+I rank 0: cpu tail: 12620 layers, 8.21 experts a layer, 941.7 us a layer, merge timeouts 0; check rows 0 rel l2 0.000e+00 max abs 0.000e+00
+I rank 1: cpu tail: 12620 layers, 8.22 experts a layer, 916.9 us a layer, merge timeouts 0; check rows 0 rel l2 0.000e+00 max abs 0.000e+00

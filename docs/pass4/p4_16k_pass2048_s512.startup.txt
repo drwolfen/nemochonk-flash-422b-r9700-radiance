@@ -1,0 +1,58 @@
+I plugin options: mistrallarge5: mtp-draft-head-q2=on (default), draft-vocab=/models/nemochonk-draft-vocab.txt (model), draft-vocab-rows=49152 (model), expert-split=width (model), shortcut-overlap=auto (model)
+I plugin options: qwen4exp_fp8: mtp-draft-head-q2=on (default)
+I --expert-profile: 1 draft-head layer(s) ranked by their draft-pass counts
+I speculation: 'mtp' drafts 3 token(s) a step in 3 serial pass(es); prompt lookup fills in for any sequence it declines
+I activation arena: 256 tokens use 762.25 MiB, 1024 tokens use 1.06 GiB, 4096 tokens use 2.07 GiB, 8192 tokens use 3.23 GiB of 5.54 GiB (the fixed region is 396.62 MiB); the rest is lent to the expert slab while the steps are that small
+I placement: encoder towers (3.16 GiB a rank) ram: pinned in host memory, read over the link once an image, their VRAM the KV cache's
+I VRAM budget, per card:
+  static weights       7.67 GiB   off the top: every rank's own shard, and not a share of anything
+  elastic             16.66 GiB   the experts keep what the host pool cannot hold; the cache takes the rest
+    experts            7.19 GiB   43% of it
+    kv cache           4.54 GiB   27% of it -- backs 2 sequences all at 262144 tokens at once, which is the worst case and
+    prefill staging    4.92 GiB   out of the experts: two buffers of one layer's non-resident experts,
+  vram_weights        14.86 GiB   static + experts
+I[0] mover: 1320 slab slots (32 shadow, up to 160 more kept free out of a loan as swaps ask for them), 18981 pinned pool slots, 7.67 GiB static vram
+I[1] mover: 1320 slab slots (32 shadow, up to 160 more kept free out of a loan as swaps ask for them), 18945 pinned pool slots, 7.67 GiB static vram
+I[0] arena: 10.46 GiB device + 352.00 MiB scratch + 0 B for the second lane = 10.81 GiB, charged to the VRAM budget before it was split
+I[0] prefill staging: a 4.92 GiB ring at the top of the arena (4 ring levels); a step of more than 511 tokens copies the pooled experts of 36 routed layers onto the card up to 3 layers ahead of the layers that read them
+I[1] arena: 10.46 GiB device + 352.00 MiB scratch + 0 B for the second lane = 10.81 GiB, charged to the VRAM budget before it was split
+I mover: 798 slots can be lent out of the KV cache (4.35 GiB), filled as it lends them
+I mover: 798 slots can be lent out of the KV cache (4.35 GiB), filled as it lends them
+I rank 0: cpu tail: AVX-512BW (no VNNI) kernels
+I rank 0: cpu tail: covering 8 pool extent(s), total 107.73 GiB (largest 103.20 GiB)
+I rank 0: cpu tail armed (int8 rotated / mxfp4 experts): 23 workers once a layer binds, at most 512 experts a layer, 8 pool range(s), workers block after 50 ms idle, watchdog 2000 ms (100000 kHz wall clock) then the card recomputes, off after 3 timeouts
+I rank 1: cpu tail: AVX-512BW (no VNNI) kernels
+I rank 1: cpu tail: covering 2 pool extent(s), total 104.57 GiB (largest 103.20 GiB)
+I rank 1: cpu tail armed (int8 rotated / mxfp4 experts): 23 workers once a layer binds, at most 512 experts a layer, 2 pool range(s), workers block after 50 ms idle, watchdog 2000 ms (100000 kHz wall clock) then the card recomputes, off after 3 timeouts
+I kv: the cache can grow to 4.54 GiB a card -- 524288 tokens of context, 2.0 sessions at 262144, 8.86 KiB a token at kv-cache-dtype fp8 -- with every block it lends the experts taken back; 112.89 MiB of that is per-sequence state, and up to 4.35 GiB is lent to the experts while no request holds it
+I activation arena: lends 9.72 GiB while steps are at most 256 tokens, 4.48 GiB while steps are at most 1024 tokens, 3.47 GiB while steps are at most 4096 tokens, 2.31 GiB while steps are at most 8192 tokens
+I MTP coupled LIVE: 3 linear round(s), x~Q from the draft shortlist, maximal coupling at the verify; fixed-seed tokens are NOT preserved
+I draft depth adaptive: 1..3 draft(s) a step, the chain goes on while the product of the head's top probabilities is >= 0.850 (decided 1 round(s) behind, 1 round(s) always run); a row with no law drafts 3
+I[0] card 0 settled at 558.05 MiB free, against 361.45 MiB (the 128.00 MiB --gpu-headroom-mib and 233.45 MiB kept for the step staging and for what is built on first use)
+I[1] card 1 settled at 673.78 MiB free against 361.45 MiB (the 128.00 MiB --gpu-headroom-mib and 233.45 MiB kept for the step staging and for what is built on first use). The split accounted for it: neither pool could address another byte, which is the `unusable` line of the VRAM budget above.
+I draft floor: 3 paged group(s), 3 prefix-cached, 0 in the window snapshot -> a hit leaves no hole
+I --draft-hybrid on: a sequence whose prompt lookup matches 8 or more tokens back verifies the lookup's proposal instead of the head's, and its next step is planned after the commit
+I   --draft-coupling                   on                                          [models.nemochonk-flash-422b-derisked.draft-coupling]
+I   --draft-depth                      adaptive                                    [models.nemochonk-flash-422b-derisked.draft-depth]
+I   --draft-suffix                     off                                         [models.nemochonk-flash-422b-derisked.draft-suffix]
+I   --draft-expert-placement           balanced                                    [models.nemochonk-flash-422b-derisked.draft-expert-placement]
+I   RADIANCE_DRAFT_RESIDENCY_MULT
+I   vram split                         weights 14.86 GiB (experts 7.19 GiB of it), KV cache 4.54 GiB, a card
+I                                        VRAM budget, per card:
+I                                          static weights       7.67 GiB   off the top: every rank's own shard, and not a share of anything
+I                                          elastic             16.66 GiB   the experts keep what the host pool cannot hold; the cache takes the rest
+I                                            experts            7.19 GiB   43% of it
+I                                            kv cache           4.54 GiB   27% of it -- backs 2 sequences all at 262144 tokens at once, which is the worst case and
+I                                            prefill staging    4.92 GiB   out of the experts: two buffers of one layer's non-resident experts,
+I                                          vram_weights        14.86 GiB   static + experts
+I                                        the host pool holds the 4.54 GiB the placement flags put there (the token embedding, the encoder towers, the drafter's experts) beside the weights placed in it
+I   kv cache                           4.54 GiB a card: 524288 tokens, 2.0 sessions at 262144
+I                                        112.89 MiB of it is per-sequence state; up to 4.35 GiB is lent to the experts while no request holds it
+I FINDINGS -- 0 warnings, 7 notes
+I        why: a prefill step streams every routed layer's pooled experts onto the card, so its speed is bounded by the link; decode reads the ones it routes to
+I rank 0: cpu tail: 14601 layers, 8.16 experts and 10.12 rows a layer, 905.2 us a layer, 52.7 GB/s; merge timeouts 0; idle sleeps 1, late wakes 0
+I rank 1: cpu tail: 14695 layers, 8.17 experts and 10.14 rows a layer, 961.6 us a layer, 49.7 GB/s; merge timeouts 0; idle sleeps 1, late wakes 0
+I rank 0: cpu tail: 15034 layers, 8.16 experts and 10.11 rows a layer, 910.2 us a layer, 52.5 GB/s; merge timeouts 0; idle sleeps 2, late wakes 0
+I rank 1: cpu tail: 15034 layers, 8.17 experts and 10.12 rows a layer, 973.2 us a layer, 49.1 GB/s; merge timeouts 0; idle sleeps 2, late wakes 0
+I rank 0: cpu tail: 15960 layers, 8.20 experts a layer, 926.0 us a layer, merge timeouts 0; check rows 0 rel l2 0.000e+00 max abs 0.000e+00
+I rank 1: cpu tail: 15960 layers, 8.20 experts a layer, 980.2 us a layer, merge timeouts 0; check rows 0 rel l2 0.000e+00 max abs 0.000e+00
