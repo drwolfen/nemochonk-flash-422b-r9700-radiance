@@ -1,0 +1,84 @@
+I VRAM budget, per card:
+    prefill staging    4.81 GiB   out of the experts: two buffers of one layer's non-resident experts,
+I[0] arena: 8.68 GiB device + 176.00 MiB scratch + 768.00 KiB for the second lane = 8.85 GiB, charged to the VRAM budget before it was split
+I[0] prefill staging: a 4.81 GiB ring at the top of the arena; a step of more than 4096 tokens copies the pooled experts of 36 routed layers onto the card up to 3 layers ahead of the layers that read them
+I[1] arena: 8.68 GiB device + 176.00 MiB scratch + 768.00 KiB for the second lane = 8.85 GiB, charged to the VRAM budget before it was split
+I rank 0: cpu tail: AVX-512BW (no VNNI) kernels
+I rank 0: cpu tail: covering 8 pool extent(s), total 107.73 GiB (largest 103.20 GiB)
+I rank 0: cpu tail armed (int8 rotated / mxfp4 experts): 23 workers once a layer binds, at most 512 experts a layer, 8 pool range(s), workers block after 50 ms idle, watchdog 2000 ms (100000 kHz wall clock) then the card recomputes, off after 3 timeouts
+I rank 1: cpu tail: AVX-512BW (no VNNI) kernels
+I rank 1: cpu tail: covering 2 pool extent(s), total 104.57 GiB (largest 103.20 GiB)
+I rank 1: cpu tail armed (int8 rotated / mxfp4 experts): 23 workers once a layer binds, at most 512 experts a layer, 2 pool range(s), workers block after 50 ms idle, watchdog 2000 ms (100000 kHz wall clock) then the card recomputes, off after 3 timeouts
+I[1] card 1 settled at 585.75 MiB free against 272.93 MiB (the 128.00 MiB --gpu-headroom-mib and 144.93 MiB kept for the step staging and for what is built on first use). The split accounted for it: neither pool could address another byte, which is the `unusable` line of the VRAM budget above.
+I                                        VRAM budget, per card:
+I                                            prefill staging    4.81 GiB   out of the experts: two buffers of one layer's non-resident experts,
+I rank 0: cpu tail: workers on CPUs 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23 (node 0 of the card)
+I rank 1: cpu tail: workers on CPUs 25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47 (node 1 of the card)
+I rank 1: cpu tail: 23 workers started at layer 92
+I rank 0: cpu tail: 23 workers started at layer 92
+I rank 0: cpu tail: 8848 layers, 8.41 experts and 10.63 rows a layer, 1171.2 us a layer, 42.0 GB/s; merge timeouts 0; idle sleeps 0, late wakes 0
+I rank 1: cpu tail: 8943 layers, 8.39 experts and 10.59 rows a layer, 1156.5 us a layer, 42.5 GB/s; merge timeouts 0; idle sleeps 0, late wakes 0
+I rank 0: cpu tail: 15880 layers, 9.21 experts and 11.64 rows a layer, 1254.5 us a layer, 42.9 GB/s; merge timeouts 0; idle sleeps 2, late wakes 0
+I rank 1: cpu tail: 15880 layers, 9.21 experts and 11.64 rows a layer, 1263.8 us a layer, 42.6 GB/s; merge timeouts 0; idle sleeps 2, late wakes 0
+I rank 0: cpu tail: 19378 layers, 9.93 experts and 17.47 rows a layer, 1637.7 us a layer, 35.5 GB/s; merge timeouts 0; idle sleeps 4, late wakes 0
+I rank 1: cpu tail: 19379 layers, 9.95 experts and 17.52 rows a layer, 1670.4 us a layer, 34.8 GB/s; merge timeouts 0; idle sleeps 4, late wakes 0
+I rank 1: cpu tail: 22020 layers, 10.22 experts and 18.97 rows a layer, 1762.5 us a layer, 33.9 GB/s; merge timeouts 0; idle sleeps 6, late wakes 0
+I rank 0: cpu tail: 22020 layers, 10.22 experts and 18.97 rows a layer, 1725.6 us a layer, 34.7 GB/s; merge timeouts 0; idle sleeps 6, late wakes 0
+I rank 1: cpu tail: 26349 layers, 10.17 experts and 17.81 rows a layer, 1688.3 us a layer, 35.2 GB/s; merge timeouts 0; idle sleeps 7, late wakes 0
+I rank 0: cpu tail: 26349 layers, 10.17 experts and 17.81 rows a layer, 1662.6 us a layer, 35.8 GB/s; merge timeouts 0; idle sleeps 7, late wakes 0
+I rank 0: cpu tail: 34142 layers, 9.73 experts and 15.96 rows a layer, 1531.1 us a layer, 37.2 GB/s; merge timeouts 0; idle sleeps 8, late wakes 0
+I rank 1: cpu tail: 34142 layers, 9.73 experts and 15.97 rows a layer, 1553.6 us a layer, 36.6 GB/s; merge timeouts 0; idle sleeps 8, late wakes 0
+I rank 1: cpu tail: 42624 layers, 9.25 experts and 14.51 rows a layer, 1444.8 us a layer, 37.5 GB/s; merge timeouts 0; idle sleeps 10, late wakes 0
+I rank 0: cpu tail: 42622 layers, 9.25 experts and 14.51 rows a layer, 1416.0 us a layer, 38.2 GB/s; merge timeouts 0; idle sleeps 10, late wakes 0
+I rank 0: cpu tail: 51330 layers, 8.77 experts and 13.39 rows a layer, 1326.6 us a layer, 38.6 GB/s; merge timeouts 0; idle sleeps 11, late wakes 0
+I rank 1: cpu tail: 51330 layers, 8.77 experts and 13.39 rows a layer, 1351.5 us a layer, 37.9 GB/s; merge timeouts 0; idle sleeps 11, late wakes 0
+I rank 0: cpu tail: 59457 layers, 8.48 experts and 12.66 rows a layer, 1265.1 us a layer, 39.2 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 59456 layers, 8.48 experts and 12.66 rows a layer, 1297.5 us a layer, 38.2 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 72531 layers, 8.14 experts and 11.91 rows a layer, 1199.0 us a layer, 39.7 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 72530 layers, 8.14 experts and 11.91 rows a layer, 1236.0 us a layer, 38.5 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 83437 layers, 8.16 experts and 11.91 rows a layer, 1233.3 us a layer, 38.7 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 83438 layers, 8.16 experts and 11.91 rows a layer, 1201.4 us a layer, 39.7 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 95344 layers, 8.13 experts and 11.64 rows a layer, 1217.8 us a layer, 39.0 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 95346 layers, 8.13 experts and 11.64 rows a layer, 1185.3 us a layer, 40.1 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 109149 layers, 7.91 experts and 11.10 rows a layer, 1143.6 us a layer, 40.4 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 109148 layers, 7.91 experts and 11.10 rows a layer, 1173.7 us a layer, 39.4 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 121378 layers, 7.89 experts and 10.93 rows a layer, 1130.8 us a layer, 40.8 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 121377 layers, 7.89 experts and 10.93 rows a layer, 1162.6 us a layer, 39.7 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 134928 layers, 7.76 experts and 10.60 rows a layer, 1104.7 us a layer, 41.1 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 134928 layers, 7.76 experts and 10.60 rows a layer, 1136.1 us a layer, 40.0 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 148091 layers, 7.67 experts and 10.40 rows a layer, 1088.1 us a layer, 41.3 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 148091 layers, 7.67 experts and 10.41 rows a layer, 1120.4 us a layer, 40.1 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 161971 layers, 7.57 experts and 10.15 rows a layer, 1068.2 us a layer, 41.4 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 161972 layers, 7.57 experts and 10.15 rows a layer, 1099.3 us a layer, 40.3 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 175422 layers, 7.48 experts and 9.97 rows a layer, 1053.8 us a layer, 41.5 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 175429 layers, 7.49 experts and 9.97 rows a layer, 1084.5 us a layer, 40.4 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 184426 layers, 7.57 experts and 10.33 rows a layer, 1078.8 us a layer, 41.0 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 184429 layers, 7.57 experts and 10.33 rows a layer, 1109.6 us a layer, 39.9 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 197765 layers, 7.52 experts and 10.17 rows a layer, 1066.8 us a layer, 41.2 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 197767 layers, 7.52 experts and 10.17 rows a layer, 1098.7 us a layer, 40.0 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 210450 layers, 7.51 experts and 10.10 rows a layer, 1062.2 us a layer, 41.4 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 210453 layers, 7.51 experts and 10.10 rows a layer, 1093.0 us a layer, 40.2 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 222686 layers, 7.51 experts and 10.07 rows a layer, 1060.0 us a layer, 41.4 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 222685 layers, 7.51 experts and 10.07 rows a layer, 1090.7 us a layer, 40.3 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 236070 layers, 7.47 experts and 9.96 rows a layer, 1050.7 us a layer, 41.6 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 236069 layers, 7.47 experts and 9.96 rows a layer, 1082.6 us a layer, 40.4 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 247402 layers, 7.51 experts and 9.99 rows a layer, 1055.0 us a layer, 41.6 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 247401 layers, 7.51 experts and 9.99 rows a layer, 1087.4 us a layer, 40.4 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 261331 layers, 7.45 experts and 9.85 rows a layer, 1044.3 us a layer, 41.7 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 261330 layers, 7.45 experts and 9.85 rows a layer, 1075.5 us a layer, 40.5 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 274459 layers, 7.43 experts and 9.77 rows a layer, 1069.6 us a layer, 40.6 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 274460 layers, 7.43 experts and 9.77 rows a layer, 1038.3 us a layer, 41.8 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 286845 layers, 7.43 experts and 9.74 rows a layer, 1066.7 us a layer, 40.8 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 286846 layers, 7.43 experts and 9.74 rows a layer, 1037.4 us a layer, 41.9 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 298828 layers, 7.44 experts and 9.74 rows a layer, 1037.4 us a layer, 42.0 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 298828 layers, 7.44 experts and 9.74 rows a layer, 1067.8 us a layer, 40.8 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 312655 layers, 7.39 experts and 9.64 rows a layer, 1059.4 us a layer, 40.8 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 312656 layers, 7.39 experts and 9.64 rows a layer, 1029.3 us a layer, 42.0 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 326356 layers, 7.35 experts and 9.55 rows a layer, 1052.2 us a layer, 40.8 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 326358 layers, 7.35 experts and 9.55 rows a layer, 1021.3 us a layer, 42.1 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 339747 layers, 7.32 experts and 9.48 rows a layer, 1047.0 us a layer, 40.9 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 0: cpu tail: 339748 layers, 7.32 experts and 9.48 rows a layer, 1015.9 us a layer, 42.1 GB/s; merge timeouts 0; idle sleeps 13, late wakes 0
+I rank 1: cpu tail: 350386 layers, 7.34 experts and 9.57 rows a layer, 1052.5 us a layer, 40.8 GB/s; merge timeouts 0; idle sleeps 14, late wakes 0
+I rank 0: cpu tail: 350386 layers, 7.34 experts and 9.57 rows a layer, 1022.7 us a layer, 42.0 GB/s; merge timeouts 0; idle sleeps 14, late wakes 0
+I rank 1: cpu tail: 360503 layers, 7.41 experts and 9.69 rows a layer, 1063.1 us a layer, 40.8 GB/s; merge timeouts 0; idle sleeps 14, late wakes 0
+I rank 0: cpu tail: 360505 layers, 7.41 experts and 9.69 rows a layer, 1032.0 us a layer, 42.0 GB/s; merge timeouts 0; idle sleeps 14, late wakes 0

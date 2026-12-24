@@ -19,6 +19,9 @@ MODEL_ID="nemochonk-flash-422b-derisked"
 
 mkdir -p "$OUT_DIR"
 chmod 777 "$OUT_DIR"
+RENDER_GID="$(stat -c %g /dev/kfd)"
+VIDEO_GID="$(getent group video | cut -d: -f3)"
+GPU_GROUPS=(--group-add "$RENDER_GID" --group-add "$VIDEO_GID")
 
 cleanup() {
   docker rm -f "$CNAME" >/dev/null 2>&1 || true
@@ -142,6 +145,7 @@ run_cfg() {
   # shellcheck disable=SC2086
   docker run -d --name "$CNAME" --network host \
     --device /dev/kfd --device /dev/dri \
+    "${GPU_GROUPS[@]}" \
     --security-opt seccomp=unconfined \
     --ipc=host --ulimit memlock=-1:-1 --ulimit stack=67108864 \
     -v "$MODELS:/models:ro" \
@@ -152,16 +156,15 @@ run_cfg() {
   wait_ready
 }
 
-echo "=== Phase 4A: r4d_selftest ==="
-docker run --rm --device /dev/kfd --device /dev/dri --security-opt seccomp=unconfined \
-  "$BUILD_IMG" sh -c \
-  "/build/bin/r4d_selftest --case gemm_nt_f32_bf16_m16 && /build/bin/r4d_selftest --case gated_quant_fp8" \
-  2>&1 | tee "$OUT_DIR/r4d_selftest_p3.txt" || {
-  echo "NOTE: gated_quant_fp8 case name may differ; listing matching cases"
-  docker run --rm --device /dev/kfd --device /dev/dri --security-opt seccomp=unconfined \
-    "$BUILD_IMG" sh -c "/build/bin/r4d_selftest --list 2>&1 | grep -i -E 'gated|quant|gemm_nt_f32_bf16_m16'" \
-    | tee -a "$OUT_DIR/r4d_selftest_p3.txt"
-}
+echo "=== Phase 4A: r4d_selftest (already verified in r4d_selftest_p3.txt if present) ==="
+if [[ -s "$OUT_DIR/r4d_selftest_p3.txt" ]] && grep -q "gated_had_quant_i8g is byte-identical" "$OUT_DIR/r4d_selftest_p3.txt"; then
+  echo "[p3] r4d_selftest_p3.txt already green; skipping"
+else
+  docker run --rm --device /dev/kfd --device /dev/dri "${GPU_GROUPS[@]}" --security-opt seccomp=unconfined \
+    "$BUILD_IMG" sh -c \
+    "set -e; SO=/stage/opt/radiance/share/radiance/kernels/libr4d.so; ST=/stage/opt/radiance/bin/r4d_selftest; \$ST \$SO --case gemm_nt_f32_bf16_m16 && \$ST \$SO --case gated_quant_fp8 && \$ST \$SO --case gated_had_quant_i8g" \
+    2>&1 | tee "$OUT_DIR/r4d_selftest_p3.txt"
+fi
 
 echo "=== Phase 4B: Dual-Rank live RADIANCE_CPU_TAIL_CHECK=1 ==="
 CFG_CHK="$OUT_DIR/cfg_check.yaml"
@@ -277,16 +280,18 @@ cleanup
 echo "=== Phase 4D: Balanced --profile-ops on Winner ==="
 wait_cool 85
 PROF_CFG="$OUT_DIR/p3_winner_prof.yaml"
-cp "$OUT_DIR/radiance-v1.0.0-winner.yaml" "$PROF_CFG"
+sed 's|^\(    model: .*\)|\1\n    profile-ops: true|' "$OUT_DIR/radiance-v1.0.0-winner.yaml" > "$PROF_CFG"
+chmod 644 "$PROF_CFG"
 docker run -d --name "$CNAME" --network host \
   --device /dev/kfd --device /dev/dri \
+  "${GPU_GROUPS[@]}" \
   --security-opt seccomp=unconfined \
   --ipc=host --ulimit memlock=-1:-1 --ulimit stack=67108864 \
   -v "$MODELS:/models:ro" \
   -v "$PROF_CFG:/cfg.yaml:ro" \
   -v "$OUT_DIR:/out" \
   $BEST_ENV \
-  "$IMG" --config /cfg.yaml --profile-ops >/dev/null
+  "$IMG" --config /cfg.yaml >/dev/null
 wait_ready
 python3 "$REPO/scripts/bench_nemochonk.py" --base "$BASE" --model "$MODEL_ID" --cells warm --repeats 2 --out "$OUT_DIR/p3_prof_warm.json"
 docker stop -t 15 "$CNAME" >/dev/null 2>&1 || true

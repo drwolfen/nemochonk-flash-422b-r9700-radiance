@@ -1,0 +1,88 @@
+NemoChonk-Flash-422B-A24B-Derisked Radiance v1.0.0 (p3_s2_q1_bal_8k) --profile-ops Summary
+Source: docs/pass3/profile_ops_v1.0.0.txt (22440 lines, 22 cumulative tables; p3_prof_warm.json 40.51 med / 42.33 peak tok/s)
+Rank 0 cumulative op total: 12515.3 ms
+Rank 1 cumulative op total: 12600.1 ms
+Cross-rank skew: 0.67%
+
+=== Rank 0 Top 15 Ops (12515.3 ms total) ===
+Op                                         Total ms   Share    Calls
+gemm_nt_q                                    4362.4  34.86%    88002
+moe_gemm_q                                   1998.7  15.97%    12507
+moe_gemm_q_relu2_fp8                         1929.4  15.42%    12507
+ar_gather_rmsnorm_had_quant_i8g               903.1   7.22%    12507
+ar_wres_write_read_had_quant_i8g              829.0   6.62%    29484
+logits_gemm                                   612.8   4.90%     1167
+gdp_update                                    279.5   2.23%    12800
+gemm_nt_f32                                   222.1   1.77%    12507
+gemm_nt                                       166.4   1.33%     5734
+router_scored_topk                            145.8   1.16%    12507
+had_quant_act_i8g                             115.9   0.93%    13803
+relu2_clamped                                 110.5   0.88%    13803
+moe_scatter_inv                               105.7   0.84%    12507
+quant_act_fp8                                  99.5   0.79%    12507
+ar_rmsnorm                                     70.5   0.56%     1686
+
+=== Rank 1 Top 15 Ops (12600.1 ms total) ===
+Op                                         Total ms   Share    Calls
+gemm_nt_q                                    4357.6  34.58%    88002
+moe_gemm_q                                   1996.6  15.85%    12507
+moe_gemm_q_relu2_fp8                         1928.7  15.31%    12507
+ar_wres_write_read_had_quant_i8g              919.5   7.30%    29484
+ar_gather_rmsnorm_had_quant_i8g               904.8   7.18%    12507
+logits_gemm                                   613.0   4.86%     1167
+gdp_update                                    278.4   2.21%    12800
+gemm_nt_f32                                   222.0   1.76%    12507
+gemm_nt                                       167.6   1.33%     5734
+router_scored_topk                            144.7   1.15%    12507
+had_quant_act_i8g                             114.9   0.91%    13803
+relu2_clamped                                 111.1   0.88%    13803
+moe_scatter_inv                               105.9   0.84%    12507
+quant_act_fp8                                  99.1   0.79%    12507
+ar_rmsnorm                                     85.6   0.68%     1686
+
+=== Heat Engine / Mover / CPU-TAIL Final Counters ===
+           4        0.027       6.81   dev          -       3.25  gdp_gate_norm_had_quant_i8g  n=1280 head_dim=64 eps=1e-05 group=128 dtype=bf16  #1030 blk.39.gdp_norm.weight
+           4        0.027       6.80   dev          -       3.19  gdp_gate_norm_had_quant_i8g  n=1280 head_dim=64 eps=1e-05 group=128 dtype=bf16  #998 blk.37.gdp_norm.weight
+       total    12600.084   (waited 31626.879 ms besides)
+I[0] heat engine: 11951 dispatches, 4262 swaps proposed, 6394 promotions, 4282 demotions
+  305 dispatches declined on hysteresis, 0 found no candidate at one end
+  5496 distinct units promoted, 1633 readmits (26% of promotions were of something already demoted)
+  resident units a layer: min 0 max 147 mean 31.5 sd 48.8
+  per layer:
+   L0       1    1    1    1    1  147    0  137    0  134    0    1
+   L12    127    0  131    0   87    0    1   91    0   84    0  123
+   L24      0    1  105    0   85    0  121    0    1   88    0   94
+   L36      0  106    0    1  135    0   84    0  127    0    1  100
+   L48      0  137    0   77    0  115    0    1   95    0   97    0
+   L60    105    0    1   82    0   90    0   88    0    1   82    0
+   L72    102    0   93    0    1   90    0   82    0  122    0    1
+   L84     94    0  108    0    1    1    1    1   87    0    0    0
+   L96      0    0    0    0    0    0    0    0    0    0    0    0
+   L108     0    0    0    0    0    0    0    0    0    0    0    0
+   L120     0    0    0
+I[0]   routing evidence: 11951 layer-histograms credited, 18181 layer-sweeps found nothing new, 0 dropped by a ring shallower than the run-ahead
+I[0] mover: 324 dispatches, 6394 promotions, 4282 demotions, 0 staged (34.83 GiB h2d, 9.17 GiB d2h)
+  0 found no free move record, 83 starved of a slab slot, 0 of a pool slot; 10676 slots quarantined
+  257 host copies given by lent units to budgeted victims, 0 such units moved by a recall, 0 left past one with no free slot
+I[1] heat engine: 11951 dispatches, 4253 swaps proposed, 6385 promotions, 4273 demotions
+  305 dispatches declined on hysteresis, 0 found no candidate at one end
+  5491 distinct units promoted, 1629 readmits (26% of promotions were of something already demoted)
+  resident units a layer: min 0 max 147 mean 31.5 sd 48.8
+  per layer:
+   L0       1    1    1    1    1  147    0  137    0  134    0    1
+   L12    127    0  131    0   87    0    1   91    0   84    0  123
+   L24      0    1  105    0   85    0  121    0    1   88    0   94
+   L36      0  106    0    1  135    0   84    0  127    0    1  100
+   L48      0  137    0   77    0  115    0    1   95    0   97    0
+   L60    105    0    1   82    0   90    0   88    0    1   82    0
+   L72    102    0   93    0    1   90    0   82    0  122    0    1
+   L84     94    0  108    0    1    1    1    1   87    0    0    0
+   L96      0    0    0    0    0    0    0    0    0    0    0    0
+   L108     0    0    0    0    0    0    0    0    0    0    0    0
+   L120     0    0    0
+I[1]   routing evidence: 11951 layer-histograms credited, 18181 layer-sweeps found nothing new, 0 dropped by a ring shallower than the run-ahead
+I[1] mover: 324 dispatches, 6385 promotions, 4273 demotions, 0 staged (34.78 GiB h2d, 9.17 GiB d2h)
+  0 found no free move record, 83 starved of a slab slot, 0 of a pool slot; 10658 slots quarantined
+  247 host copies given by lent units to budgeted victims, 0 such units moved by a recall, 0 left past one with no free slot
+I rank 0: cpu tail: 12256 layers, 7.88 experts a layer, 1062.0 us a layer, merge timeouts 0; check rows 0 rel l2 0.000e+00 max abs 0.000e+00
+I rank 1: cpu tail: 12255 layers, 7.88 experts a layer, 1061.9 us a layer, merge timeouts 0; check rows 0 rel l2 0.000e+00 max abs 0.000e+00

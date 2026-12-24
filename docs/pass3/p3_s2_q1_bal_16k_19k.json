@@ -1,0 +1,7 @@
+{
+  "prompt_tokens": 17815,
+  "completion_tokens": 30,
+  "ttft_s": 14.162,
+  "prefill_tok_s": 1258.0,
+  "decode_tok_s": 21.54
+}

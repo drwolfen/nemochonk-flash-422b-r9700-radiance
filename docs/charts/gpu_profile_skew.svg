@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 420" width="980" height="420" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <rect width="980" height="420" rx="12" fill="#0d1117"/>
+  <rect x="16" y="16" width="948" height="388" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="42" y="54" fill="#e6edf3" font-size="22" font-weight="700">Dual-Rank GPU Profile &amp; CPU-TAIL Balance: Pass 1 vs Pass 3 (v1.0.0)</text>
+  <text x="42" y="78" fill="#8b949e" font-size="13">Fixing kCtMaxPools=4 Rank-0 truncation collapsed ar_gather stall from 58.0% to 7.2% (0.67% cross-rank skew)</text>
+  <text x="42" y="146" fill="#e6edf3" font-size="13" font-weight="700">Pass 1 (Rank 0, broken)</text>
+  <text x="42" y="163" fill="#8b949e" font-size="11">kCtMaxPools=4 truncated Rank 0</text>
+  <rect x="270.0" y="132" width="376.0" height="38" rx="4" fill="#f85149" opacity="0.93"/>
+  <text x="458.5" y="155" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">58.0%</text>
+  <rect x="647.0" y="132" width="272.0" height="38" rx="4" fill="#484f58" opacity="0.93"/>
+  <text x="783.5" y="155" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">42.0%</text>
+  <text x="42" y="224" fill="#e6edf3" font-size="13" font-weight="700">Pass 3 Rank 0 (12,515.3 ms)</text>
+  <text x="42" y="241" fill="#8b949e" font-size="11">CPU-TAIL: 1,062.0 us/layer (8 ext)</text>
+  <rect x="270.0" y="210" width="225.6" height="38" rx="4" fill="#58a6ff" opacity="0.93"/>
+  <text x="383.3" y="233" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">34.9%</text>
+  <rect x="496.6" y="210" width="203.0" height="38" rx="4" fill="#39c5cf" opacity="0.93"/>
+  <text x="598.6" y="233" fill="#0d1117" font-size="11.5" font-weight="700" text-anchor="middle">31.4%</text>
+  <rect x="700.6" y="210" width="45.9" height="38" rx="4" fill="#d29922" opacity="0.93"/>
+  <rect x="747.6" y="210" width="42.0" height="38" rx="4" fill="#bc8cff" opacity="0.93"/>
+  <rect x="790.6" y="210" width="30.9" height="38" rx="4" fill="#3fb950" opacity="0.93"/>
+  <rect x="822.4" y="210" width="96.6" height="38" rx="4" fill="#484f58" opacity="0.93"/>
+  <text x="871.2" y="233" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">15.0%</text>
+  <text x="42" y="302" fill="#e6edf3" font-size="13" font-weight="700">Pass 3 Rank 1 (12,600.1 ms)</text>
+  <text x="42" y="319" fill="#8b949e" font-size="11">CPU-TAIL: 1,061.9 us/layer (2 ext)</text>
+  <rect x="270.0" y="288" width="223.8" height="38" rx="4" fill="#58a6ff" opacity="0.93"/>
+  <text x="382.4" y="311" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">34.6%</text>
+  <rect x="494.8" y="288" width="201.5" height="38" rx="4" fill="#39c5cf" opacity="0.93"/>
+  <text x="596.0" y="311" fill="#0d1117" font-size="11.5" font-weight="700" text-anchor="middle">31.2%</text>
+  <rect x="697.3" y="288" width="45.7" height="38" rx="4" fill="#d29922" opacity="0.93"/>
+  <rect x="744.0" y="288" width="46.4" height="38" rx="4" fill="#bc8cff" opacity="0.93"/>
+  <rect x="791.4" y="288" width="30.6" height="38" rx="4" fill="#3fb950" opacity="0.93"/>
+  <rect x="823.0" y="288" width="96.0" height="38" rx="4" fill="#484f58" opacity="0.93"/>
+  <text x="871.5" y="311" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">14.9%</text>
+  <rect x="42" y="358" width="11" height="11" rx="2" fill="#58a6ff"/>
+  <text x="58" y="368" fill="#e6edf3" font-size="11.5">gemm_nt_q</text>
+  <rect x="247" y="358" width="11" height="11" rx="2" fill="#39c5cf"/>
+  <text x="263" y="368" fill="#e6edf3" font-size="11.5">moe_gemm_q + relu2_fp8</text>
+  <rect x="452" y="358" width="11" height="11" rx="2" fill="#d29922"/>
+  <text x="468" y="368" fill="#e6edf3" font-size="11.5">ar_gather_rmsnorm</text>
+  <rect x="657" y="358" width="11" height="11" rx="2" fill="#bc8cff"/>
+  <text x="673" y="368" fill="#e6edf3" font-size="11.5">ar_wres_write_read</text>
+  <rect x="42" y="380" width="11" height="11" rx="2" fill="#3fb950"/>
+  <text x="58" y="390" fill="#e6edf3" font-size="11.5">logits_gemm</text>
+  <rect x="202" y="380" width="11" height="11" rx="2" fill="#f85149"/>
+  <text x="218" y="390" fill="#e6edf3" font-size="11.5">ar_gather stall (P1)</text>
+  <rect x="362" y="380" width="11" height="11" rx="2" fill="#484f58"/>
+  <text x="378" y="390" fill="#e6edf3" font-size="11.5">other ops</text>
+  <rect x="740" y="362" width="180" height="32" rx="6" fill="#172b20" stroke="#3fb950" stroke-width="1"/>
+  <text x="830" y="382" fill="#3fb950" font-size="12.5" font-weight="700" text-anchor="middle">Rank Skew: 0.67%</text>
+</svg>

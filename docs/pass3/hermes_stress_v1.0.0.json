@@ -1,0 +1,52 @@
+{
+  "passed": 3,
+  "total": 3,
+  "tests": [
+    {
+      "name": "dry_pres_tool_path_preservation",
+      "ok": true,
+      "status": 200,
+      "dt_s": 3.841,
+      "completion_tokens": 76,
+      "content_len": 0,
+      "reasoning_len": 137,
+      "n_tool_calls": 1,
+      "finish_reason": "tool_calls",
+      "content_preview": "",
+      "tool_name": "write_patch",
+      "tool_args": "{\"content\":\"static constexpr int kCtMaxPools = 16;\",\"line\":42,\"path\":\"/mnt/fast-storage/nemochonk-radiance/core/runtime/cputail_state.h\"}"
+    },
+    {
+      "name": "dry_pres_think_soft_close_budget",
+      "ok": true,
+      "status": 200,
+      "dt_s": 24.552,
+      "completion_tokens": 1024,
+      "content_len": 1923,
+      "reasoning_len": 1062,
+      "n_tool_calls": 0,
+      "finish_reason": "length",
+      "content_preview": "## 1. What must be computed\n\nAn OCP MXFP4 block contains **32 signed E2M1 values** sharing one **8-bit E8M0 scale**:\n\n\\[\ny_i = v_i \\times 2^{(s-127)}, \\qquad i=0,\\ldots,31\n\\]\n\nwhere:\n\n- The 32 four-bit payloads occupy **16 bytes**.\n- The sh"
+    },
+    {
+      "name": "dry_pres_json_structured_response",
+      "ok": true,
+      "status": 200,
+      "dt_s": 5.703,
+      "completion_tokens": 148,
+      "content_len": 138,
+      "reasoning_len": 474,
+      "n_tool_calls": 0,
+      "finish_reason": "stop",
+      "content_preview": "{\"status\":\"ok\",\"paths\":[\"/opt/radiance/bin/radiance\",\"/opt/radiance/share/radiance\"],\"summary\":\"The requested Radiance paths are listed.\"}",
+      "parsed_json": {
+        "status": "ok",
+        "paths": [
+          "/opt/radiance/bin/radiance",
+          "/opt/radiance/share/radiance"
+        ],
+        "summary": "The requested Radiance paths are listed."
+      }
+    }
+  ]
+}

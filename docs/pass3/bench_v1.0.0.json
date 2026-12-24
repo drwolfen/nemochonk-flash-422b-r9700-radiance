@@ -1,0 +1,196 @@
+{
+  "config": {
+    "base": "http://127.0.0.1:8000",
+    "model": "nemochonk-flash-422b-derisked",
+    "temperature": 1.0,
+    "top_p": 1.0,
+    "min_p": 0.005,
+    "reasoning_effort": "high"
+  },
+  "temps_start": [
+    48.0,
+    52.0
+  ],
+  "vram_used_gib_start": [
+    31.51,
+    31.4
+  ],
+  "warm_decode": {
+    "median_decode_tok_s": 47.7,
+    "peak_decode_tok_s": 49.25,
+    "median_ttft_s": 0.698,
+    "median_gen_s": 5.366,
+    "trials": [
+      {
+        "trial": 0,
+        "prompt_tokens": 59,
+        "cached_tokens": 0,
+        "completion_tokens": 256,
+        "ttft_s": 0.711,
+        "gen_s": 6.157,
+        "decode_tok_s": 41.58,
+        "mtp": {
+          "positions": {
+            "pos0": {
+              "reached": 101,
+              "accepted": 80,
+              "accept_pct": 79.21
+            },
+            "pos1": {
+              "reached": 80,
+              "accepted": 52,
+              "accept_pct": 65.0
+            },
+            "pos2": {
+              "reached": 32,
+              "accepted": 21,
+              "accept_pct": 65.62
+            }
+          },
+          "tok_per_step": 2.515,
+          "ms_per_vt": 60.96,
+          "decode_step_ms_recent": 54.87,
+          "decode_step_ms_best": 54.87
+        }
+      },
+      {
+        "trial": 1,
+        "prompt_tokens": 59,
+        "cached_tokens": 0,
+        "completion_tokens": 256,
+        "ttft_s": 0.698,
+        "gen_s": 5.366,
+        "decode_tok_s": 47.7,
+        "mtp": {
+          "positions": {
+            "pos0": {
+              "reached": 102,
+              "accepted": 71,
+              "accept_pct": 69.61
+            },
+            "pos1": {
+              "reached": 71,
+              "accepted": 51,
+              "accept_pct": 71.83
+            },
+            "pos2": {
+              "reached": 41,
+              "accepted": 29,
+              "accept_pct": 70.73
+            }
+          },
+          "tok_per_step": 2.48,
+          "ms_per_vt": 52.61,
+          "decode_step_ms_recent": 51.78,
+          "decode_step_ms_best": 50.41
+        }
+      },
+      {
+        "trial": 2,
+        "prompt_tokens": 59,
+        "cached_tokens": 0,
+        "completion_tokens": 256,
+        "ttft_s": 0.648,
+        "gen_s": 5.198,
+        "decode_tok_s": 49.25,
+        "mtp": {
+          "positions": {
+            "pos0": {
+              "reached": 103,
+              "accepted": 76,
+              "accept_pct": 73.79
+            },
+            "pos1": {
+              "reached": 76,
+              "accepted": 49,
+              "accept_pct": 64.47
+            },
+            "pos2": {
+              "reached": 35,
+              "accepted": 25,
+              "accept_pct": 71.43
+            }
+          },
+          "tok_per_step": 2.456,
+          "ms_per_vt": 50.47,
+          "decode_step_ms_recent": 46.29,
+          "decode_step_ms_best": 46.29
+        }
+      }
+    ]
+  },
+  "concurrency_c2": {
+    "wall_s": 8.77,
+    "total_completion_tokens": 400,
+    "aggregate_tok_s": 45.62,
+    "per_stream_tok_s": [
+      26.81,
+      26.35
+    ]
+  },
+  "vision": {
+    "png_total_s": 6.21,
+    "png_ok": true,
+    "png_reply": "A bright green square.",
+    "svg_renderer": "rsvg",
+    "svg_total_s": 6.29,
+    "svg_ok": true,
+    "svg_reply": "The diagram shows a red square rotated 45 degrees, forming a diamond shape."
+  },
+  "tools": {
+    "single_turn_ok": true,
+    "turn1_total_s": 2.65,
+    "turn1_tool_name": "echo_probe",
+    "turn1_tool_args": "{\"token\":\"COBALT-917\"}",
+    "multi_turn_recall_ok": true,
+    "turn2_total_s": 2.29,
+    "turn2_reply": "COBALT-917"
+  },
+  "context": [
+    {
+      "repeats": 3,
+      "needle": "NEMOCHONK-SIGMA-0K03",
+      "prompt_tokens": 163,
+      "cold_cached_tokens": 0,
+      "cold_zero_cache_ok": true,
+      "cold_ttft_s": 1.61,
+      "cold_prefill_tok_s": 101.2,
+      "cold_decode_tok_s": 54.58,
+      "cold_reply": "NEMOCHONK-SIGMA-0K03",
+      "cold_ok": true,
+      "cold_ok_content": true,
+      "cold_ok_any": true,
+      "warm_ttft_s": 1.47,
+      "warm_cached_tokens": 0,
+      "warm_cache_pct": 0.0,
+      "warm_cache_gt99_ok": true,
+      "speedup_x": 1.1,
+      "warm_ok": true,
+      "warm_ok_content": true,
+      "warm_ok_any": true
+    }
+  ],
+  "warm_130k_decode": {
+    "repeats": 4400,
+    "prompt_tokens": 114451,
+    "cached_tokens": 114448,
+    "cache_pct": 100.0,
+    "prime_ttft_s": 115.18,
+    "warm_ttft_s": 0.727,
+    "completion_tokens": 256,
+    "gen_s": 7.835,
+    "decode_tok_s": 32.67
+  },
+  "temps_peak": [
+    88.0,
+    99.0
+  ],
+  "temps_end": [
+    87.0,
+    97.0
+  ],
+  "vram_used_gib": [
+    31.63,
+    31.51
+  ]
+}

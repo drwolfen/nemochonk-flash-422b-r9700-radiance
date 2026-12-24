@@ -1,0 +1,37 @@
+I VRAM budget, per card:
+  elastic             18.81 GiB   the experts keep what the host pool cannot hold; the cache takes the rest
+    experts            9.46 GiB   50% of it
+    kv cache           4.54 GiB   24% of it -- backs 2 sequences all at 262144 tokens at once, which is the worst case and
+    prefill staging    4.81 GiB   out of the experts: two buffers of one layer's non-resident experts,
+  vram_weights        17.13 GiB   static + experts
+W --prefill-span 4 does nothing: --max-num-batched-tokens 8192 holds one checkpoint interval of 8192 tokens, and a span of 4 needs 32768
+I[0] arena: 8.68 GiB device + 176.00 MiB scratch + 768.00 KiB for the second lane = 8.85 GiB, charged to the VRAM budget before it was split
+I[0] prefill staging: a 4.81 GiB ring at the top of the arena; a step of more than 4096 tokens copies the pooled experts of 36 routed layers onto the card up to 3 layers ahead of the layers that read them
+I[1] arena: 8.68 GiB device + 176.00 MiB scratch + 768.00 KiB for the second lane = 8.85 GiB, charged to the VRAM budget before it was split
+I rank 0: cpu tail: AVX-512BW (no VNNI) kernels
+I rank 0: cpu tail: covering 8 pool extent(s), total 107.73 GiB (largest 103.20 GiB)
+I rank 0: cpu tail armed (int8 rotated / mxfp4 experts): 23 workers once a layer binds, at most 512 experts a layer, 8 pool range(s), workers block after 50 ms idle, watchdog 2000 ms (100000 kHz wall clock) then the card recomputes, off after 3 timeouts
+I rank 1: cpu tail: AVX-512BW (no VNNI) kernels
+I rank 1: cpu tail: covering 2 pool extent(s), total 104.57 GiB (largest 103.20 GiB)
+I rank 1: cpu tail armed (int8 rotated / mxfp4 experts): 23 workers once a layer binds, at most 512 experts a layer, 2 pool range(s), workers block after 50 ms idle, watchdog 2000 ms (100000 kHz wall clock) then the card recomputes, off after 3 timeouts
+I kv: the cache can grow to 4.54 GiB a card -- 524288 tokens of context, 2.0 sessions at 262144, 8.86 KiB a token at kv-cache-dtype fp8 -- with every block it lends the experts taken back; 112.89 MiB of that is per-sequence state, and up to 4.35 GiB is lent to the experts while no request holds it
+I[1] card 1 settled at 585.68 MiB free against 272.92 MiB (the 128.00 MiB --gpu-headroom-mib and 144.92 MiB kept for the step staging and for what is built on first use). The split accounted for it: neither pool could address another byte, which is the `unusable` line of the VRAM budget above.
+I scheduler: --prefill-span-min 4096: a prefill spans when it is 4096 tokens or longer
+I   --prefill-span                     4                                           [models.nemochonk-flash-422b-derisked.prefill-span]
+I   --prefill-span-first               on                                          [models.nemochonk-flash-422b-derisked.prefill-span-first]
+I   --prefill-span-min                 4096                                        [models.nemochonk-flash-422b-derisked.prefill-span-min]
+I   vram split                         weights 17.13 GiB (experts 9.46 GiB of it), KV cache 4.54 GiB, a card
+I                                        VRAM budget, per card:
+I                                          elastic             18.81 GiB   the experts keep what the host pool cannot hold; the cache takes the rest
+I                                            experts            9.46 GiB   50% of it
+I                                            kv cache           4.54 GiB   24% of it -- backs 2 sequences all at 262144 tokens at once, which is the worst case and
+I                                            prefill staging    4.81 GiB   out of the experts: two buffers of one layer's non-resident experts,
+I                                          vram_weights        17.13 GiB   static + experts
+I                                        the host pool holds the 4.54 GiB the placement flags put there (the token embedding, the encoder towers, the drafter's experts) beside the weights placed in it
+I   kv cache                           4.54 GiB a card: 524288 tokens, 2.0 sessions at 262144
+I                                        112.89 MiB of it is per-sequence state; up to 4.35 GiB is lent to the experts while no request holds it
+I   note experts-from-host: 93.92 GiB of weights a rank live in the pinned host pool and cross PCIe when they are used
+I        why: a prefill step streams every routed layer's pooled experts onto the card, so its speed is bounded by the link; decode reads the ones it routes to
+I        fix: more VRAM for the experts: a shorter --max-model-len or fewer --max-num-seqs, --embedding-placement ram, --kv-cache-dtype i8, or more cards (--tp)
+I        why: the host side of the link bounds what the card can move to and from host memory: streamed experts, the host pool and the all-reduce when it goes through host memory
+I        why: the host side of the link bounds what the card can move to and from host memory: streamed experts, the host pool and the all-reduce when it goes through host memory

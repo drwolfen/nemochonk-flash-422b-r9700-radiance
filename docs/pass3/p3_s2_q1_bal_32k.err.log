@@ -1,0 +1,40 @@
+I   memory    huge pages madvise (defrag madvise, shmem never) | ttm.pages_limit 375.12 GiB | pinned by this process 746.12 KiB
+I   iommu     passthrough (the display devices' IOMMU groups are of type identity)
+I   amdgpu    cwsr_enable 1 | boot parameters: intel_iommu=on iommu=pt pcie_aspm=off pci=realloc=off amdgpu.ppfeaturemask=0xffffffff
+I   cpu       governor powersave, energy preference performance (intel_pstate) | io_uring available
+I   runtime   HIP 7.16.26385 | backend device
+I   media     decoders libavformat 62.12.103
+I   card 0000:1a:00.0  rank 0 (device 0)  gfx1201 "AMD Radeon AI PRO R9700"  31.86 GiB VRAM  NUMA 0  driver amdgpu card1
+I       link   17:00.0 8.0 GT/s x16 (max 8.0 GT/s x16) -> 18:00.0 8.0 GT/s x16 (max 32.0 GT/s x16) -> 19:00.0 32.0 GT/s x16 (max 32.0 GT/s x16) -> 1a:00.0 32.0 GT/s x16 (max 32.0 GT/s x16)  [read at 3% busy: a link at rest parks below its maximum]
+I       pcie   0: 8.0GT/s, x16 250Mhz | 1: 8.0GT/s, x16 616Mhz | *2: 8.0GT/s, x16 1143Mhz
+I       dma    copy lists not used: nothing streams weights onto this card
+I       power  cap 235 W (default 300 W, max 330 W) | voltage offset -70 mV | sclk 40-2350 MHz | mclk 96-1258 MHz | runtime pm active (control auto) | iommu group identity
+I   card 0000:3d:00.0  rank 1 (device 1)  gfx1201 "AMD Radeon AI PRO R9700"  31.86 GiB VRAM  NUMA 0  driver amdgpu card2
+I       link   3a:00.0 8.0 GT/s x16 (max 8.0 GT/s x16) -> 3b:00.0 8.0 GT/s x16 (max 32.0 GT/s x16) -> 3c:00.0 32.0 GT/s x16 (max 32.0 GT/s x16) -> 3d:00.0 32.0 GT/s x16 (max 32.0 GT/s x16)  [read at 3% busy: a link at rest parks below its maximum]
+I       pcie   0: 8.0GT/s, x16 250Mhz | 1: 8.0GT/s, x16 616Mhz | *2: 8.0GT/s, x16 1143Mhz
+I       dma    copy lists not used: nothing streams weights onto this card
+I       power  cap 235 W (default 300 W, max 330 W) | voltage offset -70 mV | sclk 40-2350 MHz | mclk 96-1258 MHz | runtime pm active (control auto) | iommu group identity
+I FINDINGS -- 0 warnings, 6 notes
+I   note link-capped: card 0000:1a:00.0 (rank 0): the card's link is 32.0 GT/s x16 at most, and 0000:17:00.0 above it is 8.0 GT/s x16 at most
+I        why: the host side of the link bounds what the card can move to and from host memory: streamed experts, the host pool and the all-reduce when it goes through host memory
+I        fix: a slot with the card's full width and speed (the board manual says which slots share lanes), or no riser; nothing to do if the board has no faster slot
+I   note link-capped: card 0000:3d:00.0 (rank 1): the card's link is 32.0 GT/s x16 at most, and 0000:3a:00.0 above it is 8.0 GT/s x16 at most
+I        why: the host side of the link bounds what the card can move to and from host memory: streamed experts, the host pool and the all-reduce when it goes through host memory
+I        fix: a slot with the card's full width and speed (the board manual says which slots share lanes), or no riser; nothing to do if the board has no faster slot
+I   note power-cap-below-default: card 0000:1a:00.0 (rank 0): the power cap is 235 W, below the card's default of 300 W
+I        why: under a sustained load the power cap is what sets the clock on these cards (scripts/cardclock.py shows which limit binds)
+I        fix: echo 300000000 | sudo tee /sys/class/drm/card1/device/hwmon/hwmon*/power1_cap restores the default, with the server stopped; nothing to do if the cap was lowered on purpose
+I   note power-cap-below-default: card 0000:3d:00.0 (rank 1): the power cap is 235 W, below the card's default of 300 W
+I        why: under a sustained load the power cap is what sets the clock on these cards (scripts/cardclock.py shows which limit binds)
+I        fix: echo 300000000 | sudo tee /sys/class/drm/card2/device/hwmon/hwmon*/power1_cap restores the default, with the server stopped; nothing to do if the cap was lowered on purpose
+I   note od-runtime-suspend: card 0000:1a:00.0 (rank 0): a voltage offset of -70 mV is set and the card runtime-suspends when idle (power/control auto)
+I        why: the driver re-uploads overdrive settings on every resume and can fail to ("Failed to upload customized OD settings" in the kernel log); a card that resumed without its offset clocks lower at the same power cap, and in a tensor-parallel world sets the pace for every card
+I        fix: echo on | sudo tee /sys/bus/pci/devices/0000:1a:00.0/power/control keeps it resumed; check `journalctl -k | grep -i overdrive` for failed uploads
+I   note od-runtime-suspend: card 0000:3d:00.0 (rank 1): a voltage offset of -70 mV is set and the card runtime-suspends when idle (power/control auto)
+I        why: the driver re-uploads overdrive settings on every resume and can fail to ("Failed to upload customized OD settings" in the kernel log); a card that resumed without its offset clocks lower at the same power cap, and in a tensor-parallel world sets the pace for every card
+I        fix: echo on | sudo tee /sys/bus/pci/devices/0000:3d:00.0/power/control keeps it resumed; check `journalctl -k | grep -i overdrive` for failed uploads
+E startup stopped: unsupported (the reason is said above the startup report)
+I device: card 0 idle, closed 1 queue(s), released 0 B of cached mappings
+I device: card 1 idle, closed 1 queue(s), released 0 B of cached mappings
+E model nemochonk-flash-422b-derisked: not loaded: startup failed with unsupported (see the log)
+E no model started

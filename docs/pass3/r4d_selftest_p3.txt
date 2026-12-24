@@ -1,0 +1,52 @@
+  ok    gemm_nt_f32_bf16_m16 M=2 N=512 K=4096 rel_l2=5.489e-07
+  ok    gemm_nt_f32_bf16_m16 M=4 N=512 K=4096 rel_l2=5.337e-07
+  ok    gemm_nt_f32_bf16_m16 M=8 N=512 K=4096 rel_l2=5.409e-07
+  ok    gemm_nt_f32_bf16_m16 M=16 N=512 K=4096 rel_l2=5.262e-07
+  ok    gemm_nt_f32_bf16_m16 M=2 N=512 K=5632 rel_l2=7.681e-07
+  ok    gemm_nt_f32_bf16_m16 M=4 N=512 K=5632 rel_l2=7.013e-07
+  ok    gemm_nt_f32_bf16_m16 M=8 N=512 K=5632 rel_l2=6.998e-07
+  ok    gemm_nt_f32_bf16_m16 M=16 N=512 K=5632 rel_l2=6.808e-07
+  ok    rmsnorm_quant_fp8 is byte-identical to rmsnorm + quant_act_fp8
+  ok    gated_quant_fp8 is byte-identical to silu_mul + quant_act_fp8
+  ok    gate_quant_fp8 is byte-identical to sigmoid + mul + quant_act_fp8
+  ok    gate_quant_fp8 act none is byte-identical to mul + quant_act_fp8, M=1
+  ok    gate_quant_fp8 act none without out_bf16 keeps the codes, M=1
+  ok    gate_quant_fp8 act none is byte-identical to mul + quant_act_fp8, M=8
+  ok    gate_quant_fp8 act none without out_bf16 keeps the codes, M=8
+  ok    gate_quant_fp8 act none is byte-identical to mul + quant_act_fp8, M=65
+  ok    gate_quant_fp8 act none without out_bf16 keeps the codes, M=65
+  ok    gated_quant_fp8 at int8 codes is byte-identical to silu_mul + quant_act_i8g
+  ok    gate_quant_fp8 at int8 codes is byte-identical to sigmoid + mul + quant_act_i8g
+  ok    gated_had_quant_fp8 matches host FWHT and E4M3 tolerance
+  ok    gated_had_quant_fp8 without bf16 output keeps codes and scales
+  ok    gated_had_quant_fp8 refuses int8 codes
+  ok    rmsnorm_had_quant_i8g is byte-identical to rmsnorm + had_quant_act_i8g
+  ok    rmsnorm_had_quant_i8g refuses E4M3 codes
+  ok    gated_had_quant_i8g is byte-identical to silu_mul + had_quant_act_i8g
+  ok    gated_had_quant_i8g refuses E4M3 codes
+  ok    rmsnorm_quant_fp8 residual is byte-identical to add + rmsnorm + quant_act_fp8
+  ok    rmsnorm_quant_fp8 leaves the same residual behind
+  ok    rmsnorm_had_quant_i8g residual is byte-identical to add + rmsnorm + had_quant_act_i8g
+  ok    rmsnorm_had_quant_i8g leaves the same residual behind
+  ok    rmsnorm_quant_fp8 is byte-identical to rmsnorm + quant_act_fp8
+  ok    gated_quant_fp8 is byte-identical to silu_mul + quant_act_fp8
+  ok    gate_quant_fp8 is byte-identical to sigmoid + mul + quant_act_fp8
+  ok    gate_quant_fp8 act none is byte-identical to mul + quant_act_fp8, M=1
+  ok    gate_quant_fp8 act none without out_bf16 keeps the codes, M=1
+  ok    gate_quant_fp8 act none is byte-identical to mul + quant_act_fp8, M=8
+  ok    gate_quant_fp8 act none without out_bf16 keeps the codes, M=8
+  ok    gate_quant_fp8 act none is byte-identical to mul + quant_act_fp8, M=65
+  ok    gate_quant_fp8 act none without out_bf16 keeps the codes, M=65
+  ok    gated_quant_fp8 at int8 codes is byte-identical to silu_mul + quant_act_i8g
+  ok    gate_quant_fp8 at int8 codes is byte-identical to sigmoid + mul + quant_act_i8g
+  ok    gated_had_quant_fp8 matches host FWHT and E4M3 tolerance
+  ok    gated_had_quant_fp8 without bf16 output keeps codes and scales
+  ok    gated_had_quant_fp8 refuses int8 codes
+  ok    rmsnorm_had_quant_i8g is byte-identical to rmsnorm + had_quant_act_i8g
+  ok    rmsnorm_had_quant_i8g refuses E4M3 codes
+  ok    gated_had_quant_i8g is byte-identical to silu_mul + had_quant_act_i8g
+  ok    gated_had_quant_i8g refuses E4M3 codes
+  ok    rmsnorm_quant_fp8 residual is byte-identical to add + rmsnorm + quant_act_fp8
+  ok    rmsnorm_quant_fp8 leaves the same residual behind
+  ok    rmsnorm_had_quant_i8g residual is byte-identical to add + rmsnorm + had_quant_act_i8g
+  ok    rmsnorm_had_quant_i8g leaves the same residual behind
