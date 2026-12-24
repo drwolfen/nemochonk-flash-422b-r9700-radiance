@@ -3,6 +3,7 @@
  * answers, so the key names everything that changes the answer and nothing else.
  */
 #include "tunecache.h"
+#include "rad_rust_ffi.h"
 
 #include <cstring>
 
@@ -34,6 +35,14 @@ std::string rad_machine_key() {
 }
 
 std::string rad_machine_key_of(int n, const RadDeviceProps* dev) {
+    char buf[256] = "";
+    const int32_t got = rad_rust_machine_key_of(
+        n,
+        dev ? dev->arch : nullptr,
+        dev ? dev->name : nullptr,
+        buf,
+        sizeof buf);
+    if (got >= 0) return std::string(buf, (size_t)got);
     /* No device to name at all. */
     if (n <= 0 || !dev) {
 #if defined(__x86_64__)

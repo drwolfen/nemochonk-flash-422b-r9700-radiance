@@ -20,6 +20,8 @@
 #include <cstdint>
 #include <string>
 
+#include "rad_rust_ffi.h"
+
 namespace rad {
 
 /* The table's offset in the file. */
@@ -41,6 +43,7 @@ struct TableShare {
     std::string path, lock_path;
     bool        ready = false;   /* the table in the file is complete */
     bool        filler = false;  /* this holder fills it, then calls table_share_mark_ready */
+    RadRustTableShare* rust_ = nullptr;
 };
 
 /* FNV-1a 64 over the container's real path, size and mtime (to the nanosecond), the table's file
