@@ -104,7 +104,8 @@ struct Ml5Mtp {
     static bool can_fuse_sdsa_ar(RadBuilder* b, const Geom& g, const ActQ& act) {
         if (g.world != 2 || !g.wire_exact || (g.n_embd & 7) != 0) return false;
         if (act.q8_fed && act.q8_rot && act.cq() && act.cs() && (g.n_embd % act.cg()) == 0)
-            return rad_op_declared(b, "ar_rmsnorm_had_quant_i8g") != 0;
+            return rad_op_declared(b, act.cg() == 256 ? "ar_rmsnorm_had_quant_iq8r"
+                                                      : "ar_rmsnorm_had_quant_i8g") != 0;
         if (!act.cq() && !act.cs())
             return rad_op_declared(b, "ar_rmsnorm") != 0;
         return false;
@@ -210,8 +211,10 @@ struct Ml5Mtp {
             return op_embed_ar != 0;
         };
         if (fuse_in_q8) {
-            if (g.world == 2 && rad_op_declared(b, "ar_rmsnorm_had_quant_i8g") != 0) {
-                op_en_ar_q = rw(b, RAD_OP(b, "ar_rmsnorm_had_quant_i8g",
+            const char* ar_q_op = concat.cg() == 256 ? "ar_rmsnorm_had_quant_iq8r"
+                                                     : "ar_rmsnorm_had_quant_i8g";
+            if (g.world == 2 && rad_op_declared(b, ar_q_op) != 0) {
+                op_en_ar_q = rw(b, RAD_OP(b, ar_q_op,
                                           RAD_PARAMS(RAD_RANGE("M", 1, T), RAD_INT("n", E),
                                                      RAD_F64("eps", g.eps),
                                                      RAD_INT("group", concat.cg()),
@@ -314,7 +317,9 @@ struct Ml5Mtp {
             }
             if (w.act.q8_fed && w.act.q8_rot && w.act.cq() && w.act.cs()) {
                 fuse_sdsa_ar_q = true;
-                op_ar_ffn = rw(b, RAD_OP(b, "ar_rmsnorm_had_quant_i8g",
+                const char* ar_ffn_op = w.act.cg() == 256 ? "ar_rmsnorm_had_quant_iq8r"
+                                                          : "ar_rmsnorm_had_quant_i8g";
+                op_ar_ffn = rw(b, RAD_OP(b, ar_ffn_op,
                                          RAD_PARAMS(RAD_RANGE("M", 1, T), RAD_INT("n", E),
                                                     RAD_F64("eps", g.eps),
                                                     RAD_INT("group", w.act.cg()),

@@ -3684,6 +3684,16 @@ int Engine::start() {
                 const long long v = std::strtoll(ev, &endp, 10);
                 if (endp != ev && v > 0) stage_min_env = (int64_t)v;
             }
+            int64_t partial_max_mib = 0;
+            if (const char* ev = std::getenv("RADIANCE_PARTIAL_STAGE_MAX_MIB")) {
+                const long long v = std::strtoll(ev, nullptr, 10);
+                if (v > 0) partial_max_mib = (int64_t)v;
+            }
+            int64_t partial_min_rows = 1024;
+            if (const char* ev = std::getenv("RADIANCE_PARTIAL_STAGE_MIN_ROWS")) {
+                const long long v = std::strtoll(ev, nullptr, 10);
+                if (v > 0) partial_min_rows = (int64_t)v;
+            }
             const int64_t full_off = r->program.arena_stage_off;
             std::vector<int64_t> ring_offs(1 + r->arena_levels.size(), -1);
             ring_offs[0] = full_off;
@@ -3691,9 +3701,10 @@ int Engine::start() {
             r->arena_low_off = -1;
             for (size_t i = 0; i < r->arena_levels.size(); ++i) {
                 const ArenaLevel& lv = r->arena_levels[i];
-                const bool eligible =
+                const bool full_ok =
                     lv.rows == arena_span_rows_ || (stage_min_env > 0 && lv.rows >= stage_min_env);
-                if (!eligible) {
+                const bool part_ok = !full_ok && partial_max_mib > 0 && lv.rows >= partial_min_rows;
+                if (!full_ok && !part_ok) {
                     top_unringed_level = std::max(top_unringed_level, lv.rows);
                     continue;
                 }
@@ -3703,6 +3714,7 @@ int Engine::start() {
                     const int64_t ro = std::min(off, full_off);
                     ring_offs[1 + i] = ro;
                     if (lv.rows == arena_span_rows_) r->arena_low_off = ro;
+                    if (!full_ok) top_unringed_level = std::max(top_unringed_level, lv.rows);
                 } else {
                     top_unringed_level = std::max(top_unringed_level, lv.rows);
                 }

@@ -1044,28 +1044,53 @@ int Mover::start_stage(int32_t unit, int64_t slab_slot) {
 
 /* ---- staging within a pass (see mover.h) ---------------------------------------------------- */
 int Mover::stage_units(const std::vector<int32_t>& units, char* dst, int64_t cap,
-                       const std::vector<RadEvent>* after, RadEvent done, std::vector<int32_t>* staged) {
+                       const std::vector<RadEvent>* after, RadEvent done, std::vector<int32_t>* staged,
+                       int64_t max_bytes) {
     const StageSpan one{dst, cap};
-    return stage_units(units, &one, 1, after, done, staged);
+    return stage_units(units, &one, 1, after, done, staged, max_bytes);
 }
 
 int Mover::stage_units(const std::vector<int32_t>& units, const StageSpan* spans, int n_spans,
-                       const std::vector<RadEvent>* after, RadEvent done, std::vector<int32_t>* staged) {
+                       const std::vector<RadEvent>* after, RadEvent done, std::vector<int32_t>* staged,
+                       int64_t max_bytes) {
     if (!plan_ || !spans || n_spans < 1 || n_spans > 2 || !staged || !done) return RAD_E_INVAL;
     for (int k = 0; k < n_spans; ++k)
         if (!spans[k].dst) return RAD_E_INVAL;
     staged->clear();
     stage_picks_.clear();
+    int64_t total_need = 0;
     for (int32_t u : units) {
         if (u < 0 || (size_t)u >= unit_.size()) return RAD_E_INVAL;
         if (!stageable(u)) continue;
         const UnitState& us = unit_[(size_t)u];
         const ClassPools& cp = pools_[(size_t)us.klass];
         const char* src = cp.pool_ptr(us.pool_slot);
-        stage_picks_.push_back(StagePick{src, u, us.bytes, align_up(us.bytes, RAD_ALIGN_UNIT),
-                                         nullptr});
+        const int64_t need = align_up(us.bytes, RAD_ALIGN_UNIT);
+        stage_picks_.push_back(StagePick{src, u, us.bytes, need, nullptr});
+        total_need += need;
     }
     if (stage_picks_.empty()) return RAD_OK;
+    /* Bounded partial staging: rank by descending unit heat, keep top subset within max_bytes,
+     * then re-sort by pool address below so contiguous DMA coalescing is preserved. */
+    if (max_bytes > 0 && total_need > max_bytes) {
+        std::sort(stage_picks_.begin(), stage_picks_.end(),
+                  [this](const StagePick& a, const StagePick& b) {
+                      const float ha = heat_ ? heat_->heat(a.u) : 0.0f;
+                      const float hb = heat_ ? heat_->heat(b.u) : 0.0f;
+                      if (ha != hb) return ha > hb;
+                      return a.src < b.src;
+                  });
+        int64_t kept_bytes = 0;
+        size_t keep = 0;
+        for (size_t idx = 0; idx < stage_picks_.size(); ++idx) {
+            if (kept_bytes + stage_picks_[idx].need <= max_bytes) {
+                stage_picks_[keep++] = stage_picks_[idx];
+                kept_bytes += stage_picks_[idx].need;
+            }
+        }
+        stage_picks_.resize(keep);
+        if (stage_picks_.empty()) return RAD_OK;
+    }
     /* Spans are filled in pool order, so units on neighbouring pool slots land side by side and
      * go as one copy. A layer's pooled experts were assigned slots together and mostly keep them,
      * so its ~90 units take far fewer copies, each a launch or DMA packet whatever its size. A

@@ -2922,6 +2922,210 @@ __global__ __launch_bounds__(256) R4D_WAVES(8) void moe_mxfp4_run_kernel(
     if (CH::on) r4d_chain_done();
 }
 
+/* K_CHUNK=512 (16 elems/lane) LUT-free MXFP4 decode run kernel for K=3584 (KC=7), N<=1536.
+ * Streams each expert weight row exactly once with zero barriers and zero A/W LDS. */
+struct MxRunCol512 {
+    uint2 w;
+    uint32_t e;
+};
+__device__ __forceinline__ uint2 mx_ldg8(const uint8_t* p) {
+    return *(const __attribute__((address_space(1))) uint2*)p;
+}
+template <int NR, int KC>
+__device__ __forceinline__ void mx_run_rows_k512(const uint8_t* a, const float* as,
+                                                 const uint8_t* wb, const uint8_t* sb,
+                                                 const int* sorted, int r0, int col0, int cols,
+                                                 int cls, uint16_t* y, const MxMeta& m) {
+    const int lane = threadIdx.x & 31;
+    int slot[NR];
+#pragma unroll
+    for (int r = 0; r < NR; ++r) slot[r] = mx_run_load(&sorted[r0 + r]);
+    auto fetch = [&](MxRunCol512& b, int c, int kc) {
+        c = min(c, cols - 1);
+        b.w = mx_ldg8(wb + (uint32_t)(c * m.wrow[cls]) + (uint32_t)(kc * 256 + lane * 8));
+        b.e = *(const __attribute__((address_space(1))) uint8_t*)(
+            sb + (uint32_t)(c * m.srow[cls]) + (uint32_t)(kc * 16 + (lane >> 1)));
+    };
+    auto emit_pair = [&](int c_abs, float a0[NR], float a1[NR]) {
+        float v[4], z;
+#pragma unroll
+        for (int r = 0; r < 4; ++r) v[r] = r < NR ? mx_run_merge<1>(a0[r], a1[r]) : 0.0f;
+        if constexpr (NR == 1)
+            z = r4d_dpp_xor_add<0x164>(r4d_dpp_xor_add<0x162>(v[0]));
+        else if constexpr (NR == 2)
+            z = r4d_dpp_xor_add<0x164>(mx_run_merge<2>(v[0], v[1]));
+        else
+            z = mx_run_merge<4>(mx_run_merge<2>(v[0], v[1]), mx_run_merge<2>(v[2], v[3]));
+        z = r4d_dpp_xor_add<0x168>(z);
+        z += swap16_fi(z);
+        const int row = (lane >> 1) & 3;
+        const uint16_t out = f32_to_bf16(z);
+        if (lane < 2 * NR) y[(long)(r0 + row) * m.yr + c_abs + (lane & 1)] = out;
+    };
+    if constexpr (NR == 1) {
+        /* Whole-K register-resident path for NR=1 (~72 VGPRs, 0 spill). */
+        uint32_t ar[KC][4];
+        float sa[KC];
+        const bool live = slot[0] >= 0;
+#pragma unroll
+        for (int kc = 0; kc < KC; ++kc) {
+            const r4d_u32x4 raw =
+                mx_ldg16(a + (long)r0 * m.ar + (uint32_t)(kc * 512 + lane * 16));
+            ar[kc][0] = live ? __builtin_amdgcn_perm(raw[1], raw[0], 0x06040200u) : 0u;
+            ar[kc][1] = live ? __builtin_amdgcn_perm(raw[1], raw[0], 0x07050301u) : 0u;
+            ar[kc][2] = live ? __builtin_amdgcn_perm(raw[3], raw[2], 0x06040200u) : 0u;
+            ar[kc][3] = live ? __builtin_amdgcn_perm(raw[3], raw[2], 0x07050301u) : 0u;
+            sa[kc] = live ? *(const __attribute__((address_space(1))) float*)(
+                                as + (long)r0 * m.asr + (uint32_t)(kc * 16 + (lane >> 1)))
+                          : 0.0f;
+        }
+        for (int c = 0; c < cols; c += 2) {
+            float acc0[1] = { 0.0f }, acc1[1] = { 0.0f };
+            MxRunCol512 b[2];
+            fetch(b[0], c, 0);
+            fetch(b[1], c + 1, 0);
+#pragma unroll
+            for (int kc = 0; kc < KC; ++kc) {
+#pragma unroll
+                for (int q = 0; q < 2; ++q) {
+                    uint32_t w[4];
+                    mx_run_codes(b[q].w.x, w[0], w[1]);
+                    mx_run_codes(b[q].w.y, w[2], w[3]);
+                    float g = 0.0f;
+#pragma unroll
+                    for (int k = 0; k < 4; ++k)
+                        g = __builtin_amdgcn_dot4_f32_fp8_fp8(w[k], ar[kc][k], g);
+                    float& dst = q ? acc1[0] : acc0[0];
+                    dst = fmaf(__builtin_amdgcn_ldexpf(g, (int)b[q].e - 127 + 6), sa[kc], dst);
+                    if (b[q].e == 255u && live) dst = __uint_as_float(0x7fc00000u);
+                    if (kc + 1 < KC) fetch(b[q], c + q, kc + 1);
+                }
+            }
+            emit_pair(col0 + c, acc0, acc1);
+        }
+    } else {
+        /* COL_TILE=8 tiled path for NR=2..4: streams each weight column once per 8-col tile
+         * while keeping VGPRs well below R4D_WAVES(8) cap (<=128). */
+        constexpr int CT = 8;
+        for (int c0 = 0; c0 < cols; c0 += CT) {
+            const int p = min(CT, cols - c0);
+            float acc[CT][NR] = {};
+            for (int kc = 0; kc < KC; ++kc) {
+                uint32_t ar[NR][4];
+                float sa[NR];
+#pragma unroll
+                for (int r = 0; r < NR; ++r) {
+                    const bool live = slot[r] >= 0;
+                    const r4d_u32x4 raw =
+                        mx_ldg16(a + (long)(r0 + r) * m.ar + (uint32_t)(kc * 512 + lane * 16));
+                    ar[r][0] = live ? __builtin_amdgcn_perm(raw[1], raw[0], 0x06040200u) : 0u;
+                    ar[r][1] = live ? __builtin_amdgcn_perm(raw[1], raw[0], 0x07050301u) : 0u;
+                    ar[r][2] = live ? __builtin_amdgcn_perm(raw[3], raw[2], 0x06040200u) : 0u;
+                    ar[r][3] = live ? __builtin_amdgcn_perm(raw[3], raw[2], 0x07050301u) : 0u;
+                    sa[r] = live ? *(const __attribute__((address_space(1))) float*)(
+                                       as + (long)(r0 + r) * m.asr +
+                                       (uint32_t)(kc * 16 + (lane >> 1)))
+                                 : 0.0f;
+                }
+                MxRunCol512 b[2];
+                fetch(b[0], c0, kc);
+                if (p > 1) fetch(b[1], c0 + 1, kc);
+                for (int q = 0; q < p; ++q) {
+                    const MxRunCol512 cur = b[q & 1];
+                    if (q + 2 < p) fetch(b[q & 1], c0 + q + 2, kc);
+                    uint32_t w[4];
+                    mx_run_codes(cur.w.x, w[0], w[1]);
+                    mx_run_codes(cur.w.y, w[2], w[3]);
+                    const int exp_s = (int)cur.e - 127 + 6;
+                    const bool is_nan = cur.e == 255u;
+#pragma unroll
+                    for (int r = 0; r < NR; ++r) {
+                        float g = 0.0f;
+#pragma unroll
+                        for (int k = 0; k < 4; ++k)
+                            g = __builtin_amdgcn_dot4_f32_fp8_fp8(w[k], ar[r][k], g);
+                        acc[q][r] = fmaf(__builtin_amdgcn_ldexpf(g, exp_s), sa[r], acc[q][r]);
+                        if (is_nan && slot[r] >= 0) acc[q][r] = __uint_as_float(0x7fc00000u);
+                    }
+                }
+            }
+            for (int q = 0; q < p; q += 2) emit_pair(col0 + c0 + q, acc[q], acc[q + 1]);
+        }
+    }
+}
+template <int KC, class CH = R4dUnchained>
+__global__ __launch_bounds__(256) R4D_WAVES(8) void moe_mxfp4_run_k512_kernel(
+    const uint8_t* a, const float* as, const void* w0, const void* s0, const void* w1,
+    const void* s1, const int* sorted, const int* offset, uint16_t* y, MxMeta m) {
+    if (CH::on) r4d_chain_wait_vec();
+    __shared__ int16_t s_exp[512], s_lo[512], s_hi[512];
+    __shared__ uint16_t s_cnt[16];
+    const int tid = threadIdx.x, lane = tid & 31, wing = tid >> 5;
+    int lo[2], hi[2], at[2] = { 0, 0 }, live = 0;
+    uint32_t mask[2];
+#pragma unroll
+    for (int k = 0; k < 2; ++k) {
+        const int e = tid + 256 * k;
+        lo[k] = hi[k] = 0;
+        if (e < m.experts) {
+            lo[k] = mx_run_load(&offset[e]);
+            hi[k] = mx_run_load(&offset[e + 1]);
+        }
+    }
+    const int off0 = mx_run_u(mx_run_load(&offset[0])),
+              end = mx_run_u(mx_run_load(&offset[m.experts]));
+#pragma unroll
+    for (int k = 0; k < 2; ++k) {
+        mask[k] = __builtin_amdgcn_ballot_w32(hi[k] > lo[k]);
+        if (lane == 0) s_cnt[8 * k + wing] = (uint16_t)__builtin_popcount(mask[k]);
+    }
+    lds_barrier();
+#pragma unroll
+    for (int i = 0; i < 16; ++i) {
+        if (i == wing) at[0] = live;
+        if (i == wing + 8) at[1] = live;
+        live += s_cnt[i];
+    }
+#pragma unroll
+    for (int k = 0; k < 2; ++k)
+        if (hi[k] > lo[k]) {
+            const int d = at[k] + __builtin_popcount(mask[k] & ((1u << lane) - 1u));
+            s_exp[d] = (int16_t)(tid + 256 * k);
+            s_lo[d] = (int16_t)(lo[k] - off0);
+            s_hi[d] = (int16_t)(hi[k] - off0);
+        }
+    lds_barrier();
+    live = mx_run_u(live);
+    const int wave = mx_run_u(blockIdx.x * 8 + wing), waves = gridDim.x * 8;
+    if (!m.no_zero_tail)
+        for (long i = (long)wave * 32 + lane; i < (long)(m.T - end) * m.N; i += waves * 32)
+            y[(long)(end + i / m.N) * m.yr + i % m.N] = 0;
+    if (live) {
+        const int units = m.N / 2;
+        const MxRunAt from = mx_run_cut(wave, waves, live, end - off0, units, s_lo, s_hi),
+                      to = mx_run_cut(wave + 1, waves, live, end - off0, units, s_lo, s_hi);
+        int u0 = from.u;
+        for (int i = from.i; i < to.i || (i == to.i && u0 < to.u); ++i, u0 = 0) {
+            const int u1 = i == to.i ? to.u : units, e = mx_run_u(s_exp[i]), cls = e & 1,
+                      r1 = off0 + mx_run_u(s_hi[i]), col0 = 2 * u0, cols = 2 * (u1 - u0);
+            const uint8_t* const wb =
+                mx_run_ptr(entry(cls ? w1 : w0, m.wstep[cls], e / 2)) + (long)col0 * m.wrow[cls];
+            const uint8_t* const sb =
+                mx_run_ptr(entry(cls ? s1 : s0, m.sstep[cls], e / 2)) + (long)col0 * m.srow[cls];
+            for (int r = off0 + mx_run_u(s_lo[i]); r < r1; r += 4) {
+#define MX_RUN512(NR) mx_run_rows_k512<NR, KC>(a, as, wb, sb, sorted, r, col0, cols, cls, y, m)
+                const int nr = min(4, r1 - r);
+                if (nr == 1) MX_RUN512(1);
+                else if (nr == 2) MX_RUN512(2);
+                else if (nr == 3) MX_RUN512(3);
+                else MX_RUN512(4);
+#undef MX_RUN512
+            }
+        }
+    }
+    if (CH::on) r4d_chain_done();
+}
+
 int table(const RadTensor* t, uint32_t dtype, int bits, long experts, long n, long k, long* step,
           int* row) {
     if (!t || !t->data || t->rank != 3 || t->dtype != dtype || t->shape[0] < experts ||
@@ -3082,7 +3286,7 @@ int body(const RadArgs* a, RadStream stream) {
             m.stage_out = 1;
             static const long short_k_cap = [] {
                 const char* ev = std::getenv("RADIANCE_MOE_SHORT_K_WIDE_N");
-                return (ev && *ev) ? std::atol(ev) : 1536L;
+                return (ev && *ev) ? std::atol(ev) : 1024L;
             }();
             const bool short_k_wide_n =
                 m.K <= short_k_cap && m.N >= 2048 && (jobs * ((long)m.N / 256) >= 512);
@@ -3124,6 +3328,26 @@ int body(const RadArgs* a, RadStream stream) {
                                   0, (const uint8_t*)aq->data, (const float*)as->data, w[0]->data,
                                   s[0]->data, w[1]->data, s[1]->data, (const int*)sorted->data,
                                   (const int*)off->data, (uint16_t*)y->data, m);
+        /* Flash-422B down-proj decode run form (K = 3584 = 7 * 512, N <= 1536). */
+        static const bool run_k3584 = [] {
+            const char* ev = std::getenv("RADIANCE_MOE_RUN_K3584");
+            return !ev || !*ev || std::strcmp(ev, "0") != 0;
+        }();
+        if (run_k3584 && kk[0] == 3584 && m.N <= 1536 && m.N % 2 == 0 && m.sorted_a &&
+            m.parts == 1 && m.T <= m.experts && m.T <= INT16_MAX && m.ar % 16 == 0 &&
+            (reinterpret_cast<uintptr_t>(aq->data) & 15) == 0 && m.wrow[0] % 8 == 0 &&
+            m.wrow[1] % 8 == 0)
+            return decode_chain
+                       ? R4D_EMIT(stream, (moe_mxfp4_run_k512_kernel<7, r4dchain>), dim3(48),
+                                  dim3(256), 0, (const uint8_t*)aq->data, (const float*)as->data,
+                                  w[0]->data, s[0]->data, w[1]->data, s[1]->data,
+                                  (const int*)sorted->data, (const int*)off->data,
+                                  (uint16_t*)y->data, m)
+                       : R4D_EMIT(stream, (moe_mxfp4_run_k512_kernel<7, R4dUnchained>), dim3(128),
+                                  dim3(256), 0, (const uint8_t*)aq->data, (const float*)as->data,
+                                  w[0]->data, s[0]->data, w[1]->data, s[1]->data,
+                                  (const int*)sorted->data, (const int*)off->data,
+                                  (uint16_t*)y->data, m);
         if (m.N <= 1024 && kk[0] >= 2048 && kk[0] % 256 == 0) {
             const long gx = ((long)m.N + 15) / 16;
             const long lrows = (long)r4d_cliff_rows((uint32_t)rows, (uint32_t)gx, 4u);
@@ -3339,7 +3563,7 @@ int body_relu2_fp8(const RadArgs* a, RadStream stream) {
             m.stage_out = 1;
             static const long short_k_cap = [] {
                 const char* ev = std::getenv("RADIANCE_MOE_SHORT_K_WIDE_N");
-                return (ev && *ev) ? std::atol(ev) : 1536L;
+                return (ev && *ev) ? std::atol(ev) : 1024L;
             }();
             const bool short_k_wide_n =
                 m.K <= short_k_cap && m.N >= 2048 && (jobs * ((long)m.N / 256) >= 512);

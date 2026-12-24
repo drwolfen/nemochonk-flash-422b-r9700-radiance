@@ -122,6 +122,18 @@ bool ct_wait(const volatile void* line, Done done, Idle idle, const std::atomic<
 
 inline float bfr(float f) { return rad_bf16_to_f32(rad_f32_to_bf16(f)); }
 
+/* Max scale-group count (K/32) allowed for AVX-512BW MXFP4 WRows=4 microkernel.
+ * Flash-422B uses ng_e=48 (K=1536) and ng_f=112 (K=3584); default 128 enables WRows=4. */
+inline int ct_wrows4_max_ng() {
+    static const int v = [] {
+        const char* ev = std::getenv("RADIANCE_CPUTAIL_WROWS4_MAX_NG");
+        if (!ev || !*ev) return 128;
+        const int x = std::atoi(ev);
+        return x < 16 ? 16 : (x > 256 ? 256 : x);
+    }();
+    return v;
+}
+
 void fwht128(float* v) {
     for (int h = 1; h < 128; h <<= 1)
         for (int i = 0; i < 128; i += 2 * h)
@@ -923,7 +935,7 @@ void ct_mxfp4_expert_test(const uint8_t* w1, const uint8_t* w1s, const uint8_t* 
         std::vector<float> tmp((size_t)4 * nr);
         const int64_t ws1 = n_embd / 2, ss1 = ng_e;
         for (int n = 0; n < fc;) {
-            if (ng_e <= 32 && n + 4 <= fc) {
+            if (ng_e <= ct_wrows4_max_ng() && n + 4 <= fc) {
                 dot_mx_i16_nw_avx512bw<4>(w1 + (int64_t)n * ws1, ws1, w1s + (int64_t)n * ss1, ss1,
                                           ng_e, aep.data(), aop.data(), asp.data(), nr,
                                           n + 8 <= fc, tmp.data(), nr);
@@ -964,7 +976,7 @@ void ct_mxfp4_expert_test(const uint8_t* w1, const uint8_t* w1s, const uint8_t* 
         }
         const int64_t ws2 = fc / 2, ss2 = ng_f;
         for (int n = 0; n < n_embd;) {
-            if (ng_f <= 32 && n + 4 <= n_embd) {
+            if (ng_f <= ct_wrows4_max_ng() && n + 4 <= n_embd) {
                 dot_mx_i16_nw_avx512bw<4>(w2 + (int64_t)n * ws2, ws2, w2s + (int64_t)n * ss2, ss2,
                                           ng_f, qep.data(), qop.data(), qsp.data(), nr,
                                           n + 8 <= n_embd, tmp.data(), nr);
@@ -1480,7 +1492,7 @@ void ct_worker(CtState& x, int id) {
                 const uint8_t* S = (const uint8_t*)(uintptr_t)jb.gus;
                 if (use_mx_i16) {
                     for (int64_t n = n0; n < n1;) {
-                        if (ng_e <= 32 && n + 4 <= n1) {
+                        if (ng_e <= ct_wrows4_max_ng() && n + 4 <= n1) {
                             dot_mx_i16_nw_avx512bw<4>(
                                 W + n * ws1, ws1, S + n * ss1, ss1, ng_e,
                                 tl_ae16p.data(), tl_ao16p.data(), tl_as16p.data(),
@@ -1642,7 +1654,7 @@ void ct_worker(CtState& x, int id) {
                 const uint8_t* S = (const uint8_t*)(uintptr_t)jb.dns;
                 if (use_mx_i16) {
                     for (int64_t n = n0; n < n1;) {
-                        if (ng_f <= 32 && n + 4 <= n1) {
+                        if (ng_f <= ct_wrows4_max_ng() && n + 4 <= n1) {
                             dot_mx_i16_nw_avx512bw<4>(
                                 W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
                                 tl_ae16p.data(), tl_ao16p.data(), tl_as16p.data(),

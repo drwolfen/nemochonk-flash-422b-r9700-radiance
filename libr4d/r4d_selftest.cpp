@@ -36737,9 +36737,20 @@ static float ar_nc_mean_sq(const std::vector<float>& x, int64_t grp, int waves, 
     for (int w = 0; w < waves; ++w) {
         float a[32] = {};
         for (int64_t c0 = w * grp; c0 < n; c0 += waves * grp)
-            for (int64_t c = 0; c < grp; ++c) {
-                const float v = x[(size_t)(c0 + c)];
-                a[c % 128 / 4] += v * v;
+            for (int64_t sb = 0; sb < grp; sb += 128) {
+                float t[32] = {};
+                if (waves == 32) {
+                    for (int64_t c = 0; c < 128; ++c) {
+                        const float v = x[(size_t)(c0 + sb + c)];
+                        t[c / 4] += v * v;
+                    }
+                    for (int l = 0; l < 32; ++l) a[l] += t[l];
+                } else {
+                    for (int64_t c = 0; c < 128; ++c) {
+                        const float v = x[(size_t)(c0 + sb + c)];
+                        a[c / 4] += v * v;
+                    }
+                }
             }
         for (int o = 16; o; o >>= 1) {
             float b[32];

@@ -187,6 +187,9 @@ private:
     int64_t  ring_ = 0;
     int64_t  head_ = 0;                /* bytes handed out since bring-up */
     int64_t  min_rows_ = 0;
+    int64_t  partial_max_bytes_ = 0;   /* RADIANCE_PARTIAL_STAGE_MAX_MIB << 20 (0 = off) */
+    int64_t  partial_min_rows_ = 1024; /* RADIANCE_PARTIAL_STAGE_MIN_ROWS */
+    bool     partial_armed_ = false;
 
     /* The pace (see the file header): layer k's copies wait on the compute-stream event recorded
      * at the first op of layer k - kLead. A layer within kLead of the pass's first routed layer

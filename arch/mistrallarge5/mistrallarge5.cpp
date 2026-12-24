@@ -1140,7 +1140,7 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     m.moe_cfg.combine = false;
     /* Cap MoE scratch rows across multi-pass prefill so 12K/16K batches don't bloat the arena. */
     {
-        int64_t pass_rows_cap = 2048;
+        int64_t pass_rows_cap = 4096;
         if (const char* ev = std::getenv("RADIANCE_ML5_MOE_PASS_ROWS")) {
             char* endp = nullptr;
             const long long v = std::strtoll(ev, &endp, 10);

@@ -782,9 +782,11 @@ public:
      */
     struct StageSpan { char* dst; int64_t cap; };
     int  stage_units(const std::vector<int32_t>& units, char* dst, int64_t cap,
-                     const std::vector<RadEvent>* after, RadEvent done, std::vector<int32_t>* staged);
+                     const std::vector<RadEvent>* after, RadEvent done, std::vector<int32_t>* staged,
+                     int64_t max_bytes = -1);
     int  stage_units(const std::vector<int32_t>& units, const StageSpan* spans, int n_spans,
-                     const std::vector<RadEvent>* after, RadEvent done, std::vector<int32_t>* staged);
+                     const std::vector<RadEvent>* after, RadEvent done, std::vector<int32_t>* staged,
+                     int64_t max_bytes = -1);
     void unstage_units(const std::vector<int32_t>& staged);
     int64_t stage_need(const std::vector<int32_t>& units, int64_t* largest = nullptr) const;
 
