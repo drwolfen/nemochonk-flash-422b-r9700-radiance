@@ -356,7 +356,10 @@ ENV PATH=/opt/radiance/bin:/usr/bin:/bin \
     RADIANCE_ADAPTIVE_COST_RESCALE=1 \
     RADIANCE_SPEC_QUAD_PRIOR=1 \
     RADIANCE_SUFFIX_GATE_V2=1 \
-    RADIANCE_SAM_PROGRESSION=1
+    RADIANCE_SAM_PROGRESSION=1 \
+    RADIANCE_PREFILL_STAGE_MIN_ROWS=4097 \
+    RADIANCE_ML5_MOE_PASS_ROWS=2048 \
+    RADIANCE_ML5_SHEXP_OVERLAP=1
 
 WORKDIR /data
 # Default to an unprivileged numeric UID/GID so standalone `docker run` never executes as root;

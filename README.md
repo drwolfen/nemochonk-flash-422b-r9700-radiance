@@ -1,16 +1,16 @@
 # nemochonk-flash-422b-r9700-radiance
 
-[![Release](https://img.shields.io/badge/release-v1.0.0-brightgreen.svg)](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v1.0.0)
+[![Release](https://img.shields.io/badge/release-v1.1.0-brightgreen.svg)](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v1.1.0)
 [![Model](https://img.shields.io/badge/HuggingFace-NemoChonk--Flash--422B--Derisked-yellow.svg)](https://huggingface.co/Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked)
-[![Docker](https://img.shields.io/badge/ghcr.io-nemochonk--flash--422b--r9700--radiance:v1.0.0-blue.svg)](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/pkgs/container/nemochonk-flash-422b-r9700-radiance)
-[![License](https://img.shields.io/badge/license-Apache--2.0-orange.svg)](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/blob/v1.0.0/LICENSE)
+[![Docker](https://img.shields.io/badge/ghcr.io-nemochonk--flash--422b--r9700--radiance:v1.1.0-blue.svg)](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/pkgs/container/nemochonk-flash-422b-r9700-radiance)
+[![License](https://img.shields.io/badge/license-Apache--2.0-orange.svg)](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/blob/v1.1.0/LICENSE)
 
 > [!IMPORTANT]
-> **Release `v1.0.0` — `4.06×` Warm Decode Speedup (`11.75 → 47.70 tok/s` med / `49.25` peak), `4.00×` @ `114.5K` Context (`32.67 tok/s`), `45.62 tok/s` `c=2`, `-52.6%` Hermes 8-Turn Wall Time (`141.73s`):**
-> - **Balanced Dual-Rank `AVX-512BW` CPU-TAIL (`kCtMaxPools=16`):** Fixed Rank-0 pool truncation behind the shared BF16 vision tower, collapsing `ar_gather` stalls from `58.0% → 7.2%` and reaching **`0.67%` cross-rank skew** (`1,062.0` vs `1,061.9 us/layer`, `0` timeouts, `rel_l2=1.91e-5`/`2.10e-5`).
-> - **2.03× Larger VRAM Expert Pool + Balanced MTP Placement:** `max-num-seqs: 2`, `queue-reserve: 1`, and `--draft-expert-placement balanced` expand VRAM experts from `4.67 → 9.46 GiB/card` while preserving `2 × 262K` `fp8` KV (`mtp=2.537 tok/step`).
-> - **Full Ling-3.2 `v3.4.0` Parity:** Includes Hermes DRY/soft-close/freeze-breaker/unclosed-`<think>` JSON recovery, context-bucketed EMA draft sizing, multi-level prefill stager guards, auto-gated fused Phase A+B, and `NARROW_TOK` fused quant dispatch.
-> - **Verified Quality & Safety:** **`10/10` IQ**, **`4/4` Derisked security smoke** (`0` refusals, `0` CJK/Cyr/loop), **`3/3` Hermes stress**, PNG/SVG vision, multi-turn tools, **`232/232` CTests**, **`0` portable ISA violations**, **`0` TP2 spill regressions**, **`3/3` `r4d_selftest`**.
+> **Release `v1.1.0` — `4.27×` Warm Decode (`11.75 → 50.15 tok/s` med / `50.56` peak), `4.07×` `c=2` (`52.25 tok/s`), `1,476.9 tok/s` `130K` Prefill, `-54.6%` Hermes 8-Turn Wall Time (`135.52s`):**
+> - **Exact `pow2_raw` `AVX-512BW` `i16` MXFP4 `CPU-TAIL`:** Low-register `64 B`/4-block `vpmaddwd` kernel + exact power-of-2 raw-E4M3 scaling cuts CPU-TAIL latency **`1,062 → 917–942 us/layer` (`-12.5%`)**, boosts BW **`41 → 50–53 GB/s` (`+25%`)**, `0` timeouts, `rel_l2=2.06e-4`/`2.55e-4`.
+> - **Lane-1 Shared-Expert Overlap (`RADIANCE_ML5_SHEXP_OVERLAP=1`):** `+4.56 tok/s` median (`+10.0%`) on 8K A/B (`50.18` med / `57.61` peak).
+> - **Real `16K` Spanned Prefill (`MOE_PASS_ROWS=2048`, `STAGE_MIN_ROWS=4097`):** Cuts `114.5K` prime TTFT **`115.18s → 77.65s` (`-32.6%`)**, lifts `33K` prefill **`851 → 1,409 tok/s`** and GPU power **`136/152 W → 176/179 W`**, keeps `8.39 GiB` lent VRAM at level `4096` and unstaged `5.68s` warm Hermes turns.
+> - **Verified Quality & Safety:** **`235/235` CTests**, **`0` portable ISA violations**, **`4/4` Derisked security smoke** (`0` refusals), **`3/3` Hermes stress** (W5), **`2/2` tools**, `9/10` IQ (`linux_cmd` returned valid `--plain`; verifier expects `--no-pager`).
 
 Production Radiance fork serving **[Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked](https://huggingface.co/Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked)** (informed by [mistralai/NemoChonk-Flash-422B-A24B-Preview](https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview)) in `RAD2` format (`IQ8R` trunk/head + native OCP-`MXFP4` experts + `BF16` vision, `226.72 GiB`) on **Dual AMD Radeon AI PRO R9700 (`gfx1201`, `2 × 31.86 GiB` VRAM, `235 W` / `-70 mV`, TP=2)** + **Dual Intel Xeon Platinum 8160 (`48C/96T`, `754.5 GiB` DDR4, Dual-NUMA THP, AVX-512BW/F, no VNNI/BF16)**.
 
@@ -20,8 +20,8 @@ Forked from [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance
 
 ### Links
 
-- [Benchmarks (`v1.0.0`)](docs/benchmarks-v1.0.0.md)
-- [Engineering Retrospective (`v1.0.0`)](docs/retrospective-v1.0.0.md)
+- [Benchmarks (`v1.1.0`)](docs/benchmarks-v1.1.0.md) · [Retrospective (`v1.1.0`)](docs/retrospective-v1.1.0.md)
+- [Benchmarks (`v1.0.0`)](docs/benchmarks-v1.0.0.md) · [Retrospective (`v1.0.0`)](docs/retrospective-v1.0.0.md)
 - [Changelog](CHANGELOG.md)
 - [Stock Baseline Report](docs/benchmarks-baseline.md) · [Pass 1 Retro](docs/retrospective-pass1.md) · [Pass 2 Retro](docs/retrospective-pass2.md)
 
@@ -47,16 +47,19 @@ Forked from [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance
 
 ### Master Table
 
-| Metric | Stock (`v2.13.0`) | Pass 1 | Pass 2 | **Pass 3 (`v1.0.0`)** | vs Stock |
-|---|---:|---:|---:|---:|---:|
-| `c=1` warm median (`tok/s`) | 11.75 | 18.57 | 40.78 | **47.70** | **4.06×** |
-| `c=1` peak (`tok/s`) | 14.30 | 18.98 | 46.05 | **49.25** | **3.44×** |
-| `c=2` aggregate (`tok/s`) | 12.84 | 17.30 | 44.55 | **45.62** | **3.55×** |
-| `114.5K` warm (`tok/s`) | 8.16 | 12.10 | 32.35 | **32.67** | **4.00×** |
-| Agentic 8-turn wall (`s`) | 298.72 | 207.36 | 144.48 | **141.73** | **-52.6% (2.11×)** |
-| Agentic warm median (`tok/s`) | 11.55 | 19.00 | 42.73 | **41.36** | **3.58×** |
-| Vision PNG / SVG (`s`) | 8.27 / 9.56 | 10.02 / 9.35 | 5.65 / 6.98 | **6.21 / 6.29** | -24.9% / -34.2% |
-| IQ / Cyber (refused) / Stress | 10/10 · 1/4 (0) | 10/10 · 4/4 (0) | 9/10 · 3/4 (0) | **10/10 · 4/4 (0) · 3/3** | All green |
+| Metric | Stock (`v2.13.0`) | Pass 1 | Pass 2 | `v1.0.0` (Pass 3) | **`v1.1.0` (Pass 4)** | vs Stock |
+|---|---:|---:|---:|---:|---:|---:|
+| `c=1` warm median (`tok/s`) | 11.75 | 18.57 | 40.78 | 47.70 | **50.15** | **4.27×** |
+| `c=1` peak (`tok/s`) | 14.30 | 18.98 | 46.05 | 49.25 | **50.56** | **3.54×** |
+| `c=2` aggregate (`tok/s`) | 12.84 | 17.30 | 44.55 | 45.62 | **52.25** | **4.07×** |
+| `114.5K` warm (`tok/s`) | 8.16 | 12.10 | 32.35 | 32.67 | **34.17** | **4.19×** |
+| `114.5K` prime TTFT (`s`) | 119.85 | 118.89 | 116.35 | 115.18 | **77.65** | **-35.2%** |
+| Agentic 8-turn wall (`s`) | 298.72 | 207.36 | 144.48 | 141.73 | **135.52** | **-54.6% (2.20×)** |
+| Agentic warm median (`tok/s`) | 11.55 | 19.00 | 42.73 | 41.36 | **46.70** | **4.04×** |
+| Vision PNG / SVG (`s`) | 8.27 / 9.56 | 10.02 / 9.35 | 5.65 / 6.98 | 6.21 / 6.29 | **4.44 / 4.92** | **-46.3% / -48.5%** |
+| IQ / Cyber (refused) / Stress | 10/10 · 1/4 (0) | 10/10 · 4/4 (0) | 9/10 · 3/4 (0) | 10/10 · 4/4 (0) · 3/3 | 9/10† · **4/4 (0) · 3/3** | Green |
+
+> † `linux_cmd` returned valid `--plain`; verifier substring expects `--no-pager`.
 
 ---
 
@@ -77,7 +80,7 @@ Forked from [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance
 ### 1. Model Conversion (`RAD2`)
 Place raw weights from `Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked` locally and convert with `rad-convert` (produces `nemochonk-flash-derisked-iq8r-mxfp4.rad`, `226.72 GiB`, plus `nemochonk-draft-vocab.txt` and `nemochonk-expert-profile.json`).
 
-### 2. Recommended `radiance.yaml` (`p3_s2_q1_bal_8k`)
+### 2. Recommended `radiance.yaml` (`p4_16k_pass2048_s4097`)
 ```yaml
 server:
   host: 0.0.0.0
@@ -103,7 +106,7 @@ models:
       xhigh: max
     max-model-len: 262144
     max-num-seqs: 2
-    max-num-batched-tokens: 8192
+    max-num-batched-tokens: 16384
     prefill-span: 4
     prefill-span-min: 4096
     prefill-span-first: "on"
@@ -144,9 +147,12 @@ docker run -d --name nemochonk-radiance \
   --security-opt seccomp=unconfined \
   --cpuset-cpus=0-95 \
   -e RADIANCE_DRAFT_RESIDENCY_MULT=3.0 \
+  -e RADIANCE_PREFILL_STAGE_MIN_ROWS=4097 \
+  -e RADIANCE_ML5_MOE_PASS_ROWS=2048 \
+  -e RADIANCE_ML5_SHEXP_OVERLAP=1 \
   -p 8000:8000 \
   -v /path/to/NemoChonk-Flash-422B-Derisked-rad:/models \
-  ghcr.io/drwolfen/nemochonk-flash-422b-r9700-radiance:v1.0.0 \
+  ghcr.io/drwolfen/nemochonk-flash-422b-r9700-radiance:v1.1.0 \
   --config /models/radiance.yaml
 ```
 
@@ -154,7 +160,7 @@ docker run -d --name nemochonk-radiance \
 ```bash
 git clone https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance.git
 cd nemochonk-flash-422b-r9700-radiance
-docker build -t nemochonk-flash-422b-r9700-radiance:v1.0.0 .
+docker build --build-arg TEST_CPU_BUDGET_SCALE=3 -t nemochonk-flash-422b-r9700-radiance:v1.1.0 .
 ```
 
 ---

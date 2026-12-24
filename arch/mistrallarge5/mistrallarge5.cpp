@@ -460,6 +460,7 @@ struct Model {
      * a bf16 trunk sets Geom::w_bf16 instead. */
     bool    trunk_i8 = false;
     bool    dual_lane = false;
+    bool    shexp_overlap = true;
     int64_t trunk_g8 = RAD_SCALE_GROUP;
     rad_buf embd = 0, S = 0, rd = 0, y = 0, final_hidden = 0, logit_input = 0, logits = 0;
     ActQ    act{}, route{};
@@ -1125,6 +1126,21 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     }
     /* The routed and shared updates are summed in the wide write (§4.5), not in the MoE. */
     m.moe_cfg.combine = false;
+    /* Cap MoE scratch rows across multi-pass prefill so 12K/16K batches don't bloat the arena. */
+    {
+        int64_t pass_rows_cap = 2048;
+        if (const char* ev = std::getenv("RADIANCE_ML5_MOE_PASS_ROWS")) {
+            char* endp = nullptr;
+            const long long v = std::strtoll(ev, &endp, 10);
+            if (endp != ev && v >= 0) pass_rows_cap = (int64_t)v;
+        }
+        if (pass_rows_cap > 0 && g.max_tok > pass_rows_cap)
+            m.moe_cfg.rows = pass_rows_cap;
+    }
+    {
+        const char* ev = std::getenv("RADIANCE_ML5_SHEXP_OVERLAP");
+        m.shexp_overlap = !ev || !*ev || std::strcmp(ev, "0") != 0;
+    }
 
     m.layers.resize(s.blocks.size());
     for (size_t k = 0; k < s.blocks.size(); ++k) m.layers[k].bl = s.blocks[k];
@@ -1299,7 +1315,7 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
         } else {
             NemoChonkMoe::Config lc = lay.moe_cfg;
             lc.own_reduce = !fuse_ar_wres;
-            lc.overlap_lane = lane1_win && fuse_ar_wres;
+            lc.overlap_lane = !m.shexp_overlap && lane1_win && fuse_ar_wres;
             if (m.calib_out_dir && j >= m.calib_layer_lo && j < m.calib_layer_hi) {
                 lc.calib = true;
                 lc.calib_dir = m.calib_out_dir;
@@ -1332,11 +1348,19 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     if (m.dual_lane) {
         const rad_buf cbufs[] = {
             m.S, m.y, m.act.x, m.act.cq(), m.act.cs(),
-            m.moe_wire.moe.edn, m.moe_wire.moe.ew,
-            lane1_gather_inv ? m.moe_wire.moe.inv : (rad_buf)0,
-            lane1_gather_sorted ? m.moe_wire.moe.sorted : (rad_buf)0,
-            m.moe_wire.lat.x,
-            m.moe_wire.ln.x, m.moe_wire.ln.cq(), m.moe_wire.ln.cs(),
+            !m.shexp_overlap ? m.moe_wire.moe.edn : (rad_buf)0,
+            !m.shexp_overlap ? m.moe_wire.moe.ew : (rad_buf)0,
+            (!m.shexp_overlap && lane1_gather_inv) ? m.moe_wire.moe.inv : (rad_buf)0,
+            (!m.shexp_overlap && lane1_gather_sorted) ? m.moe_wire.moe.sorted : (rad_buf)0,
+            !m.shexp_overlap ? m.moe_wire.lat.x : (rad_buf)0,
+            !m.shexp_overlap ? m.moe_wire.ln.x : (rad_buf)0,
+            !m.shexp_overlap ? m.moe_wire.ln.cq() : (rad_buf)0,
+            !m.shexp_overlap ? m.moe_wire.ln.cs() : (rad_buf)0,
+            m.shexp_overlap ? m.moe_wire.sup : (rad_buf)0,
+            m.shexp_overlap ? m.moe_wire.sff.x : (rad_buf)0,
+            m.shexp_overlap ? m.moe_wire.sff.cq() : (rad_buf)0,
+            m.shexp_overlap ? m.moe_wire.sff.cs() : (rad_buf)0,
+            m.shexp_overlap ? m.moe_wire.sout : (rad_buf)0,
         };
         for (rad_buf cb : cbufs)
             if (cb) RAD_ARCH_TRY(rad_buf_concurrent(b, cb));
@@ -1470,23 +1494,38 @@ static void step(RadCtx* c, const RadBatch* batch) {
         else                   l.sdsa.step(c, batch);
         if (!l.bl.ffn) continue;
         if (l.bl.ffn == 'E' && m.dual_lane && l.ffn_junc.op_arw && l.moe.can_overlap()) {
-            /* Overlap #1: mixer wide-residual all-reduce/read (lane 1) beside routed MoE
-             * compute over m.route (lane 0). Acyclic cross-join orders m.act into shared and
-             * routed outputs into the latent collective, then Overlap #2 runs the latent
-             * collective (lane 1) beside the shared expert (lane 0) before fc2. */
-            rad_lane_join(c, 0, 1);
-            rad_lane(c, 1);
-            l.ffn_junc.step(c, T);
-            rad_lane(c, 0);
-            l.moe.step_routed_compute(c, batch, T);
-            rad_lane_join(c, 1, 0);
-            rad_lane_join(c, 0, 1);
-            rad_lane(c, 1);
-            l.moe.step_routed_ar_norm(c, T);
-            rad_lane(c, 0);
-            l.moe.step_shared(c, T);
-            rad_lane_join(c, 1, 0);
-            l.moe.step_routed_finish(c, T);
+            if (m.shexp_overlap) {
+                /* Hide shared expert compute directly behind routed CPU-TAIL compute on lane 0:
+                 * lane 1 runs ffn_junc (AR #1) then shared expert, then joins BEFORE AR #2
+                 * (step_routed_ar_norm) so collectives remain strictly serialized. */
+                rad_lane_join(c, 0, 1);
+                rad_lane(c, 1);
+                l.ffn_junc.step(c, T);
+                l.moe.step_shared(c, T);
+                rad_lane(c, 0);
+                l.moe.step_routed_compute(c, batch, T);
+                rad_lane_join(c, 1, 0);
+                l.moe.step_routed_ar_norm(c, T);
+                l.moe.step_routed_finish(c, T);
+            } else {
+                /* Overlap #1: mixer wide-residual all-reduce/read (lane 1) beside routed MoE
+                 * compute over m.route (lane 0). Acyclic cross-join orders m.act into shared and
+                 * routed outputs into the latent collective, then Overlap #2 runs the latent
+                 * collective (lane 1) beside the shared expert (lane 0) before fc2. */
+                rad_lane_join(c, 0, 1);
+                rad_lane(c, 1);
+                l.ffn_junc.step(c, T);
+                rad_lane(c, 0);
+                l.moe.step_routed_compute(c, batch, T);
+                rad_lane_join(c, 1, 0);
+                rad_lane_join(c, 0, 1);
+                rad_lane(c, 1);
+                l.moe.step_routed_ar_norm(c, T);
+                rad_lane(c, 0);
+                l.moe.step_shared(c, T);
+                rad_lane_join(c, 1, 0);
+                l.moe.step_routed_finish(c, T);
+            }
             continue;
         }
         l.ffn_junc.step(c, T);

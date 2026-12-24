@@ -2,6 +2,38 @@
 
 All notable changes to `drwolfen/nemochonk-flash-422b-r9700-radiance` are documented in this file.
 
+## [1.1.0] - 2026-12-24
+
+Pass 4 release eliminating the `<150 W` spanned-prefill bottleneck and upgrading Skylake-SP `AVX-512BW` MXFP4 `CPU-TAIL` kernels on dual AMD Radeon AI PRO R9700 (`gfx1201`, TP=2) + dual Xeon Platinum 8160 (`AVX-512BW/F`).
+
+### Performance Highlights (vs `v1.0.0` / vs Stock `v2.13.0`)
+- **`c=1` warm decode:** `47.70 → 50.15 tok/s` median (**`+5.1%`**, **`4.27×` vs stock `11.75`**), `49.25 → 50.56 tok/s` peak (`57.61` peak on `p4_8k_shexp1`).
+- **`c=2` aggregate decode:** `45.62 → 52.25 tok/s` (**`+14.5%`**, **`4.07×` vs stock `12.84`**).
+- **`114.5K` prime / warm TTFT:** `115.18s → 77.65s` (**`-32.6%`**) / `0.727s → 0.206s` (**`-71.7%`**); warm decode `32.67 → 34.17 tok/s` (**`+4.6%`**).
+- **`130K` cold prefill:** **`88.08s` (`1,476.9 tok/s`)**, warm TTFT `0.18s` (**`484.2×`**), decode `42.58 tok/s`.
+- **`33K` prefill probe:** `~851 → 1,408.9 tok/s` (**`+65.6%`**; `1,475.1` on `s2049`); avg GPU draw **`136/152 W → 176.2/178.8 W`**.
+- **Vision PNG / SVG:** `6.21 / 6.29s → 4.44 / 4.92s` (**`-28.5% / -21.8%`**).
+- **Tool call T1 / T2:** `2.65 / 2.29s → 2.20 / 1.52s` (**`-17.0% / -33.6%`**).
+- **Hermes 8-turn agentic (`51K→65K`, 23 tools):** wall `141.73s → 135.52s` (**`2.20×` vs stock `298.72s`**), cold T0 `52.77s → 38.57s` (**`-26.9%`**), warm TTFT `5.675s`, warm decode `41.36 → 46.70 tok/s` median (**`+12.9%`**, `48.25` peak).
+- **CPU-TAIL MXFP4:** `1,062 → 917–942 us/layer` (**`-12.5%`**), **`40.5–42.0 → 49.6–52.9 GB/s`** (**`+25%`**), `0` merge timeouts.
+
+### Added & Changed
+- **Exact `pow2_raw` `AVX-512BW` `int16` MXFP4 `CPU-TAIL` (`core/runtime/cputail.{cpp,_state.h}`):**
+  - Low-register-pressure `64 B`/4-block 2-half `vpmaddwd` kernel (`dot_mx_i16_loreg_avx512bw` / `dot_mx_i16_nw_avx512bw`, outer `_MM_HINT_T0`, pure `avx512f,avx512bw,fma` — zero `vnni`/`bf16`).
+  - Exact power-of-2 raw-E4M3 scaling (`frexpf`/`ldexpf(1.0f, 15 - ex)`, folding `* sc_in` into `a_sc`), eliminating 32 float multiplies/block and achieving bit-exact Stage-1 quantization for exponent spread `<= 11`.
+  - Short-circuited `mx_relu2c_f32` (`v >= 6.5*limit`) and added `RADIANCE_CPU_TAIL_MX_LEGACY=1` escape hatch.
+- **Lane-1 Shared-Expert Overlap (`arch/mistrallarge5/mistrallarge5.cpp`):**
+  - Overlaps `ffn_junc + step_shared` (lane 1) with `step_routed_compute` (lane 0), joining before `step_routed_ar_norm` (`RADIANCE_ML5_SHEXP_OVERLAP=1`, `+4.56 tok/s` median on 8K A/B).
+- **Multi-Pass MoE Slice & Real `16K` Spanned Prefill (`arch/mistrallarge5/mistrallarge5.cpp`, `Dockerfile`):**
+  - Added `RADIANCE_ML5_MOE_PASS_ROWS=2048` so `max-num-batched-tokens: 16384` activates real 2-interval spanned prefill (`checkpoint-interval: 8192`, `prefill-span: 4`) while preserving `7.19 GiB/card` base experts.
+  - Restored `RADIANCE_PREFILL_STAGE_MIN_ROWS=4097` after Window #5/#6 proved `512`/`2049` triggered `PrefillStager`'s `7.2s` PCIe Gen3 x16 blind-copy floor on `1K–2.5K` deltas and forfeited `4.92 GiB` lent VRAM at level `4096` (`8.39 GiB` vs `3.47 GiB`).
+- **Verification & Documentation:**
+  - `235/235` CTests passed (`TEST_CPU_BUDGET_SCALE=3`, no `TEST_EXCLUDE`, incl. `pass4_mxfp4_i16_vpmaddwd_accuracy_across_shapes` and `pass4_moe_pass_rows_and_shexp_overlap_declare`).
+  - `audit_cpu_isa.py --mode portable`: `0` violations.
+  - Live `RADIANCE_CPU_TAIL_CHECK=1` (Window #5): Rank 0 `rel_l2=2.061e-04`, Rank 1 `rel_l2=2.554e-04`, `0` timeouts, `0` lane-1 scratch refusals.
+  - `4/4` derisked security smoke (`0` refusals), `3/3` Hermes stress (Window #5), `2/2` tools, `9/10` IQ (`linux_cmd` returned valid `--plain`; verifier substring expects `--no-pager`).
+  - Added `docs/benchmarks-v1.1.0.md`, `docs/retrospective-v1.1.0.md`, `docs/pass4/`, and updated SVG charts in `docs/charts/`.
+
 ## [1.0.0] - 2026-12-24
 
 Initial production release optimizing [`Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked`](https://huggingface.co/Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked) (`IQ8R` trunk/head + native OCP-`MXFP4` experts + `BF16` vision, `226.72 GiB` `RAD2`) on dual AMD Radeon AI PRO R9700 (`gfx1201`, TP=2) + dual Xeon Platinum 8160 (`AVX-512BW/F`).

@@ -13,9 +13,11 @@
 #include <climits>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <linux/futex.h>
 #include <memory>
+#include <random>
 #include <set>
 #include <sys/syscall.h>
 #include <thread>
@@ -991,7 +993,12 @@ TEST(mxfp4_expert_matches_libref_semantics) {
             }
         }
         const double rel_t = r2_t > 0.0 ? std::sqrt(d2_t / r2_t) : std::sqrt(d2_t);
-        CHECK(std::isfinite(rel_t) && rel_t < 1e-4);
+        const char* leg = std::getenv("RADIANCE_CPU_TAIL_MX_LEGACY");
+        const double max_rel = (leg && std::atoi(leg) != 0) ? 1e-4 : 5e-4;
+        if (!(std::isfinite(rel_t) && rel_t < max_rel))
+            std::fprintf(stderr, "mxfp4_expert_matches_libref_semantics nr=%d rel_t=%.3e (limit %.1e)\n",
+                         nr_t, rel_t, max_rel);
+        CHECK(std::isfinite(rel_t) && rel_t < max_rel);
     }
 
     /* Refusal contract check for MXFP4 layer (a_group=32, latent=1536, ff=3584 & 7168). */
@@ -1006,6 +1013,120 @@ TEST(mxfp4_expert_matches_libref_semantics) {
     CHECK(ct_post_refusal(md, &mwhy) == 0);
     md.a_group = 128;
     CHECK(ct_post_refusal(md, &mwhy) == 7);
+}
+
+TEST(pass4_mxfp4_i16_vpmaddwd_accuracy_across_shapes) {
+    auto e2m1_ref = [](uint8_t c) -> float {
+        static const float lut[16] = {
+            0.f, 0.5f, 1.f, 1.5f, 2.f, 3.f, 4.f, 6.f,
+            -0.f, -0.5f, -1.f, -1.5f, -2.f, -3.f, -4.f, -6.f
+        };
+        return lut[c & 15u];
+    };
+    auto e8m0_ref = [](uint8_t b) -> float {
+        if (b == 0) return std::ldexp(1.0f, -127);
+        return std::ldexp(1.0f, (int)b - 127);
+    };
+    auto e4m3_dec = [](uint8_t x) -> float {
+        uint32_t s = (x >> 7) & 1u, e = (x >> 3) & 15u, m = x & 7u;
+        float v = (e == 0) ? std::ldexp((float)m, -9)
+                : (e == 15 && m == 7) ? 0.0f
+                : std::ldexp(1.0f + (float)m * 0.125f, (int)e - 7);
+        return s ? -v : v;
+    };
+    auto f32_to_e4m3 = [](float x) -> uint8_t {
+        uint8_t s = std::signbit(x) ? 0x80u : 0x00u;
+        float a = std::fabs(x);
+        if (a >= 448.0f) return (uint8_t)(s | 0x7eu);
+        if (a == 0.0f) return s;
+        int ex = 0; float m = std::frexp(a, &ex); int eu = ex - 1;
+        if (eu < -6) return (uint8_t)(s | (uint32_t)std::min(7, (int)std::nearbyint(a * 512.0f)));
+        int mant = (int)std::nearbyint((m * 2.0f - 1.0f) * 8.0f); int eb = eu + 7;
+        if (mant == 8) { mant = 0; ++eb; }
+        if (eb > 15 || (eb == 15 && mant >= 7)) { eb = 15; mant = 6; }
+        return (uint8_t)(s | ((uint32_t)eb << 3) | (uint32_t)mant);
+    };
+    auto ue8m0_ceil = [](float x) -> float {
+        if (x <= 0.0f) return std::ldexp(1.0f, -127);
+        int ex = 0; float m = std::frexp(x, &ex);
+        return std::ldexp(1.0f, m > 0.5f ? ex : ex - 1);
+    };
+    auto bfr = [](float x) -> float { return rad_bf16_to_f32(rad_f32_to_bf16(x)); };
+
+    std::mt19937 rng(2026);
+    for (auto [n_embd, fc] : { std::pair{768, 256}, std::pair{2048, 128} }) {
+        const int ng_e = n_embd / 32, ng_f = fc / 32;
+        std::vector<uint8_t> w1((size_t)fc * n_embd / 2), w1s((size_t)fc * ng_e);
+        std::vector<uint8_t> w2((size_t)n_embd * fc / 2), w2s((size_t)n_embd * ng_f);
+        for (auto& b : w1) b = (uint8_t)(rng() & 255u);
+        for (auto& b : w1s) b = (uint8_t)(124 + (rng() % 5));
+        for (auto& b : w2) b = (uint8_t)(rng() & 255u);
+        for (auto& b : w2s) b = (uint8_t)(124 + (rng() % 5));
+        const char* leg = std::getenv("RADIANCE_CPU_TAIL_MX_LEGACY");
+        const bool is_leg = (leg && std::atoi(leg) != 0);
+        for (int mask_mode = 0; mask_mode < 2; ++mask_mode) {
+            const uint8_t amask = mask_mode == 0 ? 0xbfu : 0xffu;
+            const double max_rel = is_leg ? 1e-4 : (mask_mode == 0 ? 5e-4 : 5e-3);
+            for (int nr : { 1, 2, 3, 4, 5 }) {
+                std::vector<uint8_t> aq((size_t)nr * n_embd);
+                std::vector<float> as((size_t)nr * ng_e);
+                for (auto& b : aq) {
+                    b = (uint8_t)(rng() & amask);
+                    if ((b & 0x7fu) == 0x7fu) b = 0x7eu;
+                }
+                for (auto& s : as) s = 0.04f + 0.01f * (float)(rng() % 8);
+                std::vector<uint16_t> got((size_t)nr * n_embd, 0);
+                ct_mxfp4_expert_test(w1.data(), w1s.data(), w2.data(), w2s.data(), n_embd, fc,
+                                     aq.data(), as.data(), nr, 16.0f, 1, 1, got.data());
+                double d2 = 0.0, r2 = 0.0;
+                for (int r = 0; r < nr; ++r) {
+                    std::vector<float> h((size_t)fc, 0.0f);
+                    for (int n = 0; n < fc; ++n) {
+                        float acc = 0.0f;
+                        for (int g = 0; g < ng_e; ++g) {
+                            float s = 0.0f;
+                            for (int i = 0; i < 16; ++i) {
+                                uint8_t pk = w1[(size_t)n * (n_embd / 2) + (size_t)g * 16 + i];
+                                s += e4m3_dec(aq[(size_t)r * n_embd + (size_t)g * 32 + 2 * i]) * e2m1_ref(pk & 15u);
+                                s += e4m3_dec(aq[(size_t)r * n_embd + (size_t)g * 32 + 2 * i + 1]) * e2m1_ref(pk >> 4);
+                            }
+                            acc += s * (as[(size_t)r * ng_e + g] * e8m0_ref(w1s[(size_t)n * ng_e + g]));
+                        }
+                        const float v = bfr(std::max(0.0f, acc));
+                        const float t = bfr(16.0f * std::tanh(v / 16.0f));
+                        h[(size_t)n] = bfr(t * t);
+                    }
+                    for (int g = 0; g < ng_f; ++g) {
+                        float am = 0.0f;
+                        for (int i = 0; i < 32; ++i) am = std::max(am, std::fabs(h[(size_t)g * 32 + i]));
+                        const float sc = am > 0.0f ? ue8m0_ceil(am / 448.0f) : 1.0f;
+                        for (int i = 0; i < 32; ++i)
+                            h[(size_t)g * 32 + i] = e4m3_dec(f32_to_e4m3(h[(size_t)g * 32 + i] / sc)) * sc;
+                    }
+                    for (int n = 0; n < n_embd; ++n) {
+                        float acc = 0.0f;
+                        for (int g = 0; g < ng_f; ++g) {
+                            float s = 0.0f;
+                            for (int i = 0; i < 16; ++i) {
+                                uint8_t pk = w2[(size_t)n * (fc / 2) + (size_t)g * 16 + i];
+                                s += h[(size_t)g * 32 + 2 * i] * e2m1_ref(pk & 15u);
+                                s += h[(size_t)g * 32 + 2 * i + 1] * e2m1_ref(pk >> 4);
+                            }
+                            acc += s * e8m0_ref(w2s[(size_t)n * ng_f + g]);
+                        }
+                        const double d = (double)rad_bf16_to_f32(got[(size_t)r * n_embd + n]) - (double)bfr(acc);
+                        d2 += d * d;
+                        r2 += (double)bfr(acc) * (double)bfr(acc);
+                    }
+                }
+                const double rel = r2 > 0.0 ? std::sqrt(d2 / r2) : std::sqrt(d2);
+                if (!(std::isfinite(rel) && rel < max_rel))
+                    std::fprintf(stderr, "pass4 shape %dx%d mask=0x%02x nr=%d rel=%.3e (limit %.1e)\n",
+                                 n_embd, fc, amask, nr, rel, max_rel);
+                CHECK(std::isfinite(rel) && rel < max_rel);
+            }
+        }
+    }
 }
 
 RAD_TEST_MAIN()
