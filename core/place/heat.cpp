@@ -70,10 +70,11 @@ void HeatEngine::observe_ids(int32_t layer, const int32_t* experts, const int32_
     if (rust_) rad_rust_heat_observe_ids(rust_, layer, experts, counts, n);
 }
 
-void HeatEngine::observe(int32_t layer, const int32_t* counts, int32_t n_expert, float weight) {
+void HeatEngine::observe(int32_t layer, const int32_t* counts, int32_t n_expert, float weight,
+                         bool prefill) {
     if (!rust_ || !counts || n_expert < 0) return;
     prefetch(counts, n_expert);
-    rad_rust_heat_observe(rust_, layer, counts, n_expert, weight);
+    rad_rust_heat_observe_ex(rust_, layer, counts, n_expert, weight, prefill);
 }
 
 void HeatEngine::set_tier(int32_t unit, Tier t) {
