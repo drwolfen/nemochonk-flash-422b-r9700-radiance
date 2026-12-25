@@ -25,29 +25,35 @@ Forked from [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance
 - **Upstream Source Checkpoints:** [`Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked`](https://huggingface.co/Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked) (`8ab2dd94`) · [`mistralai/NemoChonk-Flash-422B-A24B-Preview`](https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview) (`5941d164`)
 - **Container Registry (GHCR):** [`ghcr.io/drwolfen/nemochonk-flash-422b-r9700-radiance`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/pkgs/container/nemochonk-flash-422b-r9700-radiance) — tags: `:v2.1.0` (`:latest`) · `:v2.0.0` · `:v1.1.0` · `:v1.0.0`
 - **Releases & Git Tags:** [**`v2.1.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.1.0) (Latest, [`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.0.0...v2.1.0)) · [**`v2.0.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.0.0) ([`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v1.1.0...v2.0.0)) · [**`v1.1.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v1.1.0) ([`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v1.0.0...v1.1.0)) · [**`v1.0.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v1.0.0)
-- **Reports & Docs:** [**`CHANGELOG.md`**](CHANGELOG.md) · [**`v2.1.0` Benchmarks**](docs/benchmarks-v2.1.0.md) · [**`v2.1.0` Retrospective**](docs/retrospective-v2.1.0.md) · [**`v1.1.0` Benchmarks**](docs/benchmarks-v1.1.0.md) · [**`v1.1.0` Retrospective**](docs/retrospective-v1.1.0.md) · [**`v1.0.0` Benchmarks**](docs/benchmarks-v1.0.0.md) · [**`v1.0.0` Retrospective**](docs/retrospective-v1.0.0.md) · [**Stock Baseline**](docs/benchmarks-baseline.md) · [**Pass 1 Retro**](docs/retrospective-pass1.md) · [**Pass 2 Retro**](docs/retrospective-pass2.md)
+- **Reports & Docs:** [**`CHANGELOG.md`**](CHANGELOG.md) · [**`v2.2.0` Plan**](docs/PLAN-v2.2.0.md) · [**`v2.1.0` Benchmarks**](docs/benchmarks-v2.1.0.md) · [**`v2.1.0` Retrospective**](docs/retrospective-v2.1.0.md) · [**`v1.1.0` Benchmarks**](docs/benchmarks-v1.1.0.md) · [**`v1.1.0` Retrospective**](docs/retrospective-v1.1.0.md) · [**`v1.0.0` Benchmarks**](docs/benchmarks-v1.0.0.md) · [**`v1.0.0` Retrospective**](docs/retrospective-v1.0.0.md) · [**Stock Baseline**](docs/benchmarks-baseline.md) · [**Pass 1 Retro**](docs/retrospective-pass1.md) · [**Pass 2 Retro**](docs/retrospective-pass2.md)
+
+#### Engine Version to Model File Compatibility
+
+| Engine Version / Image | Container File (`RAD2`) | SHA-256 (Full Reassembled `.rad`) | Required Companion Files |
+|---|---|---|---|
+| **`v2.1.0`** *(Latest)* · `v2.0.0` · `v1.1.0` · `v1.0.0` | `nemochonk-flash-derisked-iq8r-mxfp4.rad` (`226.72 GiB`) | `6cb2712c48e62a09e87eb10b808938d8e67eaa9d56312ab8c04abcbc334385f4` | `nemochonk-draft-vocab.txt`, `nemochonk-expert-profile.json`, `radiance.yaml` |
 
 #### Anatomy of the Pre-Converted Model Bundle
 
 | Component | Filename & Exact Size | Role |
 |---|---|---|
-| **Main `RAD2` Container** | `nemochonk-flash-derisked-iq8r-mxfp4.rad` (`243,440,496,640 B` / `226.72 GiB`; `part-00..04` `40.00 GiB` + `part-05` `26.72 GiB`) | `39,175` weights (`276` `IQ8R` trunk/head + `38,899` native untouched incl. OCP-`MXFP4` experts, `3`-token MTP, `BF16` Pixtral vision) + embedded `mistrallarge5.jinja` (`8,625 B`) chat template |
+| **Main `RAD2` Container** | `nemochonk-flash-derisked-iq8r-mxfp4.rad` (`243,440,496,640 B` / `226.72 GiB`; `part-00..04` `42,949,672,960 B` + `part-05` `28,692,131,840 B`, SHA-256 `6cb2712c48e62a09e87eb10b808938d8e67eaa9d56312ab8c04abcbc334385f4`) | `39,175` weights (`276` `IQ8R` trunk/head + `38,899` native untouched incl. OCP-`MXFP4` experts, `3`-token MTP, `BF16` Pixtral vision) + embedded `mistrallarge5.jinja` (`8,625 B`) chat template |
 | **Draft Head Vocab** | `nemochonk-draft-vocab.txt` (`1,720,082 B`) | `49,152`-row narrowed vocabulary for the MTP speculative draft head |
 | **Expert Profile** | `nemochonk-expert-profile.json` (`174,477 B`) | Captured live Zipfian expert-popularity profile (`12,960` decode-hot entries over `93` layers + `1` draft-head layer) |
 | **Conversion Recipe** | `nemochonk-flash-tier0-iq8r-mxfp4.recipe` (`2,430 B`) | Exact `rad-convert` precision rules (`w8a8_fwht128`) |
 | **Production Config** | `radiance.yaml` (`1,421 B`) | Reference Dual-R9700 `v2.1.0` serving config (`p2_share1`, `32K/16K`, `256K` ctx, `fp8` KV) |
-| **License & Checksums** | `LICENSE.md`, `SHA256SUMS.parts`, `SHA256SUMS` | Verbatim Mistral 5 Ecosystem Open-Weight License & integrity verification |
+| **License & Checksums** | `LICENSE.md` (`3,011 B`), `SHA256SUMS.parts` (`684 B`), `SHA256SUMS` (`557 B`) | Verbatim Mistral 5 Ecosystem Open-Weight License & integrity verification |
 
 #### Quantization Summary (`rad-convert` Measured Frobenius Error)
 
 | Tensor Group | Count | Format | Mean Rel. Frobenius Norm | Notes |
 |---|---:|---|---:|---|
-| `gdp_in`, `attn_qkv`, `attn_output`, `attn_idx_wq_b`, `ffn_{up,down}`, `ffn_latent_in`, `ffn_{up,down}_shexp` | `202` | `i8*u8[1x256]*bf16[1x*]/fwht128` | `6.871e-03 – 6.895e-03` | Rotated 8-bit `IQ8R` (`group=256`) |
-| `gdp_out` (`40`), `ffn_latent_out` (`37`) | `77`* | `i8*bf16[1x128]/fwht128` | `6.336e-03 – 6.348e-03` | TP4-safe `group=128` (`K/4` divides `128`) |
+| `gdp_in`, `attn_qkv`, `attn_output`, `attn_idx_wq_b`, `ffn_{up,down}`, `ffn_latent_in`, `ffn_{up,down}_shexp` | `198` | `i8*u8[1x256]*bf16[1x*]/fwht128` | `6.871e-03 – 6.895e-03` | Rotated 8-bit `IQ8R` (`group=256`) |
+| `gdp_out` (`40`), `ffn_latent_out` (`37`) | `77` | `i8*bf16[1x128]/fwht128` | `6.336e-03 – 6.348e-03` | TP4-safe `group=128` (`K/4` divides `128`) |
 | `output.weight` (`lm_head`) | `1` | `i8*bf16[1x128]` | `7.427e-03` | Symmetric 8-bit head |
 | Routed MoE Experts (`512 × 37`), MTP, Pixtral ViT, Norms | `38,899` | Native untouched (OCP-`MXFP4` / `BF16` / `F32`) | `0.000e+00` | Byte-identical to Blackfrost Derisked |
 
-> `*` `rad-convert` matched `276` quantized weights total (`40+40+13+13+13+4+4+37+37+37+37+1 = 276`) out of `39,175` total weights written in `915 s`.
+> `rad-convert` matched `276` quantized weights total (`40+40+13+13+13+4+4+37+37+37+37+1 = 276`) out of `39,175` total weights written in `915 s`.
 
 ---
 
