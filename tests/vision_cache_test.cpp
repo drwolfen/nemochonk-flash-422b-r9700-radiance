@@ -153,6 +153,59 @@ TEST(vision_cache_round_trips_real_deepseek_processor_output) {
     CHECK(!cache.restore(changed, enc));
 }
 
+TEST(vision_cache_round_trips_real_pixtral_processor_output) {
+    mm::VisionConfig config;
+    config.family = mm::Family::Pixtral;
+    config.pixtral_mistral_common = true;
+    config.patch = 14;
+    config.merge = 2;
+    config.temporal = 1;
+    config.pixtral_longest_edge = 1120;
+    config.tok_image = 10;
+    config.image_token = "[IMG]";
+    config.image_break_token = "[IMG_BREAK]";
+    config.image_end_token = "[IMG_END]";
+    config.max_patches = 4096;
+    config.image_min_pixels = 28 * 28;
+    config.image_max_pixels = 1120 * 1120;
+    config.min_frames = config.max_frames = 1;
+    config.fps = 1.0;
+    mm::Processor processor;
+    auto resolve = [](const std::string& tok) -> std::vector<int32_t> {
+        if (tok == "[IMG_BREAK]") return {11};
+        if (tok == "[IMG_END]") return {12};
+        return {10};
+    };
+    REQUIRE_EQ(processor.init(config, resolve), RAD_OK);
+    mm::Frame frame;
+    frame.w = 112;
+    frame.h = 84;
+    frame.rgb.assign((size_t)frame.w * frame.h * 3, 73);
+    std::string error;
+    std::shared_ptr<mm::Item> original, repeated, changed;
+    REQUIRE_EQ(processor.image_from(frame, &original, &error), RAD_OK);
+    REQUIRE_EQ(processor.image_from(frame, &repeated, &error), RAD_OK);
+    frame.rgb.assign(frame.rgb.size(), 19);
+    REQUIRE_EQ(processor.image_from(frame, &changed, &error), RAD_OK);
+    for (auto* item : {&original, &repeated, &changed}) attach(*item, a);
+    RadEncoderDecl enc{};
+    enc.out = 1;
+    enc.span_rows = 0;
+    enc.patch_dim = 3 * 14 * 14;
+    enc.merge = 4;
+    enc.modalities = RAD_MM_IMAGE;
+    enc.n_embd = 64;
+    enc.max_patches = 4096;
+    Cache cache(32u << 20);
+    original->embd.resize(original->n_rows() * enc.n_embd);
+    for (size_t i = 0; i < original->embd.size(); ++i) original->embd[i] = uint16_t(i + 7);
+    cache.remember(original, enc);
+    REQUIRE(cache.restore(repeated, enc));
+    CHECK(original->embd == repeated->embd);
+    CHECK(repeated->pixels.empty());
+    CHECK(!cache.restore(changed, enc));
+}
+
 #ifdef RAD_HAVE_VISION_DIGEST
 TEST(vision_cache_isolates_connections_and_sessions){
     server::HttpRequest req;

@@ -827,9 +827,9 @@ TEST(a_layer_the_tail_cannot_serve_names_the_limit_and_the_values) {
     CHECK(ct_post_refusal(d, &why) == 7);
     CHECK(why.find("a_group 64") != std::string::npos);
     d = layer(2048, 256, 256, 256);
-    d.rows = 128; d.top_k = 32;
+    d.rows = 1024; d.top_k = 32;
     CHECK(ct_post_refusal(d, &why) == 3);
-    CHECK(why.find("128 x top_k 32 = 4096 > kCtMaxSlots 2560") != std::string::npos);
+    CHECK(why.find("1024 x top_k 32 = 32768 > kCtMaxPostSlots 20480") != std::string::npos);
     d = layer(2048, 256, 256, 256);
     d.parts = nullptr;
     CHECK(ct_post_refusal(d, nullptr) == 11);

@@ -61,8 +61,10 @@ class Cache {
                    it.expand.size() == it.types.size() && it.row_tokens.size() == it.types.size();
         }
         /* Untyped single-segment image path (e.g. Pixtral, merge=4). */
-        return it.types.empty() && it.expand.empty() && it.row_tokens.empty() &&
-               it.n_patch % e.merge == 0 && it.seg_rows == it.n_patch / e.merge;
+        return it.types.empty() &&
+               it.seg_at.size() == 1 && it.seg_at[0] == 0 &&
+               it.n_patch % e.merge == 0 && it.seg_rows == it.n_patch / e.merge &&
+               (it.row_tokens.empty() || it.row_tokens.size() == (size_t)it.seg_rows);
     }
     auto find(const Scope& token, const mm::Item& it, const RadEncoderDecl& enc, Time now) {
         auto found = entries_.end();

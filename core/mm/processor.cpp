@@ -3215,8 +3215,105 @@ int Processor::video_from(const Video& v, std::shared_ptr<Item>* out, std::strin
 }
 
 namespace {
+std::shared_ptr<Item> clone_item_data(const Item& src) {
+    auto dst = std::make_shared<Item>();
+    dst->kind = src.kind;
+    dst->grid_t = src.grid_t;
+    dst->grid_h = src.grid_h;
+    dst->grid_w = src.grid_w;
+    dst->n_patch = src.n_patch;
+    dst->patch_dim = src.patch_dim;
+    dst->pixels = src.pixels;
+    dst->n_seg = src.n_seg;
+    dst->seg_rows = src.seg_rows;
+    dst->rows_w = src.rows_w;
+    dst->rows_h = src.rows_h;
+    dst->valid = src.valid;
+    dst->chunk_staged = src.chunk_staged;
+    dst->chunk_read = src.chunk_read;
+    dst->segments = src.segments;
+    dst->rope_1d = src.rope_1d;
+    dst->patch_raster = src.patch_raster;
+    dst->seg_prefix = src.seg_prefix;
+    dst->prefix_at_origin = src.prefix_at_origin;
+    dst->expand = src.expand;
+    dst->seg_at = src.seg_at;
+    dst->row_tokens = src.row_tokens;
+    dst->types = src.types;
+    dst->span_rows = src.span_rows;
+    dst->key_hi = src.key_hi;
+    dst->key_lo = src.key_lo;
+    dst->embd = src.embd;
+    dst->aux_embd = src.aux_embd;
+    dst->align = src.align;
+    dst->bound = src.bound;
+    dst->align_dim = src.align_dim;
+    dst->bound_dim = src.bound_dim;
+    dst->encoded = false;
+    dst->queued = false;
+    dst->prefix_covered = false;
+    dst->seg_done = 0;
+    dst->cancelled.store(false, std::memory_order_relaxed);
+    return dst;
+}
+void mix_bytes(uint64_t& h, const void* p, size_t n) {
+    const uint8_t* b = static_cast<const uint8_t*>(p);
+    for (size_t i = 0; i < n; ++i) {
+        h ^= b[i];
+        h *= 0x100000001b3ull;
+    }
+}
+template <typename T>
+void mix_val(uint64_t& h, const T& v) {
+    mix_bytes(h, &v, sizeof(T));
+}
+uint64_t hash_decode_cfg(const VisionConfig& c, const ImageMode& m) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    mix_val(h, c.family);
+    mix_val(h, c.patch);
+    mix_val(h, c.merge);
+    mix_val(h, c.temporal);
+    mix_val(h, c.image_soft_tokens);
+    mix_val(h, c.unit_pixels);
+    mix_val(h, c.image_min_pixels);
+    mix_val(h, c.image_max_pixels);
+    mix_val(h, c.min_image_tokens);
+    mix_val(h, c.max_image_tokens);
+    for (int i = 0; i < 3; ++i) {
+        mix_val(h, c.mean[i]);
+        mix_val(h, c.stdv[i]);
+    }
+    mix_val(h, c.tok_image);
+    mix_val(h, c.tok_start);
+    mix_val(h, c.tok_end);
+    mix_val(h, c.tok_break);
+    mix_val(h, c.min_tiles);
+    mix_val(h, c.max_tiles);
+    mix_val(h, c.tile);
+    mix_val(h, c.use_thumbnail);
+    mix_val(h, c.radio_min_patches);
+    mix_val(h, c.radio_max_patches);
+    mix_val(h, c.radio_max_len);
+    mix_val(h, c.radio_prefix);
+    mix_val(h, c.max_pixels_tolerance);
+    mix_val(h, c.max_segment_patches);
+    mix_val(h, c.base_size);
+    mix_val(h, c.image_size);
+    mix_val(h, c.downsample);
+    mix_val(h, c.crop_mode);
+    mix_val(h, c.pixtral_longest_edge);
+    mix_val(h, c.pixtral_mistral_common);
+    mix_val(h, c.max_patches);
+    mix_val(h, c.max_source_pixels);
+    mix_val(h, m.kind);
+    mix_val(h, m.base_size);
+    mix_val(h, m.image_size);
+    mix_val(h, m.several);
+    return h;
+}
 struct DecodeCacheKey {
     uint64_t h0 = 0, h1 = 0;
+    uint64_t cfg_hash = 0;
     size_t raw_size = 0;
     int64_t max_pixels = 0;
     int32_t image_tokens = 0;
@@ -3224,15 +3321,16 @@ struct DecodeCacheKey {
     int family = 0;
     bool pixtral_mc = false;
     bool operator==(const DecodeCacheKey& o) const {
-        return h0 == o.h0 && h1 == o.h1 && raw_size == o.raw_size &&
-               max_pixels == o.max_pixels && image_tokens == o.image_tokens &&
-               mode_kind == o.mode_kind && family == o.family && pixtral_mc == o.pixtral_mc;
+        return h0 == o.h0 && h1 == o.h1 && cfg_hash == o.cfg_hash &&
+               raw_size == o.raw_size && max_pixels == o.max_pixels &&
+               image_tokens == o.image_tokens && mode_kind == o.mode_kind &&
+               family == o.family && pixtral_mc == o.pixtral_mc;
     }
 };
 struct DecodeCacheEntry {
     DecodeCacheKey key;
     std::vector<uint8_t> raw;
-    Item item;
+    std::shared_ptr<Item> item;
     size_t bytes = 0;
 };
 struct DecodeCache {
@@ -3266,13 +3364,7 @@ struct DecodeCache {
         for (auto it = lru.begin(); it != lru.end(); ++it) {
             if (it->key == k && it->raw.size() == n && std::memcmp(it->raw.data(), raw, n) == 0) {
                 lru.splice(lru.begin(), lru, it);
-                auto copy = std::make_shared<Item>(it->item);
-                copy->encoded = false;
-                copy->queued = false;
-                copy->prefix_covered = false;
-                copy->seg_done = 0;
-                copy->cancelled.store(false, std::memory_order_relaxed);
-                return copy;
+                return clone_item_data(*it->item);
             }
         }
         return nullptr;
@@ -3299,7 +3391,7 @@ struct DecodeCache {
         DecodeCacheEntry e;
         e.key = k;
         e.raw.assign(raw, raw + n);
-        e.item = item;
+        e.item = clone_item_data(item);
         e.bytes = charge;
         used += charge;
         lru.push_front(std::move(e));
@@ -3342,6 +3434,7 @@ int Processor::image(const uint8_t* bytes, size_t n, int32_t image_tokens,
     DecodeCacheKey dkey{};
     if (use_cache) {
         DecodeCache::hash_raw(bytes, n, &dkey.h0, &dkey.h1);
+        dkey.cfg_hash = hash_decode_cfg(cfg_, mode);
         dkey.raw_size = n;
         dkey.max_pixels = max_pixels;
         dkey.image_tokens = image_tokens;
