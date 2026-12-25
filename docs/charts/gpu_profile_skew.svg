@@ -1,50 +1,90 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 420" width="980" height="420" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
-  <rect width="980" height="420" rx="12" fill="#0d1117"/>
-  <rect x="16" y="16" width="948" height="388" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
-  <text x="42" y="54" fill="#e6edf3" font-size="22" font-weight="700">Dual-Rank GPU Profile &amp; CPU-TAIL Balance: Pass 1 vs Pass 3 (v1.0.0)</text>
-  <text x="42" y="78" fill="#8b949e" font-size="13">Fixing kCtMaxPools=4 Rank-0 truncation collapsed ar_gather stall from 58.0% to 7.2% (0.67% cross-rank skew)</text>
-  <text x="42" y="146" fill="#e6edf3" font-size="13" font-weight="700">Pass 1 (Rank 0, broken)</text>
-  <text x="42" y="163" fill="#8b949e" font-size="11">kCtMaxPools=4 truncated Rank 0</text>
-  <rect x="270.0" y="132" width="376.0" height="38" rx="4" fill="#f85149" opacity="0.93"/>
-  <text x="458.5" y="155" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">58.0%</text>
-  <rect x="647.0" y="132" width="272.0" height="38" rx="4" fill="#484f58" opacity="0.93"/>
-  <text x="783.5" y="155" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">42.0%</text>
-  <text x="42" y="224" fill="#e6edf3" font-size="13" font-weight="700">Pass 3 Rank 0 (12,515.3 ms)</text>
-  <text x="42" y="241" fill="#8b949e" font-size="11">CPU-TAIL: 1,062.0 us/layer (8 ext)</text>
-  <rect x="270.0" y="210" width="225.6" height="38" rx="4" fill="#58a6ff" opacity="0.93"/>
-  <text x="383.3" y="233" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">34.9%</text>
-  <rect x="496.6" y="210" width="203.0" height="38" rx="4" fill="#39c5cf" opacity="0.93"/>
-  <text x="598.6" y="233" fill="#0d1117" font-size="11.5" font-weight="700" text-anchor="middle">31.4%</text>
-  <rect x="700.6" y="210" width="45.9" height="38" rx="4" fill="#d29922" opacity="0.93"/>
-  <rect x="747.6" y="210" width="42.0" height="38" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <rect x="790.6" y="210" width="30.9" height="38" rx="4" fill="#3fb950" opacity="0.93"/>
-  <rect x="822.4" y="210" width="96.6" height="38" rx="4" fill="#484f58" opacity="0.93"/>
-  <text x="871.2" y="233" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">15.0%</text>
-  <text x="42" y="302" fill="#e6edf3" font-size="13" font-weight="700">Pass 3 Rank 1 (12,600.1 ms)</text>
-  <text x="42" y="319" fill="#8b949e" font-size="11">CPU-TAIL: 1,061.9 us/layer (2 ext)</text>
-  <rect x="270.0" y="288" width="223.8" height="38" rx="4" fill="#58a6ff" opacity="0.93"/>
-  <text x="382.4" y="311" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">34.6%</text>
-  <rect x="494.8" y="288" width="201.5" height="38" rx="4" fill="#39c5cf" opacity="0.93"/>
-  <text x="596.0" y="311" fill="#0d1117" font-size="11.5" font-weight="700" text-anchor="middle">31.2%</text>
-  <rect x="697.3" y="288" width="45.7" height="38" rx="4" fill="#d29922" opacity="0.93"/>
-  <rect x="744.0" y="288" width="46.4" height="38" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <rect x="791.4" y="288" width="30.6" height="38" rx="4" fill="#3fb950" opacity="0.93"/>
-  <rect x="823.0" y="288" width="96.0" height="38" rx="4" fill="#484f58" opacity="0.93"/>
-  <text x="871.5" y="311" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">14.9%</text>
-  <rect x="42" y="358" width="11" height="11" rx="2" fill="#58a6ff"/>
-  <text x="58" y="368" fill="#e6edf3" font-size="11.5">gemm_nt_q</text>
-  <rect x="247" y="358" width="11" height="11" rx="2" fill="#39c5cf"/>
-  <text x="263" y="368" fill="#e6edf3" font-size="11.5">moe_gemm_q + relu2_fp8</text>
-  <rect x="452" y="358" width="11" height="11" rx="2" fill="#d29922"/>
-  <text x="468" y="368" fill="#e6edf3" font-size="11.5">ar_gather_rmsnorm</text>
-  <rect x="657" y="358" width="11" height="11" rx="2" fill="#bc8cff"/>
-  <text x="673" y="368" fill="#e6edf3" font-size="11.5">ar_wres_write_read</text>
-  <rect x="42" y="380" width="11" height="11" rx="2" fill="#3fb950"/>
-  <text x="58" y="390" fill="#e6edf3" font-size="11.5">logits_gemm</text>
-  <rect x="202" y="380" width="11" height="11" rx="2" fill="#f85149"/>
-  <text x="218" y="390" fill="#e6edf3" font-size="11.5">ar_gather stall (P1)</text>
-  <rect x="362" y="380" width="11" height="11" rx="2" fill="#484f58"/>
-  <text x="378" y="390" fill="#e6edf3" font-size="11.5">other ops</text>
-  <rect x="740" y="362" width="180" height="32" rx="6" fill="#172b20" stroke="#3fb950" stroke-width="1"/>
-  <text x="830" y="382" fill="#3fb950" font-size="12.5" font-weight="700" text-anchor="middle">Rank Skew: 0.67%</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" width="1000" height="560" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <rect width="1000" height="560" rx="12" fill="#0d1117"/>
+  <rect x="16" y="16" width="968" height="528" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="42" y="54" fill="#e6edf3" font-size="21" font-weight="700">Dual-Rank GPU Profile Balance &amp; Per-Step Wall Time (Pass 1 -&gt; v2.1.0)</text>
+  <text x="42" y="77" fill="#8b949e" font-size="12.5">Top: kCtMaxPools=16 collapsed ar_gather stall 58% -&gt; 7.2% (0.67% skew) | Bottom: v2.1.0 step time -14.1% ↓</text>
+  <text x="42" y="127" fill="#e6edf3" font-size="12.5" font-weight="700">Pass 1 (Rank 0, broken)</text>
+  <text x="42" y="142" fill="#8b949e" font-size="10.5">kCtMaxPools=4 truncated Rank 0</text>
+  <rect x="278.0" y="114" width="386.4" height="32" rx="4" fill="#f85149" opacity="0.93"/>
+  <text x="471.7" y="134" fill="#e6edf3" font-size="11" font-weight="700" text-anchor="middle">58.0%</text>
+  <rect x="665.4" y="114" width="279.6" height="32" rx="4" fill="#484f58" opacity="0.93"/>
+  <text x="805.7" y="134" fill="#e6edf3" font-size="11" font-weight="700" text-anchor="middle">42.0%</text>
+  <text x="42" y="185" fill="#e6edf3" font-size="12.5" font-weight="700">v1.0.0 Rank 0 (12,515 ms)</text>
+  <text x="42" y="200" fill="#8b949e" font-size="10.5">CPU-TAIL: 1,062.0 us/L (8 ext)</text>
+  <rect x="278.0" y="172" width="231.9" height="32" rx="4" fill="#58a6ff" opacity="0.93"/>
+  <text x="394.4" y="192" fill="#e6edf3" font-size="11" font-weight="700" text-anchor="middle">34.9%</text>
+  <rect x="510.9" y="172" width="208.7" height="32" rx="4" fill="#39c5cf" opacity="0.93"/>
+  <text x="615.7" y="192" fill="#0d1117" font-size="11" font-weight="700" text-anchor="middle">31.4%</text>
+  <rect x="720.5" y="172" width="47.2" height="32" rx="4" fill="#d29922" opacity="0.93"/>
+  <text x="744.7" y="192" fill="#0d1117" font-size="11" font-weight="700" text-anchor="middle">7.2%</text>
+  <rect x="768.8" y="172" width="43.2" height="32" rx="4" fill="#bc8cff" opacity="0.93"/>
+  <text x="790.9" y="192" fill="#e6edf3" font-size="11" font-weight="700" text-anchor="middle">6.6%</text>
+  <rect x="813.0" y="172" width="31.7" height="32" rx="4" fill="#3fb950" opacity="0.93"/>
+  <rect x="845.7" y="172" width="99.3" height="32" rx="4" fill="#484f58" opacity="0.93"/>
+  <text x="895.9" y="192" fill="#e6edf3" font-size="11" font-weight="700" text-anchor="middle">15.0%</text>
+  <text x="42" y="243" fill="#e6edf3" font-size="12.5" font-weight="700">v1.0.0 Rank 1 (12,600 ms)</text>
+  <text x="42" y="258" fill="#8b949e" font-size="10.5">CPU-TAIL: 1,061.9 us/L (2 ext)</text>
+  <rect x="278.0" y="230" width="230.0" height="32" rx="4" fill="#58a6ff" opacity="0.93"/>
+  <text x="393.5" y="250" fill="#e6edf3" font-size="11" font-weight="700" text-anchor="middle">34.6%</text>
+  <rect x="509.0" y="230" width="207.1" height="32" rx="4" fill="#39c5cf" opacity="0.93"/>
+  <text x="613.1" y="250" fill="#0d1117" font-size="11" font-weight="700" text-anchor="middle">31.2%</text>
+  <rect x="717.1" y="230" width="47.0" height="32" rx="4" fill="#d29922" opacity="0.93"/>
+  <text x="741.1" y="250" fill="#0d1117" font-size="11" font-weight="700" text-anchor="middle">7.2%</text>
+  <rect x="765.1" y="230" width="47.8" height="32" rx="4" fill="#bc8cff" opacity="0.93"/>
+  <text x="789.5" y="250" fill="#e6edf3" font-size="11" font-weight="700" text-anchor="middle">7.3%</text>
+  <rect x="813.9" y="230" width="31.5" height="32" rx="4" fill="#3fb950" opacity="0.93"/>
+  <rect x="846.3" y="230" width="98.7" height="32" rx="4" fill="#484f58" opacity="0.93"/>
+  <text x="896.2" y="250" fill="#e6edf3" font-size="11" font-weight="700" text-anchor="middle">14.9%</text>
+  <rect x="42" y="274" width="10" height="10" rx="2" fill="#58a6ff"/>
+  <text x="56" y="283" fill="#8b949e" font-size="10.2">gemm_nt_q</text>
+  <rect x="136" y="274" width="10" height="10" rx="2" fill="#39c5cf"/>
+  <text x="150" y="283" fill="#8b949e" font-size="10.2">moe_gemm_q*</text>
+  <rect x="230" y="274" width="10" height="10" rx="2" fill="#d29922"/>
+  <text x="244" y="283" fill="#8b949e" font-size="10.2">ar_gather</text>
+  <rect x="324" y="274" width="10" height="10" rx="2" fill="#bc8cff"/>
+  <text x="338" y="283" fill="#8b949e" font-size="10.2">ar_wres</text>
+  <rect x="418" y="274" width="10" height="10" rx="2" fill="#3fb950"/>
+  <text x="432" y="283" fill="#8b949e" font-size="10.2">logits (4.9%)</text>
+  <rect x="526" y="274" width="10" height="10" rx="2" fill="#f85149"/>
+  <text x="540" y="283" fill="#8b949e" font-size="10.2">ar_gather stall (P1)</text>
+  <rect x="646" y="274" width="10" height="10" rx="2" fill="#484f58"/>
+  <text x="660" y="283" fill="#8b949e" font-size="10.2">other</text>
+  <line x1="42" y1="296" x2="948" y2="296" stroke="#30363d" stroke-width="1"/>
+  <text x="42" y="320" fill="#e6edf3" font-size="14" font-weight="700">profile-ops Step Wall Time (Rank 0, 36 Routed Layers, ms/step — lower ↓)</text>
+  <text x="42" y="350" fill="#e6edf3" font-size="12" font-weight="700">v1.1.0 (s2049)</text>
+  <text x="42" y="364" fill="#8b949e" font-size="10">ar_gather 2.02 ms | prof 43.0 tok/s</text>
+  <rect x="278" y="340" width="151.1" height="26" rx="4" fill="#58a6ff"/>
+  <text x="353.6" y="357" fill="#0d1117" font-size="10.5" font-weight="700" text-anchor="middle">37.1</text>
+  <rect x="431.1" y="340" width="329.0" height="26" rx="4" fill="#d29922"/>
+  <text x="595.6" y="357" fill="#0d1117" font-size="10.5" font-weight="700" text-anchor="middle">80.8</text>
+  <text x="768.1" y="357" fill="#e6edf3" font-size="11.5" font-weight="700">117.92 ms</text>
+  <text x="42" y="394" fill="#e6edf3" font-size="12" font-weight="700">v2.0.0 (32K)</text>
+  <text x="42" y="408" fill="#8b949e" font-size="10">ar_gather 3.27 ms | prof 40.5 tok/s</text>
+  <rect x="278" y="384" width="160.1" height="26" rx="4" fill="#58a6ff"/>
+  <text x="358.0" y="401" fill="#0d1117" font-size="10.5" font-weight="700" text-anchor="middle">39.3</text>
+  <rect x="440.1" y="384" width="343.4" height="26" rx="4" fill="#d29922"/>
+  <text x="611.7" y="401" fill="#0d1117" font-size="10.5" font-weight="700" text-anchor="middle">84.3</text>
+  <text x="791.4" y="401" fill="#e6edf3" font-size="11.5" font-weight="700">123.65 ms</text>
+  <text x="42" y="438" fill="#e6edf3" font-size="12" font-weight="700">v2.1.0-p1 (32K)</text>
+  <text x="42" y="452" fill="#8b949e" font-size="10">ar_gather 2.41 ms | prof 39.4 tok/s</text>
+  <rect x="278" y="428" width="150.9" height="26" rx="4" fill="#58a6ff"/>
+  <text x="353.4" y="445" fill="#0d1117" font-size="10.5" font-weight="700" text-anchor="middle">37.1</text>
+  <rect x="430.9" y="428" width="344.5" height="26" rx="4" fill="#d29922"/>
+  <text x="603.1" y="445" fill="#0d1117" font-size="10.5" font-weight="700" text-anchor="middle">84.6</text>
+  <text x="783.4" y="445" fill="#e6edf3" font-size="11.5" font-weight="700">121.67 ms</text>
+  <rect x="30" y="466" width="940" height="38" rx="6" fill="#172b20" stroke="#3fb950" stroke-width="1.1"/>
+  <text x="42" y="482" fill="#3fb950" font-size="12" font-weight="700">v2.1.0 (p2_share1) ★</text>
+  <text x="42" y="496" fill="#8b949e" font-size="10">ar_gather 1.78 ms (-45.6%) | prof 45.0</text>
+  <rect x="278" y="472" width="188.2" height="26" rx="4" fill="#58a6ff"/>
+  <text x="372.1" y="489" fill="#0d1117" font-size="10.5" font-weight="700" text-anchor="middle">46.2</text>
+  <rect x="468.2" y="472" width="244.3" height="26" rx="4" fill="#39c5cf"/>
+  <text x="590.3" y="489" fill="#0d1117" font-size="10.5" font-weight="700" text-anchor="middle">60.0</text>
+  <text x="720.4" y="489" fill="#3fb950" font-size="11.5" font-weight="700">106.21 ms</text>
+  <rect x="42" y="520" width="11" height="11" rx="2" fill="#58a6ff"/>
+  <text x="58" y="530" fill="#e6edf3" font-size="11">GPU Compute (gemm_nt_q / moe*)</text>
+  <rect x="275" y="520" width="11" height="11" rx="2" fill="#d29922"/>
+  <text x="291" y="530" fill="#e6edf3" font-size="11">Host / CPU-TAIL / AR Wait (v1.1–v2.1-p1)</text>
+  <rect x="545" y="520" width="11" height="11" rx="2" fill="#39c5cf"/>
+  <text x="561" y="530" fill="#e6edf3" font-size="11">Wait (v2.1.0, -28.9%)</text>
+  <text x="948" y="530" fill="#3fb950" font-size="11" font-weight="700" text-anchor="end">Rank Skew: 0.67% | Step: -14.1%</text>
 </svg>

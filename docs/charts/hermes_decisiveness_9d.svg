@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 460" width="1000" height="460" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <rect width="1000" height="460" rx="12" fill="#0d1117"/>
+  <rect x="16" y="16" width="968" height="428" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="42" y="54" fill="#e6edf3" font-size="21" font-weight="700">9D Hermes Parameter Decisiveness Probe (temp=1.0, top_p=1.0, min_p=0.005)</text>
+  <text x="42" y="77" fill="#8b949e" font-size="12.5">Switching reasoning_effort high -&gt; low and thinking_token_budget 4096 -&gt; 2048 cuts chatter &amp; boosts accuracy</text>
+  <text x="276.5" y="112" fill="#e6edf3" font-size="13.5" font-weight="700" text-anchor="middle">Reasoning Chars (K, lower ↓) &amp; Hesitations</text>
+  <line x1="84" y1="356.0" x2="469" y2="356.0" stroke="#30363d" stroke-width="1"/>
+  <text x="74" y="360.0" fill="#8b949e" font-size="11" text-anchor="end">0K</text>
+  <line x1="84" y1="304.6" x2="469" y2="304.6" stroke="#30363d" stroke-width="1"/>
+  <text x="74" y="308.6" fill="#8b949e" font-size="11" text-anchor="end">5K</text>
+  <line x1="84" y1="253.3" x2="469" y2="253.3" stroke="#30363d" stroke-width="1"/>
+  <text x="74" y="257.3" fill="#8b949e" font-size="11" text-anchor="end">10K</text>
+  <line x1="84" y1="201.9" x2="469" y2="201.9" stroke="#30363d" stroke-width="1"/>
+  <text x="74" y="205.9" fill="#8b949e" font-size="11" text-anchor="end">15K</text>
+  <line x1="84" y1="150.5" x2="469" y2="150.5" stroke="#30363d" stroke-width="1"/>
+  <text x="74" y="154.5" fill="#8b949e" font-size="11" text-anchor="end">20K</text>
+  <rect x="109.1" y="163.0" width="46" height="193.0" rx="5" fill="#f85149" opacity="0.93"/>
+  <text x="132.1" y="157.0" fill="#e6edf3" font-size="11" font-weight="700" text-anchor="middle">18.8K</text>
+  <text x="132.1" y="376" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">high</text>
+  <text x="132.1" y="390" fill="#8b949e" font-size="10" text-anchor="middle">b4096 pp0</text>
+  <text x="132.1" y="405" fill="#d29922" font-size="10" font-weight="600" text-anchor="middle">31 hesit.</text>
+  <rect x="205.4" y="199.2" width="46" height="156.8" rx="5" fill="#58a6ff" opacity="0.93"/>
+  <text x="228.4" y="193.2" fill="#e6edf3" font-size="11" font-weight="700" text-anchor="middle">15.3K</text>
+  <text x="228.4" y="376" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">high</text>
+  <text x="228.4" y="390" fill="#8b949e" font-size="10" text-anchor="middle">b2048 pp0</text>
+  <text x="228.4" y="405" fill="#d29922" font-size="10" font-weight="600" text-anchor="middle">24 hesit.</text>
+  <rect x="301.6" y="179.3" width="46" height="176.7" rx="5" fill="#d29922" opacity="0.93"/>
+  <text x="324.6" y="173.3" fill="#e6edf3" font-size="11" font-weight="700" text-anchor="middle">17.2K</text>
+  <text x="324.6" y="376" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">high</text>
+  <text x="324.6" y="390" fill="#8b949e" font-size="10" text-anchor="middle">b2048 pp0.1</text>
+  <text x="324.6" y="405" fill="#d29922" font-size="10" font-weight="600" text-anchor="middle">26 hesit.</text>
+  <rect x="397.9" y="282.4" width="46" height="73.6" rx="5" fill="#3fb950" opacity="0.93"/>
+  <text x="420.9" y="276.4" fill="#e6edf3" font-size="11" font-weight="700" text-anchor="middle">7.2K</text>
+  <text x="420.9" y="376" fill="#3fb950" font-size="11.5" font-weight="700" text-anchor="middle">low ★</text>
+  <text x="420.9" y="390" fill="#8b949e" font-size="10" text-anchor="middle">b2048 pp0</text>
+  <text x="420.9" y="405" fill="#3fb950" font-size="10" font-weight="600" text-anchor="middle">9 hesit.</text>
+  <text x="276.5" y="422" fill="#3fb950" font-size="11.5" font-weight="700" text-anchor="middle">Reasoning -61.8% | Hesitations -71.0%</text>
+  <text x="754.5" y="112" fill="#e6edf3" font-size="13.5" font-weight="700" text-anchor="middle">Total Probe Latency (s, lower ↓) &amp; Quality</text>
+  <line x1="562" y1="356.0" x2="947" y2="356.0" stroke="#30363d" stroke-width="1"/>
+  <text x="552" y="360.0" fill="#8b949e" font-size="11" text-anchor="end">0s</text>
+  <line x1="562" y1="303.8" x2="947" y2="303.8" stroke="#30363d" stroke-width="1"/>
+  <text x="552" y="307.8" fill="#8b949e" font-size="11" text-anchor="end">30s</text>
+  <line x1="562" y1="251.7" x2="947" y2="251.7" stroke="#30363d" stroke-width="1"/>
+  <text x="552" y="255.7" fill="#8b949e" font-size="11" text-anchor="end">60s</text>
+  <line x1="562" y1="199.5" x2="947" y2="199.5" stroke="#30363d" stroke-width="1"/>
+  <text x="552" y="203.5" fill="#8b949e" font-size="11" text-anchor="end">90s</text>
+  <line x1="562" y1="147.4" x2="947" y2="147.4" stroke="#30363d" stroke-width="1"/>
+  <text x="552" y="151.4" fill="#8b949e" font-size="11" text-anchor="end">120s</text>
+  <rect x="587.1" y="166.3" width="46" height="189.7" rx="5" fill="#f85149" opacity="0.93"/>
+  <text x="610.1" y="160.3" fill="#e6edf3" font-size="11" font-weight="700" text-anchor="middle">109.1s</text>
+  <text x="610.1" y="376" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">high</text>
+  <text x="610.1" y="390" fill="#8b949e" font-size="10" text-anchor="middle">b4096 pp0</text>
+  <text x="610.1" y="405" fill="#f85149" font-size="10.5" font-weight="700" text-anchor="middle">3/4 ok</text>
+  <rect x="683.4" y="189.8" width="46" height="166.2" rx="5" fill="#58a6ff" opacity="0.93"/>
+  <text x="706.4" y="183.8" fill="#e6edf3" font-size="11" font-weight="700" text-anchor="middle">95.6s</text>
+  <text x="706.4" y="376" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">high</text>
+  <text x="706.4" y="390" fill="#8b949e" font-size="10" text-anchor="middle">b2048 pp0</text>
+  <text x="706.4" y="405" fill="#3fb950" font-size="10.5" font-weight="700" text-anchor="middle">4/4 ok</text>
+  <rect x="779.6" y="171.9" width="46" height="184.1" rx="5" fill="#d29922" opacity="0.93"/>
+  <text x="802.6" y="165.9" fill="#e6edf3" font-size="11" font-weight="700" text-anchor="middle">105.9s</text>
+  <text x="802.6" y="376" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">high</text>
+  <text x="802.6" y="390" fill="#8b949e" font-size="10" text-anchor="middle">b2048 pp0.1</text>
+  <text x="802.6" y="405" fill="#3fb950" font-size="10.5" font-weight="700" text-anchor="middle">4/4 ok</text>
+  <rect x="875.9" y="266.1" width="46" height="89.9" rx="5" fill="#3fb950" opacity="0.93"/>
+  <text x="898.9" y="260.1" fill="#e6edf3" font-size="11" font-weight="700" text-anchor="middle">51.7s</text>
+  <text x="898.9" y="376" fill="#3fb950" font-size="11.5" font-weight="700" text-anchor="middle">low ★</text>
+  <text x="898.9" y="390" fill="#8b949e" font-size="10" text-anchor="middle">b2048 pp0</text>
+  <text x="898.9" y="405" fill="#3fb950" font-size="10.5" font-weight="700" text-anchor="middle">4/4 ok</text>
+  <text x="754.5" y="422" fill="#3fb950" font-size="11.5" font-weight="700" text-anchor="middle">2.11x faster (109.1s -&gt; 51.7s) | 3/4 -&gt; 4/4 quality</text>
+</svg>

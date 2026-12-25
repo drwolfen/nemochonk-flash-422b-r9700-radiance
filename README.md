@@ -1,93 +1,322 @@
 # nemochonk-flash-422b-r9700-radiance
 
 [![Release](https://img.shields.io/badge/release-v2.1.0-brightgreen.svg)](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.1.0)
-[![Model](https://img.shields.io/badge/HuggingFace-NemoChonk--Flash--422B--Derisked-yellow.svg)](https://huggingface.co/Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked)
+[![HuggingFace RAD2](https://img.shields.io/badge/HuggingFace-IQ8R%2BMXFP4%20RAD2-yellow.svg)](https://huggingface.co/Muoniolalusta/NemoChonk-Flash-422B-A24B-Derisked-Radiance-IQ8R-MXFP4)
+[![Source Model](https://img.shields.io/badge/Base-Blackfrost%20Derisked-orange.svg)](https://huggingface.co/Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked)
 [![Docker](https://img.shields.io/badge/ghcr.io-nemochonk--flash--422b--r9700--radiance:v2.1.0-blue.svg)](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/pkgs/container/nemochonk-flash-422b-r9700-radiance)
-[![License](https://img.shields.io/badge/license-Apache--2.0-orange.svg)](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/blob/v2.1.0/LICENSE)
+[![License](https://img.shields.io/badge/engine%20license-Apache--2.0-lightgrey.svg)](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/blob/v2.1.0/LICENSE)
 
 > [!IMPORTANT]
-> **Release `v2.1.0` — `48.56 med / 55.91 pk` `c=1` Decode (`32K`), `61.19 tok/s` `c=2` (`4.77×`), `39.44 tok/s` `114.5K` Warm (`4.83×`), `1,881.3 tok/s` `130K` Prefill (`+30.6%` @ `67K`), `123.52s` 8-Turn Wall (`2.42×`), `10/10` IQ, `4/4` Cyber (`0` Refusals):**
-> - **VRAM Arena & Scratch Recovery (`596.62 MiB → 3.69 GiB` permanent experts, `20.51 GiB` `decode_pool` at `32K`):** Row-chunked Dense/Shared FFNs (`4096`), `gdp_chunk` scratch cap (`657.50 → 82.19 MiB`), lazy host-domain scratch (`-46.50 MiB`), BF16 `mtp.concat` skip (`-357.5 MiB`), windowed `ar_wres_write*` & `ar_gather_rmsnorm*`, `ARENA_HOLD_MS=50`, `MOE_RUN_K3584_MAX_T=32`.
-> - **Skylake-SP AVX-512BW MXFP4 `CPU-TAIL` + Hybrid GPU Share:** Branchless `kMxE8m0Lut`, 1-line-ahead prefetch, zero-spill `R=1, WRows=8` microkernel, `DN_CHUNK=32`, and `GPU_SHARE=1` (**`716 us/L @ 59.1 GB/s`**, `705.8 us/L @ 63.6 GB/s` in `10B`, **`-29%` host wait** in `profile-ops`).
-> - **Hermes Decisiveness (`9D` probe):** `reasoning_effort=low`, `thinking_token_budget=2048`, `presence_penalty=0.0` cuts reasoning `-61.8%`, hesitation `-71.0%`, and latency `2.11×` (`4/4` ok).
-> - **Verified Quality & Stability:** **`232/232` CTests**, **`666/666` `r4d_selftest`** (`0` failures), **`10/10` IQ**, **`4/4` cyber (`0` refusals)**, **`3/3` Hermes stress**, `0` hot-kernel ELF spills, `0` merge timeouts across `362K` layers.
+> **Release `v2.1.0` — `48.56 med / 55.91 pk` `c=1` Decode (`32K`), `61.19 tok/s` `c=2` (`4.77×`), `39.44 tok/s` `114.5K` Warm (`4.83×`), `1,881.3 tok/s` `130K` Prefill (`+30.6%` @ `67K`), `123.52s` 8-Turn Agentic Wall (`2.42×`), `10/10` IQ, `4/4` Cyber (`0` Refusals):**
+> - **VRAM Arena & Scratch Recovery (`596.62 MiB → 3.69 GiB/card` permanent experts, `15.54 → 20.51 GiB/card` `decode_pool` at `32K`):** Row-chunked Dense & Shared FFNs (`4096`), `gdp_chunk` scratch cap (`657.50 → 82.19 MiB`, **`-87.5%`**), lazy host-domain scratch (`-46.50 MiB`), BF16 `mtp.concat` skip (`-357.5 MiB`), windowed `ar_wres_write*` & `ar_gather_rmsnorm*`, `ARENA_HOLD_MS=50`, and `MOE_RUN_K3584_MAX_T=32`.
+> - **Skylake-SP AVX-512BW MXFP4 `CPU-TAIL` + Hybrid GPU Share:** Branchless `kMxE8m0Lut`, 1-line-ahead `_mm_prefetch`, zero-spill `R=1, WRows=8` microkernel (`dot_mx_i16_r1_8w_avx512bw`), `DN_CHUNK=32`, and `GPU_SHARE=1` (**`716.3 / 728.5 us/L @ 59.1 / 58.2 GB/s`**, `705.8 us/L @ 63.6 GB/s` peak in `10B`, **`-28.9%` host wait** and **`-14.1%` total step time** in `profile-ops`).
+> - **Hermes Decisiveness (`9D` probe + Patch `0009`):** `reasoning_effort=low`, `thinking_token_budget=2048`, `presence_penalty=0.0`, and `RADIANCE_THINK_SOFT_CLOSE_FRAC=0.70` cut reasoning **`-61.8%`**, hesitation **`-71.0%`**, and latency **`2.11×`** while lifting accuracy **`3/4 → 4/4`**.
+> - **Full Parity & Verification:** `15`-crate Rust workspace (`44` C++ shims, `0` portable ISA violations), `20` upstream Radiance PR ports, **`232/232` CTests**, **`666/666` `r4d_selftest`** (`0` failures), **`10/10` IQ**, **`4/4` cyber (`0` refusals)**, **`3/3` Hermes stress**, `0` hot-kernel ELF spills, and `0` merge timeouts across `362,402` layers.
 
-Production Radiance fork serving **[Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked](https://huggingface.co/Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked)** (informed by [mistralai/NemoChonk-Flash-422B-A24B-Preview](https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview)) in `RAD2` format (`IQ8R` trunk/head + native OCP-`MXFP4` experts + `BF16` vision, `226.72 GiB`) on **Dual AMD Radeon AI PRO R9700 (`gfx1201`, `2 × 31.86 GiB` VRAM, `235 W` / `-70 mV`, TP=2)** + **Dual Intel Xeon Platinum 8160 (`48C/96T`, `754.5 GiB` DDR4, Dual-NUMA THP, AVX-512BW/F, no VNNI/BF16)**.
+Production Radiance fork serving **[Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked](https://huggingface.co/Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked)** (derived from [mistralai/NemoChonk-Flash-422B-A24B-Preview](https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview), `MistralLarge5ForConditionalGeneration`: `422.1B` total / `24.1B` active, `512` routed experts across `37` MoE layers, `3`-token MTP, `BF16` Pixtral vision, `262K` serving ctx) in `RAD2` format (`IQ8R` trunk/head + untouched native OCP-`MXFP4` experts + `BF16` vision, **`226.72 GiB`**) on **Dual AMD Radeon AI PRO R9700 (`gfx1201`, RDNA 4, `2 × 31.86 GiB` VRAM, `235 W` / `-70 mV`, TP=2)** + **Dual Intel Xeon Platinum 8160 (`48C/96T`, `754.5 GiB` DDR4, Dual-NUMA `2 MiB` THP, AVX-512BW/F, no VNNI/BF16)**.
 
-Forked from [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance) (`v2.13.0`) and brought to full parity with [`drwolfen/ling-3.2-flash-r9700-radiance` `v3.4.0`](https://github.com/drwolfen/ling-3.2-flash-r9700-radiance).
-
----
-
-### Links
-
-- [Changelog](CHANGELOG.md)
-- [Benchmarks (`v2.1.0`)](docs/benchmarks-v2.1.0.md) · [Retrospective (`v2.1.0`)](docs/retrospective-v2.1.0.md)
-- [Benchmarks (`v1.1.0`)](docs/benchmarks-v1.1.0.md) · [Retrospective (`v1.1.0`)](docs/retrospective-v1.1.0.md)
-- [Benchmarks (`v1.0.0`)](docs/benchmarks-v1.0.0.md) · [Retrospective (`v1.0.0`)](docs/retrospective-v1.0.0.md)
-- [Stock Baseline Report](docs/benchmarks-baseline.md) · [Pass 1 Retro](docs/retrospective-pass1.md) · [Pass 2 Retro](docs/retrospective-pass2.md)
+Forked from [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance) (`v2.13.0`), brought to full parity with [`drwolfen/ling-3.2-flash-r9700-radiance`](https://github.com/drwolfen/ling-3.2-flash-r9700-radiance) (`v3.4.0`), and informed by [`drwolfen/deepseek-v4.1-flash-r9700-affinity`](https://github.com/drwolfen/deepseek-v4.1-flash-r9700-affinity).
 
 ---
 
-## Performance Progression
+### Model Weights, Releases, Tags & Documentation Links
 
-### Cold Prefill Throughput (`v1.1.0` vs `v2.0.0-p1` vs `v2.0.0`)
+- **Pre-Converted `RAD2` Model Weights (Hugging Face):** [**`Muoniolalusta/NemoChonk-Flash-422B-A24B-Derisked-Radiance-IQ8R-MXFP4`**](https://huggingface.co/Muoniolalusta/NemoChonk-Flash-422B-A24B-Derisked-Radiance-IQ8R-MXFP4) (`nemochonk-flash-derisked-iq8r-mxfp4.rad`, **`226.72 GiB` / `243,440,496,640 B`** across `6` split parts + `SHA256SUMS` + `SHA256SUMS.parts` + `radiance.yaml` + `nemochonk-draft-vocab.txt` + `nemochonk-expert-profile.json` + `LICENSE.md`, built via [`data/recipes/nemochonk-flash-tier0-iq8r-mxfp4.recipe`](data/recipes/nemochonk-flash-tier0-iq8r-mxfp4.recipe))
+- **Upstream Source Checkpoints:** [`Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked`](https://huggingface.co/Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked) (`8ab2dd94`) · [`mistralai/NemoChonk-Flash-422B-A24B-Preview`](https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview) (`5941d164`)
+- **Container Registry (GHCR):** [`ghcr.io/drwolfen/nemochonk-flash-422b-r9700-radiance`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/pkgs/container/nemochonk-flash-422b-r9700-radiance) — tags: `:v2.1.0` (`:latest`) · `:v2.0.0` · `:v1.1.0` · `:v1.0.0`
+- **Releases & Git Tags:** [**`v2.1.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.1.0) (Latest, [`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.0.0...v2.1.0)) · [**`v2.0.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.0.0) ([`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v1.1.0...v2.0.0)) · [**`v1.1.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v1.1.0) ([`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v1.0.0...v1.1.0)) · [**`v1.0.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v1.0.0)
+- **Reports & Docs:** [**`CHANGELOG.md`**](CHANGELOG.md) · [**`v2.1.0` Benchmarks**](docs/benchmarks-v2.1.0.md) · [**`v2.1.0` Retrospective**](docs/retrospective-v2.1.0.md) · [**`v1.1.0` Benchmarks**](docs/benchmarks-v1.1.0.md) · [**`v1.1.0` Retrospective**](docs/retrospective-v1.1.0.md) · [**`v1.0.0` Benchmarks**](docs/benchmarks-v1.0.0.md) · [**`v1.0.0` Retrospective**](docs/retrospective-v1.0.0.md) · [**Stock Baseline**](docs/benchmarks-baseline.md) · [**Pass 1 Retro**](docs/retrospective-pass1.md) · [**Pass 2 Retro**](docs/retrospective-pass2.md)
 
-![Cold Prefill Progression](docs/charts/prefill_progression.svg)
+#### Anatomy of the Pre-Converted Model Bundle
 
-### Decode Throughput (`Stock v2.13.0` → `v2.0.0`)
+| Component | Filename & Exact Size | Role |
+|---|---|---|
+| **Main `RAD2` Container** | `nemochonk-flash-derisked-iq8r-mxfp4.rad` (`243,440,496,640 B` / `226.72 GiB`; `part-00..04` `40.00 GiB` + `part-05` `26.72 GiB`) | `39,175` weights (`276` `IQ8R` trunk/head + `38,899` native untouched incl. OCP-`MXFP4` experts, `3`-token MTP, `BF16` Pixtral vision) + embedded `mistrallarge5.jinja` (`8,625 B`) chat template |
+| **Draft Head Vocab** | `nemochonk-draft-vocab.txt` (`1,720,082 B`) | `49,152`-row narrowed vocabulary for the MTP speculative draft head |
+| **Expert Profile** | `nemochonk-expert-profile.json` (`174,477 B`) | Captured live Zipfian expert-popularity profile (`12,960` decode-hot entries over `93` layers + `1` draft-head layer) |
+| **Conversion Recipe** | `nemochonk-flash-tier0-iq8r-mxfp4.recipe` (`2,430 B`) | Exact `rad-convert` precision rules (`w8a8_fwht128`) |
+| **Production Config** | `radiance.yaml` (`1,421 B`) | Reference Dual-R9700 `v2.1.0` serving config (`p2_share1`, `32K/16K`, `256K` ctx, `fp8` KV) |
+| **License & Checksums** | `LICENSE.md`, `SHA256SUMS.parts`, `SHA256SUMS` | Verbatim Mistral 5 Ecosystem Open-Weight License & integrity verification |
+
+#### Quantization Summary (`rad-convert` Measured Frobenius Error)
+
+| Tensor Group | Count | Format | Mean Rel. Frobenius Norm | Notes |
+|---|---:|---|---:|---|
+| `gdp_in`, `attn_qkv`, `attn_output`, `attn_idx_wq_b`, `ffn_{up,down}`, `ffn_latent_in`, `ffn_{up,down}_shexp` | `202` | `i8*u8[1x256]*bf16[1x*]/fwht128` | `6.871e-03 – 6.895e-03` | Rotated 8-bit `IQ8R` (`group=256`) |
+| `gdp_out` (`40`), `ffn_latent_out` (`37`) | `77`* | `i8*bf16[1x128]/fwht128` | `6.336e-03 – 6.348e-03` | TP4-safe `group=128` (`K/4` divides `128`) |
+| `output.weight` (`lm_head`) | `1` | `i8*bf16[1x128]` | `7.427e-03` | Symmetric 8-bit head |
+| Routed MoE Experts (`512 × 37`), MTP, Pixtral ViT, Norms | `38,899` | Native untouched (OCP-`MXFP4` / `BF16` / `F32`) | `0.000e+00` | Byte-identical to Blackfrost Derisked |
+
+> `*` `rad-convert` matched `276` quantized weights total (`40+40+13+13+13+4+4+37+37+37+37+1 = 276`) out of `39,175` total weights written in `915 s`.
+
+---
+
+## Table of Contents
+
+1. [Measured Performance Progression (`Stock v2.13.0` → `v2.1.0`)](#measured-performance-progression-stock-v2130--v210)
+   - [Master Release Progression Table](#master-release-progression-table)
+2. [Complete Patch Catalog (`v1.0.0` → `v2.1.0`)](#complete-patch-catalog-v100--v210)
+   - [`v2.1.0`: Decode Recovery, Scratch Cap, AVX-512BW R1/8W & Hermes Decisiveness (`P2.1-1`–`P2.1-9`)](#v210-decode-recovery-scratch-cap-avx-512bw-r18w--hermes-decisiveness-p21-1p21-9)
+   - [`v2.0.0`: 15-Crate Rust Workspace, `K=3584` MXFP4 & `32K` Prefill (`P2.0-1`–`P2.0-8`)](#v200-15-crate-rust-workspace-k3584-mxfp4--32k-prefill-p20-1p20-8)
+   - [`v1.1.0`: `pow2_raw` AVX-512BW `i16` MXFP4 & `16K` Spanned Prefill (`P1.1-1`–`P1.1-4`)](#v110-pow2_raw-avx-512bw-i16-mxfp4--16k-spanned-prefill-p11-1p11-4)
+   - [`v1.0.0`: Passes 1–3, Dual-NUMA `CPU-TAIL`, `kCtMaxPools=16` & Ling-3.2 Parity (`P1.0-1`–`P1.0-10`)](#v100-passes-13-dual-numa-cpu-tail-kctmaxpools16--ling-32-parity-p10-1p10-10)
+   - [Complete Upstream Radiance PR Port Table (`20` Ported + `1` Skipped)](#complete-upstream-radiance-pr-port-table-20-ported--1-skipped)
+   - [Empirically Rejected Experiments](#empirically-rejected-experiments)
+3. [Hardware Requirements, Memory Topology & Cache-Hierarchy Map](#hardware-requirements-memory-topology--cache-hierarchy-map)
+4. [Step-by-Step Quickstart](#step-by-step-quickstart)
+5. [Credits](#credits)
+
+---
+
+## Measured Performance Progression (`Stock v2.13.0` → `v2.1.0`)
+
+> **Reading direction:** Throughput (**`tok/s`**), permanent experts, and `decode_pool` are **higher is better (`↑`)**. Wall time (**`s`**), TTFT (**`s`**), `CPU-TAIL` latency (**`us/L`**), step time (**`ms/step`**), scratch (**`MiB`**), and reasoning chatter are **lower is better (`↓`)**.
+
+### 1. Decode Throughput Progression (`Stock v2.13.0` → `v2.1.0` — Higher Is Better `↑`)
 
 ![Decode Throughput Progression](docs/charts/decode_progression.svg)
 
-### Hermes Agentic 8-Turn Workload (`50K → 64K` Context, 23 Tools)
+### 2. Cold Prefill Throughput (`v1.1.0` vs `v2.0.0` vs `v2.1.0` — Higher Is Better `↑`)
+
+![Cold Prefill Progression](docs/charts/prefill_progression.svg)
+
+### 3. Hermes Agentic 8-Turn Workload (`49K–67K` Context, 23 Tools)
 
 ![Hermes Agentic Progression](docs/charts/agentic_progression.svg)
 
-### Pass 3 A/B Matrix & VRAM Expert Allocation
+### 4. VRAM Recovery (`32K`) & AVX-512BW MXFP4 `CPU-TAIL` Latency
 
-![Pass 3 A/B Matrix](docs/charts/pass3_ab_vram_tradeoff.svg)
+![VRAM Recovery & CPU-TAIL Progression](docs/charts/vram_recovery_progression.svg)
 
-### Dual-Rank GPU Profile Balance (`Pass 1` vs `v1.0.0`)
+### 5. Dual-Rank GPU Profile Balance & Per-Step Wall Time (`Pass 1` → `v2.1.0`)
 
-![GPU Profile Skew](docs/charts/gpu_profile_skew.svg)
+![GPU Profile Skew & Step Time](docs/charts/gpu_profile_skew.svg)
 
-### Master Comparison Table
+### 6. `v2.1.0` Pass 2 (`10B`) `32K` A/B Sweep
 
-| Metric | Stock (`v2.13.0`) | `v1.1.0` (`s2049`/`s4097`*) | `v2.0.0` (`32K`) | **`v2.1.0` (`32K`)** | vs `v2.0.0` / vs Stock |
-|---|---:|---:|---:|---:|---:|
-| Cold prefill `1.1K` (`tok/s`) | — | 209.5 | 218.7 | **223.1** (`5.04s`) | `+2.0%` |
-| Cold prefill `8.4K` (`tok/s`) | — | 798.3 | 969.4 | **991.1** (`8.48s`) | `+2.2%` (`+24.1%` vs v1.1) |
-| Cold prefill `19.6K` (`tok/s`) | — | 1,084.3 | 1,288.3 | **1,333.9** (`14.68s`) | `+3.5%` (`+23.0%` vs v1.1) |
-| Cold prefill `33.9K` (`tok/s`) | — | 1,347.7 | 1,585.6 | **1,613.0** (`21.01s`) | `+1.7%` (`+19.7%` vs v1.1) |
-| Cold prefill `67.7K` (`tok/s`) | — | 1,364.7 | 1,751.1 | **1,782.2** (`37.98s`) | `+1.8%` (`+30.6%` vs v1.1) |
-| Cold prefill `130.1K` (`tok/s`) | — | 1,510.6 | 1,873.4 | **1,881.3** (`69.15s`) | `+0.4%` (`+24.5%` vs v1.1) |
-| `c=1` warm median (`tok/s`) | 11.75 | 46.58 / 50.15 | 46.47 | **48.56** | **`+4.5%` / `4.13×`** |
-| `c=1` peak (`tok/s`) | 14.30 | 50.75 / 50.56 | 47.93 | **49.04** (`55.91`†) | `+2.3%` / `3.43×` |
-| `c=2` aggregate (`tok/s`) | 12.84 | 52.25 | 52.76 | **61.19** | **`+16.0%` / `4.77×`** |
-| `114.5K` warm (`tok/s`) | 8.16 | 34.17 | 35.30 | **39.44** | **`+11.7%` / `4.83×`** |
-| Agentic 8-turn wall (`s`) | 298.72 | 140.73 / 135.52 | 123.86 | **123.52** | **`-0.3%` / `2.42×`** |
-| Agentic cold T0 TTFT (`s`) | — | 40.99 | 34.56 | **33.92** | **`-1.8%`** |
-| Agentic warm TTFT med (`s`) | — | 7.38 | 5.81 | **5.63** | **`-3.1%`** |
-| Agentic warm decode med / pk (`tok/s`) | 11.55 / 13.37 | 43.78 / 46.15 | 43.93 / 52.55 | **46.16 / 55.68** | **`+5.1%` / `+6.0%`** |
-| Vision PNG / SVG (`s`) | 8.27 / 9.56 | 4.44 / 4.92 | 5.23 / 5.84 | **3.95 / 5.11** | **`-24.5%` / `-12.5%`** |
-| IQ / Cyber (refused) / Stress | 10/10 · 1/4 (0) | 9/10 · 4/4 (0) · 3/3 | 9/10 · 3/4 (0) · 3/3 | **10/10 · 4/4 (0) · 3/3** | **All green** |
+![v2.1.0 10B A/B Matrix](docs/charts/v21_ab_matrix.svg)
 
-> `*` `v1.1.0` `s2049` agentic ran `140.73s` (`43.78 / 46.15`, `46.58 / 50.75` `c=1`); `s4097` ran `135.52s` (`46.70 / 48.25`, `50.15 / 50.56` `c=1`). `v2.0.0` permanent experts were `596.62 MiB`.
+### 7. `9D` Hermes Parameter Decisiveness Probe
+
+![9D Hermes Decisiveness Probe](docs/charts/hermes_decisiveness_9d.svg)
+
+### Master Release Progression Table
+
+| Metric | Stock (`v2.13.0`) | `v1.0.0` (`8K`) | `v1.1.0` (`s2049`/`s4097`\*) | `v2.0.0` (`32K`) | **`v2.1.0` (`32K`)** | vs `v2.0.0` / vs Stock |
+|---|:---:|---:|---:|---:|---:|---:|
+| **Git Tag / Report** | base | [`v1.0.0`](docs/benchmarks-v1.0.0.md) | [`v1.1.0`](docs/benchmarks-v1.1.0.md) | [`v2.0.0`](CHANGELOG.md#200---2026-12-25) | [**`v2.1.0`**](docs/benchmarks-v2.1.0.md) | [`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.0.0...v2.1.0) |
+| Cold prefill `1.1K` (`tok/s` `↑`) | — | — | 209.5 | 218.7 | **223.1** (`5.04s`) | `+2.0%` |
+| Cold prefill `8.4K` (`tok/s` `↑`) | — | — | 798.3 | 969.4 | **991.1** (`8.48s`) | `+2.2%` (`+24.1%` vs v1.1) |
+| Cold prefill `19.6K` (`tok/s` `↑`) | — | 875.5 | 1,084.3 | 1,288.3 | **1,333.9** (`14.68s`) | `+3.5%` (`+23.0%` vs v1.1) |
+| Cold prefill `33.9K` (`tok/s` `↑`) | — | — | 1,347.7 | 1,585.6 | **1,613.0** (`21.01s`) | `+1.7%` (`+19.7%` vs v1.1) |
+| Cold prefill `67.7K` (`tok/s` `↑`) | — | — | 1,364.7 | 1,751.1 | **1,782.2** (`37.98s`) | `+1.8%` (`+30.6%` vs v1.1) |
+| Cold prefill `130.1K` (`tok/s` `↑`) | — | — | 1,510.6 | 1,873.4 | **1,881.3** (`69.15s`) | `0.17s` warm (**`398.8×`**) |
+| `c=1` warm median (`tok/s` `↑`) | 11.75 | 47.70 | 46.58 / 50.15 | 46.47 | **48.56** | **`+4.5%` / `4.13×`** |
+| `c=1` peak (`tok/s` `↑`) | 14.30 | 49.25 | 50.75 / 50.56 | 47.93 | **49.04** (`55.91`†) | `+2.3%` / `3.43×` |
+| `c=2` aggregate (`tok/s` `↑`) | 12.84 | 45.62 | 52.25 | 52.76 | **61.19** | **`+16.0%` / `4.77×`** |
+| `114.5K` warm (`tok/s` `↑`) | 8.16 | 32.67 | 34.17 | 35.30 | **39.44** | **`+11.7%` / `4.83×`** |
+| Agentic 8-turn wall (`s` `↓`) | 298.72 | 141.73 | 140.73 / 135.52 | 123.86 | **123.52** | **`-0.3%` / `2.42×`** |
+| Agentic cold T0 TTFT (`s` `↓`) | — | 52.77 | 40.99 / 38.57 | 34.56 | **33.92** | **`-1.8%` / `-17.2%` vs s2049** |
+| Agentic warm TTFT med (`s` `↓`) | — | 5.53 | 7.38 / 5.68 | 5.81 | **5.63** | **`-3.1%` / `-23.7%` vs s2049** |
+| Agentic warm dec med / pk (`tok/s` `↑`) | 11.55 / 13.37 | 41.36 / 47.51 | 43.78/46.15 · 46.70/48.25 | 43.93 / 52.55 | **46.16 / 55.68** | **`+5.1%` / `+6.0%`** |
+| Vision PNG / SVG (`s` `↓`) | 8.27 / 9.56 | 6.21 / 6.29 | 4.44 / 4.92 | 5.23 / 5.84 | **3.95 / 5.11** | **`-24.5%` / `-12.5%`** |
+| Tools T1 / T2 (`s` `↓`) | 7.39 / 4.42 | 2.65 / 2.29 | 2.20 / 1.52 | 1.98 / 1.51 | **2.39 / 2.38** | PASS / PASS |
+| `CPU-TAIL` (`us/L` `↓` / `GB/s` `↑`) | — | 1,062 / 41 | 917–942 / 50–53 | 948–1,001 | **716–729 / 58.2–59.1**‡ | **`-24%..-28%` lat** |
+| Perm experts / `decode_pool` (`GiB` `↑`) | — | 9.46 / — | 7.19 / 16.91 | 0.58 / 15.54 | **3.69 / 20.51** | **`+3.1` / `+5.0 GiB`** |
+| `profile-ops` step (`ms/step` `↓`) | — | — | 117.92 | 123.65 | **106.21** | **`-14.1%` / `-9.9%`** |
+| IQ / Cyber (refused) / Stress | 10/10 · 1/4 (0) | 10/10 · 4/4 (0) · 3/3 | 9/10 · 4/4 (0) · 3/3 | 9/10 · 3/4 (0) · 3/3 | **10/10 · 4/4 (0) · 3/3** | **All green** |
+
+> `*` Fixes `v2.0.0` doc discrepancies: `v1.1.0` `s2049` agentic ran `140.73s` (`7.38s` warm TTFT, `43.78/46.15`, `46.58/50.75` `c=1`); `s4097` ran `135.52s` (`5.68s`, `46.70/48.25`, `50.15/50.56` `c=1`). `v2.0.0` permanent experts were `596.62 MiB` (`0.58 GiB`), not `8.39 MiB`.
 > `†` `55.91 tok/s` (`39.97 ms` step) in `10B-warm` `warm_p2_share1` trial 1.
+> `‡` `705.8 us/L @ 63.6 GB/s` peak in `10B` `p2_share1`.
 
 ---
 
-## Architecture & Rust Rewrite (`v2.0.0`)
+## Complete Patch Catalog (`v1.0.0` → `v2.1.0`)
 
-- **15-crate Rust workspace** compiled into `librad_rust.a` (`RUSTFLAGS="-C target-cpu=x86-64 -D warnings"`, `audit_cpu_isa.py --mode portable`: **`0` violations**).
-- **44 Rust-backed C++ shims** (`38` Pass 1 + `6` Pass 2: `rowpool`, `stallwatch`, `imaging`, `rad_sidecar`, `rad_tokcheck`, `rad_tune`).
-- **Dual-NUMA THP + `gfx1201` Kernels:** Dual-NUMA hugepage pool, KFD preflight, coded 2-rank AR (`#1710`, active on all 4 collectives), LUT-free MXFP4 `K=2048` (`#1702`) + zero-spill `K=3584` (`moe_mxfp4_run_k512_kernel<7>`), exact `pow2_raw` `AVX-512BW` `i16` `WRows=4` `CPU-TAIL`, lane-1 shared-expert overlap.
-- **Hermes Hardening:** `DRY_GEN_ONLY`, `DRY_RESET_ON_THINK_CLOSE`, `DRY_SKIP_CONSTRAINED`, `DRY_SKIP_THINK`, `THINK_FREEZE_BREAKER`, `THINK_SOFT_CLOSE_FRAC=0.75`, `RECOVER_UNCLOSED_THINK_JSON`, `SPEC_RECOVERY_V2`, `ADAPTIVE_COST_RESCALE`, `SPEC_QUAD_PRIOR`, `SUFFIX_GATE_V2`, `SAM_PROGRESSION`.
+### `v2.1.0`: Decode Recovery, Scratch Cap, AVX-512BW R1/8W & Hermes Decisiveness (`P2.1-1`–`P2.1-9`) ([`compare v2.0.0...v2.1.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.0.0...v2.1.0) · [`Benchmarks`](docs/benchmarks-v2.1.0.md) · [`Retrospective`](docs/retrospective-v2.1.0.md))
+
+| Patch ID | Commit(s) | Files / Symbols | Technical Mechanism & Verified Result |
+|---|:---:|---|---|
+| **`P2.1-1`** | [`00faaa6e`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/00faaa6e), [`817b5cc6`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/817b5cc6) | `arch/mistrallarge5/rad_block_latent_moe.h`, `arch/mistrallarge5/rad_block_ml5_mtp.h`, `arch/mistrallarge5/mistrallarge5.cpp` | **Chunked Dense/Shared FFNs & Dead `mtp.concat` Skip:** Added `RADIANCE_ML5_DENSE_PASS_ROWS=4096` (`-1,545 MiB/card`) and `RADIANCE_ML5_SHEXP_PASS_ROWS=4096` (`-491 MiB/card`), skipped dead `mtp.concat.{q8,s8}` when `eh_proj` is BF16 (`-357.5 MiB/card`), and stored `mtp_shexp_overlap`/`dl_min_t` on `Model` instead of static locals. |
+| **`P2.1-2`** | [`00faaa6e`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/00faaa6e), [`f9e73b47`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/f9e73b47), [`2f412c6c`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/2f412c6c) | `libr4d/r4d_rows.cpp`, `libr4d/r4d_ar_entry.hip`, `kernelcommon/rad_ar_entry.h`, `libr4d/r4d_selftest.cpp` | **Windowed AR Entry Points:** Moved `ar_wres_write`, `ar_wres_write_read_had_quant_{i8g,iq8r}`, and `ar_gather_rmsnorm_had_quant_{i8g,iq8r}` to row-windowed launches (`ring` capped to `2200000LL / n`), registered them in `ar_row_decl_ok()`, and updated `r4d_selftest.cpp:36922` (`666/666`, `0` failures). Cut `ar_gather` **`3.265 → 1.775 ms/step` (`-45.6%`)**. |
+| **`P2.1-3`** | [`00faaa6e`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/00faaa6e), [`1ac516a0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/1ac516a0) | `core/build/rad_builder.cpp`, `core/runtime/{ctx.h,ctx.cpp,issue.cpp}` | **Lazy Host-Domain Scratch:** Excluded `RAD_DOMAIN_HOST` ops from device `scratch_bytes` (**`-46.50 MiB/card`**) and allocated 4 KiB-aligned lazy host scratch (`Ctx::ensure_host_scratch()`), fixing all `17` CPU-only `engine_e2e_test` failures. |
+| **`P2.1-4`** | [`2f412c6c`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/2f412c6c) | `libr4d/r4d_gdp.hip` | **`gdp_chunk` Scratch Cap:** `RADIANCE_GDP_CHUNK_SCRATCH_MAX_M=4096` shrunk unlent device scratch **`657.50 → 82.19 MiB` (`-575.31 MiB/card`, `-87.5%`)**, lifting `decode_pool` **`15.54 → 20.51 GiB/card`**, with zero-scratch fallback for `T > 4096`. |
+| **`P2.1-5`** | [`00faaa6e`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/00faaa6e) | `core/engine.cpp`, `core/engine_draft.cpp`, `libr4d/r4d_moe_mxfp4.hip` | **Arena Holdoff, `K=3584` `MAX_T` & Draft Timer Fix:** `RADIANCE_ARENA_HOLD_MS=50` when `!sched_.prefill_continues()` (`2000 ms` retained during prefill), `RADIANCE_MOE_RUN_K3584_MAX_T=32` (eliminated `T01` prefill spike), and draft cycle cutoff `30 ms → 250 ms` so `45–70 ms` decode steps report real timing (`K=3`: `52.1 ms / 2.069 acc = 58.9 tok/s`). |
+| **`P2.1-6`** | [`00faaa6e`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/00faaa6e) | `core/runtime/cputail.{h,hip,cpp,state.h}` | **Hybrid CPU+GPU Host-Expert Split:** `RADIANCE_CPU_TAIL_GPU_SHARE=1`, `RADIANCE_CPU_TAIL_GPU_MIN_HOST=5` steers the top-1 highest-row-count host expert back to GPU zero-copy concurrently with `CPU-TAIL`, cutting host wait **`84.34 → 60.00 ms/step` (`-28.9%`)**. |
+| **`P2.1-7`** | [`2f412c6c`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/2f412c6c) | `core/runtime/cputail.{cpp,_state.h}` | **AVX-512BW `R=1, WRows=8` MXFP4 `CPU-TAIL`:** Branchless `1 KiB` `kMxE8m0Lut`, in-loop 1-line-ahead `_mm_prefetch` (eliminates Skylake-SP 10-entry LFB flooding), zero-spill `dot_mx_i16_r1_8w_avx512bw`, `R==1` fused scale, `noinline` `mx_quant_blk32_i16`, and `RADIANCE_CPUTAIL_DN_CHUNK=32` (**`716.3 us/L @ 59.1 GB/s`**, peak **`705.8 us/L @ 63.6 GB/s`**, `0` timeouts across `362,402` layers). |
+| **`P2.1-8`** | [`00faaa6e`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/00faaa6e) | `core/place/{mover,stager}.{h,cpp}`, `libref/*`, `libavx/*`, `libr4d/r4d_gemm_8a8_prefill.h` | **Upstream Radiance PRs `#1751`, `#1752`, `#1758`, `#1761`:** Recycled prefill slots on skipped tail op (`#1751`, Sergey7210), kept per-class `demand_mean_by_class_` (`#1752`, meow), rotated `i8a8h` before quant in `gemm_nt_q_gated` (`#1758`, Erik Andersen), fused unbias+scale FMA in `gemm_8a8_prefill` (`#1761`, Hero). Intentionally skipped `#1757` (would disable `CPU-TAIL` on clamped `relu2`). |
+| **`P2.1-9`** | [`fd97f232`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/fd97f232), [`a330ebf9`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/a330ebf9) | `Dockerfile`, `docs/v2_1_p1/9d_param_probe.json`, Hermes Patch `0009` | **Baked `v2.1.0` ENVs & Hermes Decisiveness:** Baked all 9 new `ENV` defaults incl. `RADIANCE_THINK_SOFT_CLOSE_FRAC=0.70`. Verified `low_b2048_pp0` (`-61.8%` reasoning, `-71.0%` hesitation, `2.11×` faster, `4/4` ok) + companion Hermes client Patch `0009-nemochonk-prior-turn-reasoning-strip.patch` (strips prior-turn `<think>` while keeping active tool-loop prefix cache intact). |
 
 ---
 
-## Quickstart
+### `v2.0.0`: 15-Crate Rust Workspace, `K=3584` MXFP4 & `32K` Prefill (`P2.0-1`–`P2.0-8`) ([`compare v1.1.0...v2.0.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v1.1.0...v2.0.0))
 
-### 1. Recommended `radiance.yaml` (`p2_32k_p4096_s85`)
+| Patch ID | Commit(s) | Files / Symbols | Technical Mechanism & Verified Result |
+|---|:---:|---|---|
+| **`P2.0-1`** | [`2584cef5`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/2584cef5) | `libr4d/r4d_ar_*`, `libr4d/r4d_moe_mxfp4.hip`, `libr4d/r4d_qsa_*`, `libgeneric/*`, `core/sched/draft_depth.h` | **Upstream Radiance PRs `#1702`, `#1703`, `#1705`, `#1710`, `#1716`, `#1730`, `#1731`:** LUT-free MXFP4 `K=2048` (`#1702`, Hero), flattened 2D `gfx12` TTMP7 grids (`#1703`, Brad), `r4dchain` on decode conv/router/norm-join/DSA (`#1705`, Brad), coded 2-rank AR active on all 4 collectives (`#1710`, Erik Andersen), opt-in `g256` `relu2_clamped_had_quant_i8g` (`#1716`, meow), BF16 sigmoid router prefetch (`#1730`, Dennis Hermsmeier), chain-draft GDP anchor trim (`#1731`, Dennis Hermsmeier). |
+| **`P2.0-2`** | [`b8248396`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/b8248396), [`c36280a3`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/c36280a3), [`90490aee`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/90490aee) | `core/sched/draft_depth.h`, `libr4d/r4d_gdp.hip`, `libr4d/r4d_moe_mxfp4.hip` | **Compiler & `ext_vector_type` Portability Fixes:** Added `<cstring>` include, `ext_vector_type(4)` nontemporal loads/stores in `r4d_gdp.hip`, and `ext_vector_type(2)` in `mx_ldg8`. |
+| **`P2.0-3`** | [`1d83d16e`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/1d83d16e), [`02903ef7`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/02903ef7), [`f02b034e`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/f02b034e), [`e19bffa0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/e19bffa0) | `Cargo.toml`, `crates/rad-*` (`15` crates), `core/*_rust_ffi.h`, `core/{format,mem,mm,place,sample,sched,server}/*` | **15-Crate Rust Workspace (`librad_rust.a`, `38` Pass-1 Shims):** `rad-core`, `rad-simd`, `rad-io`, `rad-format`, `rad-text`, `rad-sample`, `rad-sched`, `rad-mem`, `rad-place`, `rad-server`, `rad-mm`, `rad-kld`, `rad-diag`, `rad-tools`, `rad-ffi` compiled with `RUSTFLAGS="-C target-cpu=x86-64 -D warnings"` (`0` portable ISA violations). Added dead-state memoization in `TokRegex::find_iter`. |
+| **`P2.0-4`** | [`9e0ac2d2`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/9e0ac2d2), [`96b281f5`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/96b281f5), [`a689c285`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/a689c285), [`86d22dfb`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/86d22dfb), [`16364012`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/16364012), [`98b08114`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/98b08114) | `rowpool`, `stallwatch`, `imaging`, `rad_sidecar`, `rad_tokcheck`, `rad_tune` | **6 Additional Rust Shims (`44` Total) & `v2.13` Reconciliation:** Ported 6 clean W1+W2 shims while restoring `v2.13`-diverged `diag/*`, `heat.{h,cpp}`, `prefix_file.cpp`, and `rad_add_vision.cpp` to preserve NUMA findings, cross-class rebalancing, and `prepare_save`/`write_save`/`finish_save`. |
+| **`P2.0-5`** | [`5d3ce175`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/5d3ce175), [`c03188b3`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/c03188b3), [`5fe386af`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/5fe386af) | `libr4d/r4d_moe_mxfp4.hip` | **Zero-Spill `moe_mxfp4_run_k512_kernel<7>` (`K=3584, N<=1536`):** LUT-free MXFP4 decode run kernel (`RADIANCE_MOE_RUN_K3584=1`) with `r4d_chain_wait()`, compile-time `CT=4/2` tiling, and `NR=1,2` specialization: **`ScratchSize=0`, `SGPRs Spill=0`, `VGPRs Spill=0`, `Occupancy=8`**. |
+| **`P2.0-6`** | [`5d3ce175`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/5d3ce175) | `core/runtime/cputail.cpp` | **`WRows=4` Skylake-SP `CPU-TAIL`:** Added `RADIANCE_CPUTAIL_WROWS4_MAX_NG=128`, replacing four `<= 32` guards that silently forced `WRows=2` on `ng_e=48` / `ng_f=112` (`rel_l2 2.297e-04 / 2.332e-04`, `0` timeouts). |
+| **`P2.0-7`** | [`5d3ce175`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/5d3ce175), [`c01cce68`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/c01cce68), [`54b1c641`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/54b1c641) | `arch/mistrallarge5/mistrallarge5.cpp`, `core/place/{stager,mover}.{h,cpp}`, `Dockerfile` | **`32K/16K` Prefill, `pass_rows=4096`, `stager_max_frac=85` & Partial Stager:** Defaulted `RADIANCE_ML5_MOE_PASS_ROWS=4096` (`+61.6%` on `p2k5`), `RADIANCE_STAGER_MAX_FRAC=85`, `max-num-batched-tokens: 32768`, `checkpoint-interval: 16384`, `draft-depth-stop: 0.85`, plus opt-in `RADIANCE_PARTIAL_STAGE_MAX_MIB=0`. Lifted `67.7K` prefill **`+28.3%`** and cut agentic TTFT **`-21.2%`**. |
+| **`P2.0-8`** | [`5d3ce175`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/5d3ce175) | `libr4d/r4d_selftest.cpp`, `arch/mistrallarge5/rad_block_ml5_mtp.h` | **Oracle & MTP `iq8r` Fixes:** Fixed `ar_nc_mean_sq()` rounding order in `r4d_selftest` (`666/666`) and fixed `iq8r` `group=256` op names in `rad_block_ml5_mtp.h` (`can_fuse_sdsa_ar`, `op_en_ar_q`, `op_ar_ffn`). |
+
+---
+
+### `v1.1.0`: `pow2_raw` AVX-512BW `i16` MXFP4 & `16K` Spanned Prefill (`P1.1-1`–`P1.1-4`) ([`compare v1.0.0...v1.1.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v1.0.0...v1.1.0) · [`Benchmarks`](docs/benchmarks-v1.1.0.md) · [`Retrospective`](docs/retrospective-v1.1.0.md))
+
+| Patch ID | Commit | Files / Symbols | Technical Mechanism & Verified Result |
+|---|:---:|---|---|
+| **`P1.1-1`** | [`b5bcf331`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/b5bcf331) | `core/runtime/cputail.{cpp,_state.h}` | **Exact `pow2_raw` AVX-512BW `int16` `vpmaddwd` MXFP4 Kernel:** Low-register 64 B / 4-block 2-half loop (`dot_mx_i16_loreg_avx512bw` / `dot_mx_i16_nw_avx512bw`, outer `_MM_HINT_T0`), exact `frexpf`/`ldexpf(1.0f, 15 - ex)` scaling (bit-exact Stage-1 for spread `<= 11`), short-circuited `mx_relu2c_f32`. Cut `CPU-TAIL` **`1,062 → 917–942 us/L`**, BW **`40.5–42.0 → 49.6–52.9 GB/s` (`+25%`)**. |
+| **`P1.1-2`** | [`b5bcf331`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/b5bcf331) | `arch/mistrallarge5/mistrallarge5.cpp` | **Lane-1 Shared-Expert Overlap:** `RADIANCE_ML5_SHEXP_OVERLAP=1` overlaps `ffn_junc + step_shared` (lane 1) with `step_routed_compute` (lane 0), delivering **`+4.56 tok/s` median / `+6.30` peak** in `8K` A/B. |
+| **`P1.1-3`** | [`b5bcf331`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/b5bcf331) | `arch/mistrallarge5/mistrallarge5.cpp`, `Dockerfile` | **Real `16K` Spanned Prefill (`MOE_PASS_ROWS=2048`):** Activated real 2-interval spanned prefill while retaining `7.19 GiB/card` base experts. `33K` prefill jumped **`851 → 1,408.9 tok/s` (`+65.6%`)**, GPU power **`136/152 W → 176/179 W`**, `114.5K` prime TTFT **`115.18s → 77.65s`**. |
+| **`P1.1-4`** | [`61b135ad`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/61b135ad) | `Dockerfile`, `radiance.yaml` | **`PREFILL_STAGE_MIN_ROWS=4097` Restoration:** Avoided `PrefillStager`'s `7.2s` PCIe Gen3 x16 blind-copy floor on `1K–2.5K` deltas and recovered **`+4.92 GiB` lent VRAM** at level `4096` (`s4097` hit **`50.15 tok/s` `c=1`**, **`52.25` `c=2`**, **`135.52s` wall**). |
+
+---
+
+### `v1.0.0`: Passes 1–3, Dual-NUMA `CPU-TAIL`, `kCtMaxPools=16` & Ling-3.2 Parity (`P1.0-1`–`P1.0-10`) ([`Benchmarks`](docs/benchmarks-v1.0.0.md) · [`Retrospective`](docs/retrospective-v1.0.0.md))
+
+| Patch ID | Commit | Files / Symbols | Technical Mechanism & Verified Result |
+|---|:---:|---|---|
+| **`P1.0-1`** | [`0fd80f8d`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/0fd80f8d) | `core/device/aql.cpp`, `core/place/mover.cpp`, `core/mem/vram_budget.cpp`, `core/runtime/cputail.cpp` | **Dual-NUMA THP Pool, KFD Preflight, DMA Pacing & Upstream PRs `#1673`/`#1680`/`#1681`:** `RADIANCE_DUAL_NUMA_POOL=1`, `RADIANCE_PLE_NUMA_THP=1`, `RADIANCE_KFD_PREFLIGHT=1`, batched `ct` tables, `MADV_NOHUGEPAGE` after pin (`#1673`, gregnetau), `--prefill-staging off` (`#1680`, baKon), ROCr shared range lock (`#1681`, gregnetau). |
+| **`P1.0-2`** | [`f7730602`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/f7730602) | `core/runtime/cputail.{h,hip,cpp,_state.h}`, `arch/common/rad_block_moe_q.h`, `arch/mistrallarge5/mistrallarge5.cpp` | **Skylake-SP AVX-512BW/F MXFP4 `CPU-TAIL`:** First native OCP-MXFP4 CPU-TAIL implementation for non-VNNI/non-BF16 Xeon Scalable hosts, `inv[]`/`live<=T` fixes, and `shortcut-overlap` option. |
+| **`P1.0-3`** | [`d3af72ed`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/d3af72ed) | `libr4d/r4d_gemm_bf16_nt_m16.hip`, `libr4d/r4d_ernie_dsa.hip`, `libr4d/r4d_ar_wres.h`, `libr4d/r4d_attn_embed_h64_bf16.hip` | **Upstream PRs `#1643`/`#1644`/`#1645`/`#1684`/`#1685`/`#1687` & Chained `gemm_nt_f32_bf16_m16`:** Pixtral lead-rank (`#1643`, Constantin), 1-pass WMMA `h128` (`#1644`, Constantin), `M>=2048` band sweep (`#1645`, Constantin), TP4 `g128` fc2 (`#1684`, meow), score8 DSA decode/prefill (`#1685`, meow), wide-residual unroll (`#1687`, meow), plus chained `m16` BF16 router GEMM. |
+| **`P1.0-4`** | [`d914147d`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/d914147d) | `Dockerfile`, `scripts/audit_cpu_isa.py`, `scripts/audit_elf_spills.py`, `scripts/bench_nemochonk*.py`, `scripts/verify_nemochonk_quality.py` | **ISA/ELF Verification Gates & Benchmark Harness:** Portable-ISA audit (`0` violations), baseline ELF spill tracking, dual-R9700 benchmark/agentic/quality suites, and baseline report. |
+| **`P1.0-5`** | [`cda74c1d`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/cda74c1d) | `core/place/heat.cpp`, `core/runtime/cputail.cpp` | **`n_layer_` Typo & Worker NUMA Pinning:** Fixed `heat.cpp` typo and pinned `CPU-TAIL` workers to the matching Dual-NUMA host pool socket (Rank 0 → Node 0, Rank 1 → Node 1). |
+| **`P1.0-6`** | [`9b7e28b1`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/9b7e28b1) | `core/engine.cpp`, `core/place/stager.h` | **`MOVER_SKIP_STAGED` Guard:** Checked `PrefillStager::has_ring()` before skipping staged mover work. |
+| **`P1.0-7`** | [`e4755cee`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/e4755cee) | `core/device/aql.cpp`, `core/runtime/cputail.cpp` | **`prefault()` NUMA Leak Fix & `relu2` Short-Circuit:** Moved `prefault()` off the calling thread (fixing Rank-1 cross-socket traffic) and skipped `tanh` when `relu2 <= 0`. |
+| **`P1.0-8`** | [`4b62af9c`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/4b62af9c) | `core/engine_bringup.cpp`, `core/place/mover.h`, `core/runtime/cputail.{h,cpp}`, `core/runtime/xprefetch.h` | **Rank-0 Pool Truncation Fix (`kCtMaxPools=16`) & 4-Row Fused A+B:** Raised `kCtMaxPools`/`kXpMaxPools` `4 → 16` and sorted extents largest-first (Rank 0 covers all `8` extents behind shared ViT). Collapsed `ar_gather` stall **`58.0% → 7.2%`**, rank skew **`0.67%`**, decode **`18.57 → 40.78 tok/s`**. |
+| **`P1.0-9`** | [`d92d429a`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/d92d429a) | `core/sample/sampler.cpp`, `core/text/chatparse.cpp`, `core/sched/{draft,scheduler,step_cost,suffix}.*`, `core/place/planner.cpp`, `libr4d/r4d_fused_quant.hip` | **Ling-3.2 `v3.4.0` Parity Ports:** `DRY_GEN_ONLY`, `DRY_RESET_ON_THINK_CLOSE`, `DRY_SKIP_CONSTRAINED`, `DRY_SKIP_THINK`, `THINK_FREEZE_BREAKER`, `THINK_SOFT_CLOSE_FRAC`, `RECOVER_UNCLOSED_THINK_JSON`, `SPEC_RECOVERY_V2`, `SPEC_QUAD_PRIOR`, `ADAPTIVE_COST_RESCALE`, `SUFFIX_GATE_V2`, `SAM_PROGRESSION`, 4-bucket ctx draft depth, `balanced` draft placement, auto-gated `FUSE_AB`. Restored **`10/10` IQ, `4/4` cyber, `3/3` stress**, `47.70 tok/s` `c=1`. |
+| **`P1.0-10`** | [`727c0b40`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/727c0b40) | `docs/`, `scripts/gen_charts.py`, `CHANGELOG.md`, `README.md` | **`v1.0.0` Release (`p3_s2_q1_bal_8k`):** `max-num-seqs: 2`, `queue-reserve: 1`, `balanced` MTP (`9.46 GiB/card` experts, **`4.06×`** decode vs stock). |
+
+---
+
+### Complete Upstream Radiance PR Port Table (`20` Ported + `1` Skipped)
+
+Every upstream PR ported from [`StillDeadcode/radiance`](https://codeberg.org/StillDeadcode/radiance), with verified Git commit author attribution:
+
+| PR | Author | Release / Commit | Status | Title / Effect |
+|:---:|---|:---:|:---:|---|
+| [`#1643`](https://codeberg.org/StillDeadcode/radiance/pulls/1643) | **Constantin** | `v1.0.0` (`d3af72ed`) | Ported | `mistrallarge5: run replicated Pixtral encoder only on stage lead rank` |
+| [`#1644`](https://codeberg.org/StillDeadcode/radiance/pulls/1644) | **Constantin** | `v1.0.0` (`d3af72ed`) | Ported | `libr4d: generalize 1-pass WMMA FlashAttention embed_attn to head_dim 128` |
+| [`#1645`](https://codeberg.org/StillDeadcode/radiance/pulls/1645) | **Constantin** | `v1.0.0` (`d3af72ed`) | Ported | `libr4d: sweep all M bands per N tile for M>=2048 in gemm_bf16_nt_tiled` |
+| [`#1673`](https://codeberg.org/StillDeadcode/radiance/pulls/1673) | **`gregnetau`** | `v1.0.0` (`0fd80f8d`) | Ported | `device: take a pinned host range off khugepaged's list once it is locked` |
+| [`#1680`](https://codeberg.org/StillDeadcode/radiance/pulls/1680) | **`baKon`** | `v1.0.0` (`0fd80f8d`) | Ported | `prefill: add --prefill-staging off to read pooled experts in place` |
+| [`#1681`](https://codeberg.org/StillDeadcode/radiance/pulls/1681) | **`gregnetau`** | `v1.0.0` (`0fd80f8d`) | Ported | `device: lock ROCr's own shared host ranges, and say when the kernel may move locked pages` |
+| [`#1684`](https://codeberg.org/StillDeadcode/radiance/pulls/1684) | **`meow`** | `v1.0.0` (`d3af72ed`) | Ported | `mistrallarge5: shard group-128 fc2 across TP4` |
+| [`#1685`](https://codeberg.org/StillDeadcode/radiance/pulls/1685) | **`meow`** | `v1.0.0` (`d3af72ed`) | Ported | `libr4d: score8 4x-reuse DSA decode, NT K-cache loads, double-buffered 8-wave tiled prefill` |
+| [`#1687`](https://codeberg.org/StillDeadcode/radiance/pulls/1687) | **`meow`** | `v1.0.0` (`d3af72ed`) | Ported | `libr4d: unroll bounded wide-residual loops to avoid register spills` |
+| [`#1702`](https://codeberg.org/StillDeadcode/radiance/pulls/1702) | **Hero** | `v2.0.0` (`2584cef5`) | Ported | `moe_mxfp4: a run form of down at K = 2048 for decode steps` (LUT-free MXFP4) |
+| [`#1703`](https://codeberg.org/StillDeadcode/radiance/pulls/1703) | **Brad (`bradAGI`)** | `v2.0.0` (`2584cef5`) | Ported | `libr4d: flatten 2D QSA score and prefill GEMM grids for gfx12 TTMP7` |
+| [`#1705`](https://codeberg.org/StillDeadcode/radiance/pulls/1705) | **Brad (`bradAGI`)** | `v2.0.0` (`2584cef5`) | Ported | `libgeneric: enable r4dchain on decode conv, router, norm-join, and DSA ops` |
+| [`#1710`](https://codeberg.org/StillDeadcode/radiance/pulls/1710) | **Erik Andersen** | `v2.0.0` (`2584cef5`) | Ported | Coded 2-rank AR across all 4 collectives + `r4d_selftest` fused read-port sum order |
+| [`#1716`](https://codeberg.org/StillDeadcode/radiance/pulls/1716) | **`meow`** | `v2.0.0` (`2584cef5`) | Ported | `libr4d,arch: opt-in group=256 relu2_clamped_had_quant_i8g kernel` |
+| [`#1730`](https://codeberg.org/StillDeadcode/radiance/pulls/1730) | **Dennis Hermsmeier** | `v2.0.0` (`2584cef5`) | Ported | `moe_q: read bf16 sigmoid routers as bf16 in the expert prefetch` |
+| [`#1731`](https://codeberg.org/StillDeadcode/radiance/pulls/1731) | **Dennis Hermsmeier** | `v2.0.0` (`2584cef5`) | Ported | `sched: cut a chain draft to the records a gdp anchor state keeps` |
+| [`#1751`](https://codeberg.org/StillDeadcode/radiance/pulls/1751) | **`Sergey7210`** | `v2.1.0` (`00faaa6e`) | Ported | `place: recycle prefill slots when a layer skips its last declared op` |
+| [`#1752`](https://codeberg.org/StillDeadcode/radiance/pulls/1752) | **`meow`** | `v2.1.0` (`00faaa6e`) | Ported | `place/mover: track adaptive demand per slab class` (kept `demand_mean_by_class_`) |
+| [`#1757`](https://codeberg.org/StillDeadcode/radiance/pulls/1757) | upstream | `v2.1.0` | **Skipped** | Would disable `CPU-TAIL` on clamped `relu2` (severe decode regression on NemoChonk) |
+| [`#1758`](https://codeberg.org/StillDeadcode/radiance/pulls/1758) | **Erik Andersen** | `v2.1.0` (`00faaa6e`) | Ported | `libref, libavx: gemm_nt_q_gated at i8a8h rotates before it quantises` |
+| [`#1761`](https://codeberg.org/StillDeadcode/radiance/pulls/1761) | **Hero** | `v2.1.0` (`00faaa6e`) | Ported | `gemm_8a8_prefill: unbias and weight scale in one fma` (`IQ8R SB=256`) |
+
+---
+
+### Empirically Rejected Experiments
+
+| Experiment | Version | Measured Outcome | Decision |
+|---|:---:|---|---|
+| `expert-split: experts` | `v1.0.0` | `40.60` vs `46.49 tok/s` (`width`) | Locked `expert-split: width` |
+| `CPU-TAIL` cap `5/6/8` | `v1.0.0` | `33.32 / 37.13 / 43.46` vs `46.49 tok/s` (`512`) | Kept cap `512` (unlimited) |
+| Unconditional `FUSE_AB=1` | `v1.0.0` / `v2.1.0` | `46.49` vs `47.45`; `46.33` vs `47.43 tok/s` | Auto-gated to prefill (`rows > 16`) |
+| `i8_vpmaddubsw` (`64 B`) / `_MM_HINT_NTA` / `fp32_64b` | `v1.1.0` | `rel_l2 5.5e-3..7.1e-3` / `~2×` slower / `1.5–2.85×` slower | Replaced with exact `pow2_raw` `i16` + `_MM_HINT_T0` |
+| `RADIANCE_PREFILL_STAGE_MIN_ROWS=512 / 2049` | `v1.1.0` | `7.2s` PCIe blind-copy floor on `1K–2.5K` deltas, `-4.92 GiB` lent VRAM | Kept `4097` |
+| `RADIANCE_MOE_SHORT_K_WIDE_N=1536` | `v2.0.0` | Hurt all 3 metrics (`dec`, `p2k5`, `p33k`) | Reverted to `1024` |
+| `RADIANCE_DRAFT_DEPTH_PRIOR=nemochonk` + `K=5` | `v2.0.0` | Underperformed `K=3, stop=0.85` | Kept `K=3, stop=0.85` |
+| `RADIANCE_ML5_MTP_SHEXP_OVERLAP=1` | `v2.0.0` | Faulted on MTP | Kept OFF |
+| `RADIANCE_PARTIAL_STAGE_MAX_MIB=256` | `v2.0.0` | Regressed `p2k5` (`529.1` vs `590.8`) | Opt-in default `0` |
+| `RADIANCE_CPUTAIL_DN_CHUNK=64` | `v2.1.0` | `42.34` vs `47.43 tok/s` (`DN_CHUNK=32`) | Kept `32` |
+| `RADIANCE_CPU_TAIL_GPU_SHARE=2` | `v2.1.0` | `35.01` vs `47.43 tok/s` (`GPU_SHARE=1`) | Kept `1` (`MIN_HOST=5`) |
+| `K=4, draft-depth-stop=0.80` | `v2.1.0` | `42.78` vs `47.43 tok/s` (`K=3 s85`) | Kept `K=3 s85` (`K=4 s85` queued for `v2.2.0` after `cArRmsNorm`) |
+| `presence_penalty=0.1` (`9D` probe) | `v2.1.0` | Worse chattiness (`17.2K` vs `15.3K` chars, `105.9s` vs `95.6s`) | Kept `0.0` |
+
+---
+
+## Hardware Requirements, Memory Topology & Cache-Hierarchy Map
+
+### Reference Machine Specification
+
+| Component | Specification |
+|---|---|
+| **GPUs** | **2 × AMD Radeon AI PRO R9700**, `gfx1201` (RDNA 4, Wave32, TP=2), **`31.86 GiB` VRAM & `64 MiB` MALL/card**, `235 W` / `-70 mV` UV |
+| **CPU** | **2 × Intel Xeon Platinum 8160** (Skylake-SP), `48C/96T`, `AVX-512F/BW`, **no VNNI/BF16** (`--cpuset-cpus=0-95`) |
+| **Host RAM** | **`754.5 GiB` DDR4** (`12` channels, Dual-NUMA `2 MiB` THP, `vm.compact_unevictable_allowed=0`) |
+| **PCIe Interconnect** | **2 × PCIe Gen3 ×16 (`8.0 GT/s`)** host/peer uplinks (`~13.2 GB/s/card`) |
+| **Host OS & Stack** | **Ubuntu 26.04.1 LTS**, `amdgpu.cwsr_enable=0`, **ROCm `10.1.0-full`**, **Rust `1.99.0`** |
+| **Container Image** | `ghcr.io/drwolfen/nemochonk-flash-422b-r9700-radiance:v2.1.0` (`sha256:d86bbc6bad4260e79133a1b6943796e05bd6331f62e29299a3580ec5609647c4`, non-root `65532:65532`, `--group-add 44 --group-add 992`) |
+
+### Minimum & Recommended Hardware Requirements
+
+- **GPUs & VRAM:** **2 × `32 GiB` `gfx1201` (RDNA 4) GPUs** (TP=2) for `2 × 262,144` context (`fp8` KV) and `32K/16K` spanned prefill.
+- **Minimum RAM Floor:** **`>= 256 GiB` DDR4/DDR5** minimum (`226.72 GiB` model weights + OS); **`>= 384–512+ GiB` Dual-NUMA ECC RAM** strongly recommended for `--host-pool-mib 245760` (`240 GiB` pinned expert pool) + `8 GiB` prefix cache + OS/page-cache headroom.
+- **Storage:** **`>= 260 GiB` fast NVMe** for serving (`~500 GiB` temporarily during split-part download and reassembly).
+- **Host Kernel / ROCm Prerequisites:** `amdgpu.cwsr_enable=0`, `2 MiB` transparent hugepages (`THP`) enabled, `sudo sysctl -w vm.compact_unevictable_allowed=0`, `--ulimit memlock=-1 --ulimit stack=67108864`, `--ipc=host`, and `--group-add` matching host `video`/`render` GIDs (`44`/`992`).
+
+#### Minimum CPU Floor & Runtime Multi-ISA Dispatch
+
+Every release binary compiles baseline C++ and Rust (`librad_rust.a`) with `-DRAD_CPU_ARCH=portable` (`RUSTFLAGS="-C target-cpu=x86-64 -D warnings"`, statically verified by `scripts/audit_cpu_isa.py --mode portable`: **`0` violations**) so the container never traps with `SIGILL`. At runtime, `CPU-TAIL` dispatches to the highest SIMD tier supported by the host CPU:
+
+| Tier | Build / Dispatch | Required Features | Compatible Intel Families | Compatible AMD Families |
+|---|---|---|---|---|
+| **Portable Floor (`SSE2`)** | Release default (`portable`) | `x86-64` (`SSE2`) | Core 2, Nehalem, Westmere, pre-AVX Xeons | K8 / K10, older Opteron |
+| **`AVX2 + FMA + F16C`** | Runtime dispatch | `AVX2, FMA, F16C` | Haswell–Comet Lake (`Xeon E5 v3/v4`), Alder/Raptor/Arrow Lake | Zen 1–3 (`Ryzen 1000–5000`, `EPYC 7001/7002/7003`) |
+| **`AVX-512F/BW` (Tested)** | Runtime dispatch | `AVX-512F, AVX-512BW, FMA` | **Skylake-SP** (Xeon Platinum 8160), Cascade Lake, Cooper Lake | Covered below under `VNNI/VBMI` |
+| **`AVX-512 VNNI/VBMI`** | Runtime dispatch | `+ VNNI / VBMI` | Ice Lake-SP, Sapphire/Emerald/Granite Rapids | Zen 4 / Zen 5 (`Ryzen 7000–9000`, `EPYC 9004/9005`) |
+
+> **Practical platform note:** Serving a `422B` MoE model (`226.72 GiB` container) with `CPU-TAIL` (`23` workers/rank) favors multi-channel DDR4/DDR5 server platforms with `>= 32–48+` cores, `>= 384 GiB` RAM, and dedicated PCIe x16 slots per R9700.
+
+### Per-Card VRAM & Hardware Cache-Hierarchy Map (`v2.1.0` Live Ledger)
+
+| Tier / Subsystem | Capacity / Bandwidth | `v2.1.0` (`p2_share1`, `32K/16K`) Measured State |
+|---|---|---|
+| **RDNA 4 VGPR / Scratch** | `256` VGPRs / Wave32 | **`0` new spills / `0 B` scratch** on `moe_mxfp4_run_k512_kernel<7>`, `ct_post_k`, `ct_merge_k`, and all TP=2 NemoChonk kernels |
+| **RDNA 4 MALL (L3)** | `64 MiB` / card | Preserved for VRAM-resident MoE experts; `GDP_CHUNK_SCRATCH_MAX_M=4096` zero-scratch fallback handles `T > 4096` |
+| **GDDR6 VRAM (Total)** | `31.86 GiB` / card | `already held`: **`1.89 GiB`** · `activation arena`: **`8.19 GiB`** (`13.21 GiB` device + **`82.19 MiB` scratch**, `-575.31 MiB` vs `v2.0.0`) · `elastic`: **`13.33 GiB`** (`3.69 GiB` perm experts + `5.10 GiB` prefill staging + `4.54 GiB` `fp8` KV for `2 × 262,144`) · **`decode_pool`: `20.51 GiB/card`** (`+5.0 GiB` vs `v2.0.0`) |
+| **PCIe Gen3 ×16** | `8.0 GT/s` (`~13.2 GB/s`/card) | Bypassed during decode (`CPU-TAIL`); `GPU_SHARE=1` steals only top-1 row-count host expert; `stage_min=4097` avoids `7.2s` blind-copy floor on `1K–4K` deltas |
+| **Dual-NUMA DDR4** | `754.5 GiB` (`12` ch) | Rank 0: `8` extents (`107.73 GiB`, Node 0, `23` workers) · Rank 1: `2` extents (`104.57 GiB`, Node 1, `23` workers) · **`716.3 / 728.5 us/L @ 59.1 / 58.2 GB/s`** (`705.8 us/L @ 63.6 GB/s` in `10B`), **`0` merge timeouts** |
+| **Verification Gates** | Automated CI + GPU | **`232/232` CTests**, **`666/666` `r4d_selftest`**, **`0` `audit_cpu_isa.py` violations**, **`10/10` IQ**, **`4/4` cyber (`0` refusals)**, **`3/3` Hermes stress**, `temps_peak: [94.0, 105.0]°C` |
+
+---
+
+## Step-by-Step Quickstart
+
+### 1. Download, Verify & Reassemble Pre-Converted Weights (Hugging Face)
+
+```bash
+hf download Muoniolalusta/NemoChonk-Flash-422B-A24B-Derisked-Radiance-IQ8R-MXFP4 \
+  --local-dir /mnt/fast-storage/NemoChonk-Flash-422B-Derisked-rad
+
+cd /mnt/fast-storage/NemoChonk-Flash-422B-Derisked-rad
+sha256sum -c SHA256SUMS.parts
+cat nemochonk-flash-derisked-iq8r-mxfp4.rad.part-* > nemochonk-flash-derisked-iq8r-mxfp4.rad
+sha256sum -c SHA256SUMS
+rm -f nemochonk-flash-derisked-iq8r-mxfp4.rad.part-*
+```
+
+### 2. Optional: Self-Convert with `rad-convert`
+
+```bash
+docker run --rm \
+  -v /path/to/Blackfrost-NemoChonk-Derisked:/src:ro \
+  -v /mnt/fast-storage/NemoChonk-Flash-422B-Derisked-rad:/out \
+  ghcr.io/drwolfen/nemochonk-flash-422b-r9700-radiance:v2.1.0 \
+  rad-convert --src /src --out /out/nemochonk-flash-derisked-iq8r-mxfp4.rad \
+    --recipe /opt/radiance/share/radiance/recipes/nemochonk-flash-tier0-iq8r-mxfp4.recipe
+```
+
+### 3. Recommended `/models/radiance.yaml` (`v2.1.0` `p2_share1`)
+
 ```yaml
 server:
   host: 0.0.0.0
@@ -145,50 +374,90 @@ models:
         shortcut-overlap: "auto"
 ```
 
-### 2. Run with Docker
-> The container runs as non-root UID/GID `65532:65532`. Pass `--group-add 44 --group-add 992` (`video` and `render` host GIDs) so HIP can open `/dev/kfd` and `/dev/dri`.
+### 4. Run with Docker
+
+> The container runs as non-root UID/GID `65532:65532`. Pass `--group-add 44 --group-add 992` (`video` and `render` host GIDs) so HIP can open `/dev/kfd` and `/dev/dri`. All `v2.1.0` `ENV` flags below are baked into `:v2.1.0`.
 
 ```bash
+docker pull ghcr.io/drwolfen/nemochonk-flash-422b-r9700-radiance:v2.1.0
+
 docker run -d --name nemochonk-radiance \
   --device=/dev/kfd --device=/dev/dri \
   --group-add 44 --group-add 992 \
   --ipc=host --ulimit memlock=-1 --ulimit stack=67108864 \
   --security-opt seccomp=unconfined \
   --cpuset-cpus=0-95 \
-  -e RADIANCE_DRAFT_RESIDENCY_MULT=3.0 \
-  -e RADIANCE_PREFILL_STAGE_MIN_ROWS=4097 \
-  -e RADIANCE_ML5_MOE_PASS_ROWS=4096 \
-  -e RADIANCE_ML5_DENSE_PASS_ROWS=4096 \
-  -e RADIANCE_ML5_SHEXP_PASS_ROWS=4096 \
-  -e RADIANCE_ML5_SHEXP_OVERLAP=1 \
-  -e RADIANCE_ARENA_HOLD_MS=50 \
-  -e RADIANCE_STAGER_MAX_FRAC=85 \
-  -e RADIANCE_MOE_SHORT_K_WIDE_N=1024 \
-  -e RADIANCE_MOE_RUN_K3584=1 \
-  -e RADIANCE_MOE_RUN_K3584_MAX_T=32 \
-  -e RADIANCE_GDP_CHUNK_SCRATCH_MAX_M=4096 \
-  -e RADIANCE_CPUTAIL_WROWS4_MAX_NG=128 \
-  -e RADIANCE_CPU_TAIL_GPU_SHARE=1 \
-  -e RADIANCE_CPU_TAIL_GPU_MIN_HOST=5 \
-  -e RADIANCE_CPUTAIL_DN_CHUNK=32 \
   -p 8000:8000 \
-  -v /path/to/NemoChonk-Flash-422B-Derisked-rad:/models \
+  -v /mnt/fast-storage/NemoChonk-Flash-422B-Derisked-rad:/models \
   ghcr.io/drwolfen/nemochonk-flash-422b-r9700-radiance:v2.1.0 \
   --config /models/radiance.yaml
 ```
 
-### 3. Build from Source
+### 5. Built-in Image `ENV` Defaults ([`Dockerfile`](Dockerfile))
+
+| Variable(s) | Default | Role |
+|---|---|---|
+| `GPU_MAX_ALLOC_PERCENT` / `GPU_MAX_HEAP_SIZE` / `GPU_MAX_HW_QUEUES` | `100` / `100` / `1` | Full-card VRAM allocations & deterministic single-queue AQL dispatch on R9700 |
+| `RADIANCE_DUAL_NUMA_POOL` / `RADIANCE_PLE_NUMA_THP` / `RADIANCE_KFD_PREFLIGHT` | `1` / `1` / `1` | Dual-NUMA `2 MiB` THP host pool + KFD topology preflight |
+| `RADIANCE_CPU_TAIL` / `THREADS` / `PF` / `PREFILL_MAX` | `1` / `23` / `2` / `256` | Skylake-SP `AVX-512BW` `R1/8W` MXFP4 `CPU-TAIL` (`_MM_HINT_T0`, `23` workers/rank) |
+| `RADIANCE_CPUTAIL_WROWS4_MAX_NG` / `DN_CHUNK` | `128` / `32` | `WRows=4` guard expansion + `w2` chunk size (`+5.09 tok/s` vs `64`) |
+| `RADIANCE_CPU_TAIL_GPU_SHARE` / `GPU_MIN_HOST` | `1` / `5` | Hybrid split: steer top-1 host expert to GPU zero-copy concurrently |
+| `RADIANCE_HOST_WAIT_SPIN_US` / `MOVER_DEFER_BUSY` / `MOVER_SKIP_STAGED` | `150` / `1` / `1` | Low-latency `cwsr_enable=0` host wait & DMA/stager pacing |
+| `RADIANCE_PREFILL_STAGE_MIN_ROWS` / `STAGER_MAX_FRAC` / `ARENA_HOLD_MS` | `4097` / `85` / `50` | Skip staging on `<=4K` deltas, cap stager ring, fast arena release after prefill |
+| `RADIANCE_ML5_{MOE,DENSE,SHEXP}_PASS_ROWS` / `SHEXP_OVERLAP` | `4096` / `1` | Row-chunked FFN scratch (`+2.0 GiB` perm experts) + lane-1 shared-expert overlap |
+| `RADIANCE_MOE_SHORT_K_WIDE_N` / `MOE_RUN_K3584` / `MAX_T` | `1024` / `1` / `32` | Zero-spill `K=3584` MXFP4 decode run kernel gated to `T <= 32` |
+| `RADIANCE_GDP_CHUNK_SCRATCH_MAX_M` | `4096` | Cap `gdp_chunk` scratch (`657.50 → 82.19 MiB`, `-575.31 MiB/card`) |
+| `RADIANCE_DRAFT_RESIDENCY_MULT` | `3.0` | Balanced MTP expert residency weighting |
+| `RADIANCE_SPEC_RECOVERY_V2` / `ADAPTIVE_COST_RESCALE` / `SPEC_QUAD_PRIOR` | `1` / `1` / `1` | Speculative step-cost calibration & quadratic draft prior |
+| `RADIANCE_SUFFIX_GATE_V2` / `SAM_PROGRESSION` | `1` / `1` | Adaptive suffix preemption gate & stride-1 `DigitVocabTable` progression |
+| `RADIANCE_DRY_{GEN_ONLY,RESET_ON_THINK_CLOSE,SKIP_CONSTRAINED,SKIP_THINK}` | `1` | DRY isolation + Hermes path-elision & `<think>` register-counting guards |
+| `RADIANCE_THINK_FREEZE_BREAKER` / `SOFT_CLOSE_FRAC` / `RECOVER_UNCLOSED_THINK_JSON` | `1` / `0.70` / `1` | Loop breaker, decisive `<think>` soft-close & stranded JSON recovery |
+
+### 6. Recommended Sampling & Hermes Agent Settings (`9D` Probe)
+
+- Use `temperature: 1.0`, `top_p: 1.0`, `min_p: 0.005`, `presence_penalty: 0.0`, `dry_multiplier: 0.0`, **`reasoning_effort: "low"`**, **`thinking_token_budget: 2048`**, `display.interim_assistant_messages: false`.
+- Cuts reasoning chars **`-61.8%`**, hesitation hits **`-71.0%`**, and latency **`2.11×`** while raising `9D` accuracy **`3/4 → 4/4`**.
+- For Hermes Agent multi-turn sessions, strip prior-turn `reasoning_content`/`reasoning` strictly before the active turn's `user` message (preserving active tool-loop reasoning for `100%` KV prefix cache hits).
+
+### 7. Build & Test from Source
+
 ```bash
 git clone https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance.git
 cd nemochonk-flash-422b-r9700-radiance
-docker build --build-arg TEST_CPU_BUDGET_SCALE=3 --build-arg TEST_JOBS=16 -t nemochonk-flash-422b-r9700-radiance:v2.1.0 .
+bash docker/build.sh -t 'gfx1201' -j 32 -J 8 -B 3
 ```
+
+See [`docs/benchmarks-v2.1.0.md`](docs/benchmarks-v2.1.0.md), [`docs/retrospective-v2.1.0.md`](docs/retrospective-v2.1.0.md), and [`CHANGELOG.md`](CHANGELOG.md).
 
 ---
 
 ## Credits
 
-- Upstream inference engine: [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance)
-- Derisked model weights: [Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked](https://huggingface.co/Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked)
-- Base model architecture & reference parameters: [mistralai/NemoChonk-Flash-422B-A24B-Preview](https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview)
-- Parity optimizations & Hermes hardening: [`drwolfen/ling-3.2-flash-r9700-radiance`](https://github.com/drwolfen/ling-3.2-flash-r9700-radiance) (`v3.4.0`)
+### Upstream Engine & All Ported PR Contributors
+- **Yoshi Exeler / StillDeadcode** — Upstream [**`StillDeadcode/radiance`**](https://codeberg.org/StillDeadcode/radiance) (`Apache-2.0`; core C++/Rust/AQL inference engine, `.rad` container format, `mistrallarge5` plugin, `libr4d`/`libgeneric`/`libref`/`libquant`, `CPU-TAIL` framework, and `v2.13.0` base).
+- **Constantin** — PRs [`#1643`](https://codeberg.org/StillDeadcode/radiance/pulls/1643) (Pixtral stage lead rank), [`#1644`](https://codeberg.org/StillDeadcode/radiance/pulls/1644) (`h128` 1-pass WMMA FlashAttention), and [`#1645`](https://codeberg.org/StillDeadcode/radiance/pulls/1645) (`M>=2048` `gemm_bf16_nt_tiled` band sweep).
+- **`gregnetau`** — PRs [`#1673`](https://codeberg.org/StillDeadcode/radiance/pulls/1673) (`MADV_NOHUGEPAGE` after pin) and [`#1681`](https://codeberg.org/StillDeadcode/radiance/pulls/1681) (ROCr shared host range lock & page-move warning).
+- **`baKon`** — PR [`#1680`](https://codeberg.org/StillDeadcode/radiance/pulls/1680) (`--prefill-staging off` in-place pooled expert reads).
+- **`meow`** — PRs [`#1684`](https://codeberg.org/StillDeadcode/radiance/pulls/1684) (TP4 `g128` `fc2` shard), [`#1685`](https://codeberg.org/StillDeadcode/radiance/pulls/1685) (`score8` DSA decode/prefill), [`#1687`](https://codeberg.org/StillDeadcode/radiance/pulls/1687) (unrolled wide-residual loops), [`#1716`](https://codeberg.org/StillDeadcode/radiance/pulls/1716) (opt-in `g256` `relu2_clamped_had_quant_i8g`), and [`#1752`](https://codeberg.org/StillDeadcode/radiance/pulls/1752) (per-class adaptive mover demand).
+- **Hero** — PRs [`#1702`](https://codeberg.org/StillDeadcode/radiance/pulls/1702) (LUT-free MXFP4 `K=2048` decode run kernel) and [`#1761`](https://codeberg.org/StillDeadcode/radiance/pulls/1761) (`gemm_8a8_prefill` fused unbias+scale FMA).
+- **Brad (`bradAGI`)** — PRs [`#1703`](https://codeberg.org/StillDeadcode/radiance/pulls/1703) (flattened 2D `gfx12` TTMP7 grids) and [`#1705`](https://codeberg.org/StillDeadcode/radiance/pulls/1705) (`r4dchain` on decode conv/router/norm-join/DSA).
+- **Erik Andersen** — PRs [`#1710`](https://codeberg.org/StillDeadcode/radiance/pulls/1710) (coded 2-rank AR & `r4d_selftest` fused read-port sum order) and [`#1758`](https://codeberg.org/StillDeadcode/radiance/pulls/1758) (`gemm_nt_q_gated` `i8a8h` pre-quant rotation).
+- **Dennis Hermsmeier** — PRs [`#1730`](https://codeberg.org/StillDeadcode/radiance/pulls/1730) (BF16 sigmoid router prefetch) and [`#1731`](https://codeberg.org/StillDeadcode/radiance/pulls/1731) (chain draft GDP anchor trim).
+- **`Sergey7210`** — PR [`#1751`](https://codeberg.org/StillDeadcode/radiance/pulls/1751) (recycle prefill slots on skipped tail op).
+
+### Sibling Forks, Ecosystem & Research References
+- **[`drwolfen/ling-3.2-flash-r9700-radiance`](https://github.com/drwolfen/ling-3.2-flash-r9700-radiance)** (`v3.4.0`) — Full parity source for Hermes DRY/think/JSON guards, 4-bucket ctx draft depth, `balanced` draft placement, `StepCost` V2 / quad prior, `SuffixGate` V2, `SAM_PROGRESSION`, and `15`-crate Rust workspace architecture.
+- **[`drwolfen/deepseek-v4.1-flash-r9700-affinity`](https://github.com/drwolfen/deepseek-v4.1-flash-r9700-affinity)** — Dual-NUMA `2 MiB` THP + KFD lock budgeting, `cwsr_enable=0` spin-wait discipline, `SpecRecovery` / `SuffixGate` ideas, and benchmark/README standards.
+- **`drwolfen/qwen3.8-flash-next-r9700-radiance` & `drwolfen/qwen4-35b-a3b-r9700-radiance`** — Shared `gfx1201` RDNA 4 toolchain and `audit_cpu_isa.py` portable-host verification gates.
+- **Lucebox AI** ([`Luce-Org/lucebox`](https://github.com/Luce-Org/lucebox)) — `amdkfd` sysfs topology preflight (`RADIANCE_KFD_PREFLIGHT`) and `cwsr_enable=0` host-spin drain discipline.
+- **`machddev/radiance-r9700-qwen4`** — Walsh-Hadamard 6-bit TP=2 AllReduce (`tp-wire: wht6`) reference on dual R9700.
+- **Paiton vLLM Plugin** ([`Eliovp-BV/paiton-vllm-plugin`](https://github.com/Eliovp-BV/paiton-vllm-plugin)) — Inspiration for `O(1)` token-ID render caching.
+- **SuffixDecoding** (Oliaro et al., [`arXiv:2411.04975`](https://arxiv.org/abs/2411.04975)) — Suffix Automaton speculative drafting and continuation gating.
+- **`ik_llama.cpp` (Iwan Kawrakow)** ([`ikawrakow/ik_llama.cpp`](https://github.com/ikawrakow/ik_llama.cpp), MIT) & **`llama.cpp` / `ggml`** ([`ggml-org/llama.cpp`](https://github.com/ggml-org/llama.cpp), MIT) — Quantization, DRY sampling, and tokenizer references.
+- **AMD ROCm / RDNA 4 (`gfx1201`)** — Open-source HIP / LLVM / AQL compiler and runtime stack.
+
+### Models, Weights, Hosting & Engineering
+- **Mistral AI & NVIDIA (Nemotron Coalition)** — **[`mistralai/NemoChonk-Flash-422B-A24B-Preview`](https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview)** (**Mistral 5 Ecosystem Open-Weight License**; **Attribution notice: 2026 - Mistral**).
+- **Blackfrost AI Research** — **[`Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked`](https://huggingface.co/Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked)** (curvature-weighted DWM checkpoint & native `BF16`/`MXFP4` verification).
+- **Muoniolalusta** — Hosting the pre-converted **[`Muoniolalusta/NemoChonk-Flash-422B-A24B-Derisked-Radiance-IQ8R-MXFP4`](https://huggingface.co/Muoniolalusta/NemoChonk-Flash-422B-A24B-Derisked-Radiance-IQ8R-MXFP4)** `RAD2` bundle on Hugging Face.
+- Optimization, Rust porting, kernel engineering, benchmarking, and documentation across `v1.0.0–v2.1.0` were executed with Antigravity & Gemini.

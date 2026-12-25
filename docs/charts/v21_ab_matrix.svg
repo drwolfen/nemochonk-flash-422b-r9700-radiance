@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 505" width="1000" height="505" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <rect width="1000" height="505" rx="12" fill="#0d1117"/>
+  <rect x="16" y="16" width="968" height="473" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="42" y="54" fill="#e6edf3" font-size="21" font-weight="700">v2.1.0 Pass 2 (10B) 32K A/B Sweep: GPU Share, DN Chunk &amp; Draft Depth</text>
+  <text x="42" y="77" fill="#8b949e" font-size="12.5">Quick-probe sweep (temp=0.2) selecting p2_share1 (GPU_SHARE=1, MIN_HOST=5, DN_CHUNK=32, K=3, stop=0.85)</text>
+  <text x="42" y="112" fill="#8b949e" font-size="11.5" font-weight="700">CONFIG</text>
+  <text x="230" y="112" fill="#8b949e" font-size="11.5" font-weight="700">DECODE MED / AVG (tok/s ↑)</text>
+  <text x="515" y="112" fill="#8b949e" font-size="11.5" font-weight="700">33K PREFILL (tok/s ↑)</text>
+  <text x="735" y="112" fill="#8b949e" font-size="11.5" font-weight="700">CPU-TAIL (us/L ↓)</text>
+  <rect x="30" y="120" width="940" height="42" rx="7" fill="#172b20" stroke="#3fb950" stroke-width="1.3"/>
+  <text x="42" y="137" fill="#3fb950" font-size="12.5" font-weight="700">p2_share1 ★</text>
+  <text x="42" y="152" fill="#8b949e" font-size="10">sh=1, dn=32, K=3 s85</text>
+  <rect x="230" y="130" width="195" height="18" rx="4" fill="#0d1117"/>
+  <rect x="230" y="130" width="177.9" height="18" rx="4" fill="#3fb950"/>
+  <text x="433" y="143" fill="#e6edf3" font-size="11" font-weight="700">47.43 / 46.73</text>
+  <rect x="515" y="130" width="135" height="18" rx="4" fill="#0d1117"/>
+  <rect x="515" y="130" width="99.9" height="18" rx="4" fill="#bc8cff"/>
+  <text x="658" y="143" fill="#e6edf3" font-size="11" font-weight="600">1774.0</text>
+  <rect x="735" y="130" width="130" height="18" rx="4" fill="#0d1117"/>
+  <rect x="735" y="130" width="96.6" height="18" rx="4" fill="#39c5cf"/>
+  <text x="873" y="143" fill="#e6edf3" font-size="10.5" font-weight="600">706 (63.6 GB/s)</text>
+  <line x1="34" y1="210" x2="966" y2="210" stroke="#30363d" stroke-width="0.7"/>
+  <text x="42" y="185" fill="#e6edf3" font-size="12.5" font-weight="700">p2_base</text>
+  <text x="42" y="200" fill="#8b949e" font-size="10">sh=0, dn=32, K=3 s85</text>
+  <rect x="230" y="178" width="195" height="18" rx="4" fill="#0d1117"/>
+  <rect x="230" y="178" width="170.9" height="18" rx="4" fill="#58a6ff"/>
+  <text x="433" y="191" fill="#e6edf3" font-size="11" font-weight="700">45.57 / 45.78</text>
+  <rect x="515" y="178" width="135" height="18" rx="4" fill="#0d1117"/>
+  <rect x="515" y="178" width="93.8" height="18" rx="4" fill="#bc8cff"/>
+  <text x="658" y="191" fill="#e6edf3" font-size="11" font-weight="600">1769.5</text>
+  <rect x="735" y="178" width="130" height="18" rx="4" fill="#0d1117"/>
+  <rect x="735" y="178" width="108.0" height="18" rx="4" fill="#d29922"/>
+  <text x="873" y="191" fill="#e6edf3" font-size="10.5" font-weight="600">789 (62.1 GB/s)</text>
+  <line x1="34" y1="258" x2="966" y2="258" stroke="#30363d" stroke-width="0.7"/>
+  <text x="42" y="233" fill="#e6edf3" font-size="12.5" font-weight="700">p2_k4_s85_sh1</text>
+  <text x="42" y="248" fill="#8b949e" font-size="10">sh=1, dn=32, K=4 s85</text>
+  <rect x="230" y="226" width="195" height="18" rx="4" fill="#0d1117"/>
+  <rect x="230" y="226" width="178.3" height="18" rx="4" fill="#58a6ff"/>
+  <text x="433" y="239" fill="#e6edf3" font-size="11" font-weight="700">47.56 / 44.07</text>
+  <rect x="515" y="226" width="135" height="18" rx="4" fill="#0d1117"/>
+  <rect x="515" y="226" width="88.8" height="18" rx="4" fill="#bc8cff"/>
+  <text x="658" y="239" fill="#e6edf3" font-size="11" font-weight="600">1765.8</text>
+  <rect x="735" y="226" width="130" height="18" rx="4" fill="#0d1117"/>
+  <rect x="735" y="226" width="119.7" height="18" rx="4" fill="#d29922"/>
+  <text x="873" y="239" fill="#e6edf3" font-size="10.5" font-weight="600">875 (52.5 GB/s)</text>
+  <line x1="34" y1="306" x2="966" y2="306" stroke="#30363d" stroke-width="0.7"/>
+  <text x="42" y="281" fill="#e6edf3" font-size="12.5" font-weight="700">p2_fuse_ab1</text>
+  <text x="42" y="296" fill="#8b949e" font-size="10">sh=1, FUSE_AB=1</text>
+  <rect x="230" y="274" width="195" height="18" rx="4" fill="#0d1117"/>
+  <rect x="230" y="274" width="173.7" height="18" rx="4" fill="#58a6ff"/>
+  <text x="433" y="287" fill="#e6edf3" font-size="11" font-weight="700">46.33 / 43.99</text>
+  <rect x="515" y="274" width="135" height="18" rx="4" fill="#0d1117"/>
+  <rect x="515" y="274" width="79.9" height="18" rx="4" fill="#bc8cff"/>
+  <text x="658" y="287" fill="#e6edf3" font-size="11" font-weight="600">1759.2</text>
+  <rect x="735" y="274" width="130" height="18" rx="4" fill="#0d1117"/>
+  <rect x="735" y="274" width="103.3" height="18" rx="4" fill="#d29922"/>
+  <text x="873" y="287" fill="#e6edf3" font-size="10.5" font-weight="600">755 (60.9 GB/s)</text>
+  <line x1="34" y1="354" x2="966" y2="354" stroke="#30363d" stroke-width="0.7"/>
+  <text x="42" y="329" fill="#e6edf3" font-size="12.5" font-weight="700">p2_k4_s80_sh1</text>
+  <text x="42" y="344" fill="#8b949e" font-size="10">sh=1, dn=32, K=4 s80</text>
+  <rect x="230" y="322" width="195" height="18" rx="4" fill="#0d1117"/>
+  <rect x="230" y="322" width="160.4" height="18" rx="4" fill="#58a6ff"/>
+  <text x="433" y="335" fill="#e6edf3" font-size="11" font-weight="700">42.78 / 40.70</text>
+  <rect x="515" y="322" width="135" height="18" rx="4" fill="#0d1117"/>
+  <rect x="515" y="322" width="79.4" height="18" rx="4" fill="#bc8cff"/>
+  <text x="658" y="335" fill="#e6edf3" font-size="11" font-weight="600">1758.8</text>
+  <rect x="735" y="322" width="130" height="18" rx="4" fill="#0d1117"/>
+  <rect x="735" y="322" width="118.4" height="18" rx="4" fill="#d29922"/>
+  <text x="873" y="335" fill="#e6edf3" font-size="10.5" font-weight="600">865 (54.0 GB/s)</text>
+  <line x1="34" y1="402" x2="966" y2="402" stroke="#30363d" stroke-width="0.7"/>
+  <text x="42" y="377" fill="#e6edf3" font-size="12.5" font-weight="700">p2_dn64</text>
+  <text x="42" y="392" fill="#8b949e" font-size="10">sh=1, DN_CHUNK=64</text>
+  <rect x="230" y="370" width="195" height="18" rx="4" fill="#0d1117"/>
+  <rect x="230" y="370" width="158.8" height="18" rx="4" fill="#58a6ff"/>
+  <text x="433" y="383" fill="#e6edf3" font-size="11" font-weight="700">42.34 / 40.52</text>
+  <rect x="515" y="370" width="135" height="18" rx="4" fill="#0d1117"/>
+  <rect x="515" y="370" width="92.6" height="18" rx="4" fill="#bc8cff"/>
+  <text x="658" y="383" fill="#e6edf3" font-size="11" font-weight="600">1768.6</text>
+  <rect x="735" y="370" width="130" height="18" rx="4" fill="#0d1117"/>
+  <rect x="735" y="370" width="109.4" height="18" rx="4" fill="#d29922"/>
+  <text x="873" y="383" fill="#e6edf3" font-size="10.5" font-weight="600">800 (55.2 GB/s)</text>
+  <line x1="34" y1="450" x2="966" y2="450" stroke="#30363d" stroke-width="0.7"/>
+  <text x="42" y="425" fill="#e6edf3" font-size="12.5" font-weight="700">p2_share2</text>
+  <text x="42" y="440" fill="#8b949e" font-size="10">sh=2, dn=32, K=3 s85</text>
+  <rect x="230" y="418" width="195" height="18" rx="4" fill="#0d1117"/>
+  <rect x="230" y="418" width="131.3" height="18" rx="4" fill="#58a6ff"/>
+  <text x="433" y="431" fill="#e6edf3" font-size="11" font-weight="700">35.01 / 37.13</text>
+  <rect x="515" y="418" width="135" height="18" rx="4" fill="#0d1117"/>
+  <rect x="515" y="418" width="95.4" height="18" rx="4" fill="#bc8cff"/>
+  <text x="658" y="431" fill="#e6edf3" font-size="11" font-weight="600">1770.7</text>
+  <rect x="735" y="418" width="130" height="18" rx="4" fill="#0d1117"/>
+  <rect x="735" y="418" width="101.5" height="18" rx="4" fill="#d29922"/>
+  <text x="873" y="431" fill="#e6edf3" font-size="10.5" font-weight="600">742 (55.1 GB/s)</text>
+  <text x="42" y="476" fill="#8b949e" font-size="11">All arms: 3.69 GiB/card perm experts, 8.19 GiB arena, 82.19 MiB scratch. Note: p2_k4_s85_sh1 hit 64.2 tok/s at K=4 draft depth (v2.2.0 candidate).</text>
+</svg>
