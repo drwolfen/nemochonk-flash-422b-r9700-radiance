@@ -70,6 +70,11 @@ bool sampler_dry_skip_think() {
     return on;
 }
 
+bool sampler_pen_skip_think() {
+    static const bool on = rad_rust_sampler_pen_skip_think();
+    return on;
+}
+
 bool sampler_think_freeze_enabled() {
     static const bool on =
         env_bool_pair("RADIANCE_THINK_FREEZE_BREAKER", "AFF_THINK_FREEZE_BREAKER", true);
@@ -1016,7 +1021,8 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
         const bool dry_reset_think = sampler_dry_reset_on_think_close();
         const bool dry_skip_constrained = sampler_dry_skip_constrained();
         const bool dry_skip_think = sampler_dry_skip_think();
-        const bool walk_think = bounded || (dry_skip_think && track_think);
+        const bool pen_skip_think = sampler_pen_skip_think();
+        const bool walk_think = bounded || ((dry_skip_think || pen_skip_think) && track_think);
         ReasoningCount think;
         if (track_think) {
             if (st->think_seen > (size_t)n_out) {
@@ -1222,7 +1228,8 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
             const bool constrained_row = gr && !dead && !row_dead && gr->constrains();
             const bool clean_constrained = constrained_row && dry_skip_constrained;
             const bool skip_dry_think = dry_skip_think && track_think && think.inside();
-            const bool row_pen = pen && !clean_constrained;
+            const bool skip_pen_think = pen_skip_think && track_think && think.inside();
+            const bool row_pen = pen && !clean_constrained && !skip_pen_think;
             const bool row_dry = dry && !clean_constrained && !skip_dry_think;
 
             if (row_pen || row_dry || ngram) {

@@ -15,6 +15,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <list>
+#include <mutex>
 #include <sstream>
 
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64)
@@ -3212,6 +3214,103 @@ int Processor::video_from(const Video& v, std::shared_ptr<Item>* out, std::strin
     return RAD_OK;
 }
 
+namespace {
+struct DecodeCacheKey {
+    uint64_t h0 = 0, h1 = 0;
+    size_t raw_size = 0;
+    int64_t max_pixels = 0;
+    int32_t image_tokens = 0;
+    int mode_kind = 0;
+    int family = 0;
+    bool pixtral_mc = false;
+    bool operator==(const DecodeCacheKey& o) const {
+        return h0 == o.h0 && h1 == o.h1 && raw_size == o.raw_size &&
+               max_pixels == o.max_pixels && image_tokens == o.image_tokens &&
+               mode_kind == o.mode_kind && family == o.family && pixtral_mc == o.pixtral_mc;
+    }
+};
+struct DecodeCacheEntry {
+    DecodeCacheKey key;
+    std::vector<uint8_t> raw;
+    Item item;
+    size_t bytes = 0;
+};
+struct DecodeCache {
+    std::mutex mu;
+    std::list<DecodeCacheEntry> lru;
+    size_t used = 0;
+    static constexpr size_t kMaxEntries = 32;
+    static constexpr size_t kMaxBytes = 64u << 20;
+    static constexpr size_t kMaxRawBytes = 8u << 20;
+    static bool enabled() {
+        static const bool on = [] {
+            const char* e = std::getenv("RADIANCE_MEDIA_DECODE_CACHE");
+            return !e || std::strcmp(e, "0") != 0;
+        }();
+        return on;
+    }
+    static void hash_raw(const uint8_t* p, size_t n, uint64_t* h0, uint64_t* h1) {
+        uint64_t a = 0xcbf29ce484222325ull;
+        uint64_t b = 0x84222325cbf29ce4ull ^ (uint64_t)n;
+        for (size_t i = 0; i < n; ++i) {
+            a ^= p[i];
+            a *= 0x100000001b3ull;
+            b ^= (uint64_t)p[i] + (i & 255u);
+            b *= 0x100000001b3ull;
+        }
+        *h0 = a;
+        *h1 = b;
+    }
+    std::shared_ptr<Item> get(const DecodeCacheKey& k, const uint8_t* raw, size_t n) {
+        std::lock_guard<std::mutex> lk(mu);
+        for (auto it = lru.begin(); it != lru.end(); ++it) {
+            if (it->key == k && it->raw.size() == n && std::memcmp(it->raw.data(), raw, n) == 0) {
+                lru.splice(lru.begin(), lru, it);
+                auto copy = std::make_shared<Item>(it->item);
+                copy->encoded = false;
+                copy->queued = false;
+                copy->prefix_covered = false;
+                copy->seg_done = 0;
+                copy->cancelled.store(false, std::memory_order_relaxed);
+                return copy;
+            }
+        }
+        return nullptr;
+    }
+    void put(const DecodeCacheKey& k, const uint8_t* raw, size_t n, const Item& item) {
+        if (n > kMaxRawBytes || item.encoded || item.pixels.empty()) return;
+        const size_t item_bytes = item.pixels.size() * sizeof(uint16_t) +
+                                  item.embd.size() * sizeof(uint16_t) +
+                                  item.types.size() +
+                                  (item.expand.size() + item.row_tokens.size()) * sizeof(int32_t);
+        const size_t charge = sizeof(DecodeCacheEntry) + n + item_bytes;
+        if (charge > kMaxBytes) return;
+        std::lock_guard<std::mutex> lk(mu);
+        for (auto it = lru.begin(); it != lru.end(); ++it) {
+            if (it->key == k && it->raw.size() == n && std::memcmp(it->raw.data(), raw, n) == 0) {
+                lru.splice(lru.begin(), lru, it);
+                return;
+            }
+        }
+        while (used > kMaxBytes - charge || lru.size() >= kMaxEntries) {
+            used -= lru.back().bytes;
+            lru.pop_back();
+        }
+        DecodeCacheEntry e;
+        e.key = k;
+        e.raw.assign(raw, raw + n);
+        e.item = item;
+        e.bytes = charge;
+        used += charge;
+        lru.push_front(std::move(e));
+    }
+};
+DecodeCache& image_decode_cache() {
+    static DecodeCache c;
+    return c;
+}
+}  // namespace
+
 int Processor::image(const uint8_t* bytes, size_t n, int32_t image_tokens,
                      std::shared_ptr<Item>* out, std::string* why, int64_t max_pixels,
                      const ImageMode& mode) const {
@@ -3238,6 +3337,22 @@ int Processor::image(const uint8_t* bytes, size_t n, int32_t image_tokens,
             return RAD_E_INVAL;
         }
     }
+    const bool use_cache = DecodeCache::enabled() && bytes && n > 0 &&
+                           n <= DecodeCache::kMaxRawBytes && out != nullptr;
+    DecodeCacheKey dkey{};
+    if (use_cache) {
+        DecodeCache::hash_raw(bytes, n, &dkey.h0, &dkey.h1);
+        dkey.raw_size = n;
+        dkey.max_pixels = max_pixels;
+        dkey.image_tokens = image_tokens;
+        dkey.mode_kind = (int)mode.kind;
+        dkey.family = (int)cfg_.family;
+        dkey.pixtral_mc = cfg_.pixtral_mistral_common;
+        if (auto hit = image_decode_cache().get(dkey, bytes, n)) {
+            *out = std::move(hit);
+            return RAD_OK;
+        }
+    }
     Frame f;
     if (cfg_.family == Family::Inkling2) {
         /* The reference keeps a picture's alpha and composites it onto its checkerboard; an
@@ -3259,9 +3374,12 @@ int Processor::image(const uint8_t* bytes, size_t n, int32_t image_tokens,
         cap_area(f, max_pixels, &capped);
         f = std::move(capped);
     }
-    if (cfg_.family == Family::Gemma4)
-        return image_gemma4(f, image_tokens ? image_tokens : cfg_.image_soft_tokens, out, why);
-    return image_from(f, out, why, mode);
+    const int rc = (cfg_.family == Family::Gemma4)
+                       ? image_gemma4(f, image_tokens ? image_tokens : cfg_.image_soft_tokens, out, why)
+                       : image_from(f, out, why, mode);
+    if (rc == RAD_OK && use_cache && *out)
+        image_decode_cache().put(dkey, bytes, n, **out);
+    return rc;
 }
 
 namespace {

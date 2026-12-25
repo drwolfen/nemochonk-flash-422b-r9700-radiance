@@ -805,7 +805,7 @@ static int buffers(RadBuilder* b, Model& m) {
         RAD_ARCH_TRY(m.route.declare_pair(b, nm, g, "route_normed", E, 0, m.trunk_i8, m.trunk_g8,
                                           "rmsnorm_had_quant_i8g"));
     }
-    m.final_hidden = decl_b(b, nm.f("final_hidden"), RAD_BF16, { T, E }, RAD_BUF_PERSIST);
+    m.final_hidden = decl_b(b, nm.f("final_hidden"), RAD_BF16, { T, E }, 0);
     m.logit_input = bf("logit_input", { g.max_logit_rows, E });
     m.logits = decl_b(b, nm.f("logits"), RAD_F32, { g.max_logit_rows, g.n_vocab });
     RAD_ARCH_TRY(rad_declare_logits(b, m.logits));

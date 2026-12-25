@@ -161,8 +161,10 @@ __device__ __forceinline__ void gemm_8a8_prefill_body(
         bn = lin / m_blks;
     }
     // One value for all lanes. Told so, the compiler keeps what derives from it in scalar registers.
-    bm = __builtin_amdgcn_readfirstlane(bm);
-    bn = __builtin_amdgcn_readfirstlane(bn);
+    if constexpr (!ROWM) {
+        bm = __builtin_amdgcn_readfirstlane(bm);
+        bn = __builtin_amdgcn_readfirstlane(bn);
+    }
     const uint32_t m0 = bm * kBM, n0 = bn * kPBN;
     const uint32_t ksuper = K / kSuperK, nkb = K / SB;
     pre.begin(bm, bn, &s_a[0][0]);
@@ -235,7 +237,7 @@ __device__ __forceinline__ void gemm_8a8_prefill_body(
      * f32 equal 12582912.0f + sum with zero rounding, and subtracting kRbBiasF is bit-exact to
      * (float)sum while using VOPD-eligible v_add_f32 instead of v_cvt_f32_i32. A 256-wide one stays
      * below 2^22 too, because weight codes are within +-127: 256 * 128 * 127 = 4161536 < 4194304. */
-    constexpr bool kBiasAcc = (RB != 0) || (SB == kBlock) || (SB == 256u);
+    constexpr bool kBiasAcc = (RB != 0) || ROWF || (!ROWM && SB == 256u);
     constexpr uint32_t kCI = RB == 8 ? kPTW : 1u;   // corr's tiles: one per tile, or the wave's
     f8v raw[kPTW][kPTA], out[kPTW][kPTA];
     float corr[kCI][kPTA];
