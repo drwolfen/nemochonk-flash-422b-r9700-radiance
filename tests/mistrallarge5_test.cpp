@@ -1754,6 +1754,13 @@ TEST(pass5_ml5_chunked_ffn_and_mtp_lane1_window) {
     // Plain BF16 eh_proj must not allocate dead mtp.concat.q8 / mtp.concat.s8.
     CHECK_EQ(buf_named(b, "mtp.concat.q8"), 0);
     CHECK_EQ(buf_named(b, "mtp.concat.s8"), 0);
+    const auto& m = *mistrallarge5::models[0];
+    CHECK(m.mtp_shexp_overlap);
+    CHECK_EQ(m.dl_min_t, (int64_t)1);
+    if (b.lane1_w0 >= 0) {
+        CHECK(b.lane1_w1 >= (int32_t)m.head_op);
+        CHECK_EQ(b.lane1_w1, (int32_t)b.ops.size());
+    }
 }
 
 RAD_TEST_MAIN()

@@ -461,6 +461,8 @@ struct Model {
     bool    trunk_i8 = false;
     bool    dual_lane = false;
     bool    shexp_overlap = true;
+    bool    mtp_shexp_overlap = false;
+    int64_t dl_min_t = 1;
     int64_t trunk_g8 = RAD_SCALE_GROUP;
     rad_buf embd = 0, S = 0, rd = 0, y = 0, final_hidden = 0, logit_input = 0, logits = 0;
     ActQ    act{}, route{};
@@ -1153,6 +1155,15 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
         const char* ev = std::getenv("RADIANCE_ML5_SHEXP_OVERLAP");
         m.shexp_overlap = !ev || !*ev || std::strcmp(ev, "0") != 0;
     }
+    {
+        const char* ev = std::getenv("RADIANCE_ML5_MTP_SHEXP_OVERLAP");
+        m.mtp_shexp_overlap = ev && *ev && std::strcmp(ev, "0") != 0;
+    }
+    {
+        const char* ev = std::getenv("RADIANCE_ML5_DL_MIN_T");
+        m.dl_min_t = (ev && *ev) ? (int64_t)std::atoll(ev)
+                                 : (m.shexp_overlap ? (int64_t)1 : (int64_t)65);
+    }
 
     m.layers.resize(s.blocks.size());
     for (size_t k = 0; k < s.blocks.size(); ++k) m.layers[k].bl = s.blocks[k];
@@ -1272,11 +1283,7 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
         rad_param_gets(meta->options, meta->n_options, "shortcut-overlap", "auto");
     const bool allow_lane1 = std::strcmp(ovl_opt, "off") != 0;
     const bool lane1_win = allow_lane1 && g.world > 1 && s.n_moe > 0;
-    static const bool ml5_mtp_shexp_overlap = [] {
-        const char* ev = std::getenv("RADIANCE_ML5_MTP_SHEXP_OVERLAP");
-        return ev && *ev && std::strcmp(ev, "0") != 0;
-    }();
-    const bool extend_lane1_mtp = lane1_win && m.want_mtp && ml5_mtp_shexp_overlap;
+    const bool extend_lane1_mtp = lane1_win && m.want_mtp && m.mtp_shexp_overlap;
     if (lane1_win) RAD_ARCH_TRY(rad_lane1_window_begin(b));
     WideWrite* pending = nullptr;
     bool lane1_gather_inv = false;
@@ -1477,12 +1484,8 @@ static void draft_pass(RadCtx* c, Model& m, const RadBatch* batch) {
         m.mtp.step_join(c, batch);
     }
     const int64_t L = Ml5Mtp::head_rows(batch, m.mtp.w.calib);
-    static const bool ml5_mtp_shexp_overlap = [] {
-        const char* ev = std::getenv("RADIANCE_ML5_MTP_SHEXP_OVERLAP");
-        return ev && *ev && std::strcmp(ev, "0") != 0;
-    }();
-    if (m.dual_lane && ml5_mtp_shexp_overlap) m.mtp_moe.step_rows_overlap(c, L);
-    else                                      m.mtp_moe.step_rows(c, L);
+    if (m.dual_lane && m.mtp_shexp_overlap) m.mtp_moe.step_rows_overlap(c, L);
+    else                                    m.mtp_moe.step_rows(c, L);
     m.mtp.step_head(c, batch);
 }
 
@@ -1527,12 +1530,7 @@ static void step(RadCtx* c, const RadBatch* batch) {
         if (l.bl.mixer == 'M') l.gdp.step(c, batch);
         else                   l.sdsa.step(c, batch);
         if (!l.bl.ffn) continue;
-        static const int64_t dl_min_t = [&] {
-            if (const char* e = std::getenv("RADIANCE_ML5_DL_MIN_T"); e && *e)
-                return (int64_t)std::atoll(e);
-            return m.shexp_overlap ? (int64_t)1 : (int64_t)65;
-        }();
-        if (l.bl.ffn == 'E' && m.dual_lane && T >= dl_min_t && l.ffn_junc.op_arw && l.moe.can_overlap()) {
+        if (l.bl.ffn == 'E' && m.dual_lane && T >= m.dl_min_t && l.ffn_junc.op_arw && l.moe.can_overlap()) {
             if (m.shexp_overlap) {
                 /* Hide shared expert compute directly behind routed CPU-TAIL compute on lane 0:
                  * lane 1 runs ffn_junc (AR #1) then shared expert, then joins BEFORE AR #2
