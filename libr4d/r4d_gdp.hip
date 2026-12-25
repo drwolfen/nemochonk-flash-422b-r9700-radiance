@@ -4627,5 +4627,14 @@ extern "C" int64_t r4d_rad_gdp_chunk_scratch(const RadArgs* a) {
   const long long M = r4d_geti_or(a, "M", 0), H = r4d_geti_or(a, "heads", 0),
                   n = r4d_geti_or(a, "householder", 0);
   if (M < 1 || H < 1 || n < 2 || n > GMAXN) return 0;
-  return (int64_t)gdp_scr_layout(H, M, n).total;
+  static const long long cap = [] {
+    const char* ev = std::getenv("RADIANCE_GDP_CHUNK_SCRATCH_MAX_M");
+    if (!ev || !*ev) return 4096LL;
+    char* endp = nullptr;
+    long long v = std::strtoll(ev, &endp, 10);
+    return (endp != ev) ? v : 4096LL;
+  }();
+  if (cap == 0) return 0;
+  const long long m_eff = (cap > 0 && M > cap) ? cap : M;
+  return (int64_t)gdp_scr_layout(H, m_eff, n).total;
 }

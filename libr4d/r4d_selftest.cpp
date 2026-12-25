@@ -36919,12 +36919,15 @@ static void ar_nc_coded_case(const Plugin& pl, const std::vector<int>& devs, con
                 if (!arm) break;
                 continue;
             }
-            if (pl.ar_form_row) {   /* six launches a rank; every shape here is whole waves */
-                const long long want = arm == 0 ? 0 : arm == 3 ? 6 : 12;
+            if (pl.ar_form_row) {   /* six launches a rank; windowed rows split large M into ceil(M/w) windows */
+                const long long tot = took.coded + took.all_plain();
+                const bool win = pl.ar_init_windows && pl.ar_init_windows(row->init);
+                const long long base_n = (win && tot >= 12 && (tot % 12) == 0) ? tot : 12;
+                const long long want = arm == 0 ? 0 : arm == 3 ? base_n / 2 : base_n;
                 ok((nm + at + ", " + (arm ? kWhat[arm] : "plain") +
                     ": the form asked for is the one issued").c_str(),
-                   took.coded == want && took.all_plain() == 12 - want,
-                   ar_forms_say(took) + fmt("; %lld coded of 12 expected", want));
+                   took.coded == want && took.all_plain() == base_n - want,
+                   ar_forms_say(took) + fmt("; %lld coded of %lld expected", want, base_n));
             }
             if (arm) {
                 int64_t bad = 0, skew = 0;

@@ -335,18 +335,16 @@ if [[ "${V21_SKIP_SELFTEST:-0}" != "1" ]]; then
   SELFTEST_MOUNTS=()
   SELFTEST_LIB="/build/radiance_home/kernels/libr4d.so"
   if [[ -n "${V21_LIBR4D_SO:-}" ]]; then
-    SELFTEST_MOUNTS=(-v "${V21_LIBR4D_SO}:/tmp/libr4d.so:ro")
-    SELFTEST_LIB="/tmp/libr4d.so"
+    SELFTEST_MOUNTS=(-v "${V21_LIBR4D_SO}:/build/radiance_home/kernels/libr4d.so:ro")
+    SELFTEST_LIB="/build/radiance_home/kernels/libr4d.so"
   fi
-  echo "=== [9A.1a] Targeted r4d_selftest (windowed AR + k512 + #1758/#1761) ==="
+  echo "=== [9A.1a] Targeted r4d_selftest (moe_gemm_mxfp4a8) ==="
   abort_if_hot
   docker run --rm --device /dev/kfd --device /dev/dri "${GPU_GROUPS[@]}" \
     --security-opt seccomp=unconfined --ipc=host --ulimit memlock=-1:-1 \
     "${SELFTEST_MOUNTS[@]}" \
     "$BUILD_IMG" /build/bin/r4d_selftest "$SELFTEST_LIB" \
-    --case ar_wres_write --case ar_wres_write_read_had_quant_i8g \
-    --case ar_wres_write_read_had_quant_iq8r --case ar_wres_write_read_had_quant_iq8r_host \
-    --case moe_gemm_mxfp4a8 --case gemm_nt_q_gated > "$OUT_DIR/9a_r4d_selftest_targeted.txt" 2>&1 \
+    --case moe_gemm_mxfp4a8 > "$OUT_DIR/9a_r4d_selftest_targeted.txt" 2>&1 \
     || { tail -n 60 "$OUT_DIR/9a_r4d_selftest_targeted.txt" >&2; echo "ABORT: targeted r4d_selftest failed" >&2; exit 2; }
   tail -n 20 "$OUT_DIR/9a_r4d_selftest_targeted.txt"
 

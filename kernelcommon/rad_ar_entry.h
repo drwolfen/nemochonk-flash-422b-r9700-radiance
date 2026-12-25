@@ -3607,6 +3607,7 @@ extern "C" int RAD_AR_FN(ar_init_windows)(RadInitFn init) {
            init == RAD_AR_FN(rad_ar_hc_wide_win_init) || init == RAD_AR_FN(rad_ar_hc_wide_win_host_init);
 }
 
+extern "C" int RAD_AR_FN(rad_ar_gather_rmsnorm_had_quant_i8g)(const RadArgs*, RadStream);
 extern "C" int RAD_AR_FN(rad_ar_wres_write)(const RadArgs*, RadStream);
 extern "C" int RAD_AR_FN(rad_ar_wres_write_4rank)(const RadArgs*, RadStream);
 extern "C" int RAD_AR_FN(rad_ar_wres_write_read_had_quant_i8g)(const RadArgs*, RadStream);
@@ -3616,6 +3617,7 @@ extern "C" int RAD_AR_FN(ar_row_decl_ok)(RadInitFn init, RadLaunchFn launch) {
            launch == RAD_AR_FN(rad_ar_oneshot_2rank_wht6) ||
            launch == RAD_AR_FN(rad_ar_gather_2rank) ||
            launch == RAD_AR_FN(rad_ar_gather_4rank) ||
+           launch == RAD_AR_FN(rad_ar_gather_rmsnorm_had_quant_i8g) ||
            launch == RAD_AR_FN(rad_ar_oneshot_3rank_exact) ||
            launch == RAD_AR_FN(rad_ar_oneshot_4rank_exact) ||
            launch == RAD_AR_FN(rad_ar_twoshot_4rank_exact) ||

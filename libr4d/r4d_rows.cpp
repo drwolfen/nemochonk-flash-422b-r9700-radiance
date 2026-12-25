@@ -5998,13 +5998,13 @@ ROW_DEV("ar_gather_rmsnorm_had_quant_i8g", "ar_gather_rmsnorm_had_quant_i8g", "q
     "moe_gather, two-rank exact all-reduce, RMS norm, 128-wide Hadamard and per-(row, 128) int8 quantisation in one kernel",
     "exactly 2 ranks; n a multiple of 128; top_k 1..64; group 128; exact wire only; optional out_bf16 and x_out",
     "bf16 y_expert, f32/bf16 expert_w and norm gain, i32 sorted/inv; int8 codes and f32 scales out; byte-identical to moe_gather + exact all_reduce + rmsnorm_had_quant_i8g",
-    R4D_PRIO_ONLY, cArGatherRmsNormHadQuantI8g, ROW(tAr), nullptr, r4d_rad_ar_ln_init, r4d_rad_ar_fini, r4d_rad_ar_gather_rmsnorm_had_quant_i8g, r4d_rad_ar_gather_rmsnorm_had_quant_i8g_scratch, nullptr, nullptr, r4d_shape_ar_gather_rmsnorm_had_quant_i8g),
+    R4D_PRIO_ONLY, cArGatherRmsNormHadQuantI8g, ROW(tAr), nullptr, r4d_rad_ar_ln_win_init, r4d_rad_ar_fini, r4d_rad_ar_gather_rmsnorm_had_quant_i8g, r4d_rad_ar_gather_rmsnorm_had_quant_i8g_scratch, nullptr, nullptr, r4d_shape_ar_gather_rmsnorm_had_quant_i8g),
 
 ROW_DEV("ar_gather_rmsnorm_had_quant_iq8r", "ar_gather_rmsnorm_had_quant_i8g", "quant",
     "ar_gather_rmsnorm_had_quant_i8g at IQ8R's 256-column scale group",
     "exactly 2 ranks; n a multiple of 256; top_k 1..64; group 256; exact wire only; optional out_bf16 and x_out",
     "bf16 y_expert, f32/bf16 expert_w and norm gain, i32 sorted/inv; int8 codes and f32 scales per 256 columns out",
-    R4D_PRIO_ONLY, cArGatherRmsNormHadQuantIq8r, ROW(tAr), nullptr, r4d_rad_ar_ln_init, r4d_rad_ar_fini, r4d_rad_ar_gather_rmsnorm_had_quant_i8g, r4d_rad_ar_gather_rmsnorm_had_quant_i8g_scratch, nullptr, nullptr, r4d_shape_ar_gather_rmsnorm_had_quant_i8g),
+    R4D_PRIO_ONLY, cArGatherRmsNormHadQuantIq8r, ROW(tAr), nullptr, r4d_rad_ar_ln_win_init, r4d_rad_ar_fini, r4d_rad_ar_gather_rmsnorm_had_quant_i8g, r4d_rad_ar_gather_rmsnorm_had_quant_i8g_scratch, nullptr, nullptr, r4d_shape_ar_gather_rmsnorm_had_quant_i8g),
 
 ROW_DEV("ar_rmsnorm_post_had_quant_iq8r", "ar_rmsnorm_post_had_quant_i8g", "quant",
     "the two-rank exact all-reduce and sandwich post-norm (post_eps), residual add, pre-norm (eps), 128-wide Hadamard and IQ8R (256-group) int8 quantisation in one kernel",

@@ -95,6 +95,7 @@ struct CtState {
     int      cap = kCtMaxJobs;
     int      gpu_share = 0;            /* RADIANCE_CPU_TAIL_GPU_SHARE (0..4) */
     int      gpu_min_host = 5;         /* RADIANCE_CPU_TAIL_GPU_MIN_HOST */
+    int      dn_chunk = 32;            /* RADIANCE_CPUTAIL_DN_CHUNK (16/32/64/128) */
     int      check = 0;
     /* The reasons a layer or an expert stayed on the card that this rank has logged, a bit
      * each (ct_post_refusal's numbers, then Ctx::ct_post's and Ctx::ct_bind's own): each is

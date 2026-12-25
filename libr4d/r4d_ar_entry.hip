@@ -355,8 +355,12 @@ extern "C" int64_t r4d_rad_ar_gather_rmsnorm_had_quant_i8g_scratch(const RadArgs
      * (M <= 32, n <= 1024) stay in registers and need no ring buffer. */
     if ((n % 256) == 0 && (M > 64 || n > 1024)) {
         const long long nb_cap = R4D_AR_CODED_NB_CAP;
-        const long long s1_rows = (M < nb_cap * 4 ? M : nb_cap * 4) + nb_cap;
-        const long long s4_rows = (M + 1) / 2 + 2 * nb_cap;
+        /* Instance is windowed (r4d_rad_ar_ln_win_init): cap ring rows to the 4.03 MiB BF16
+         * window slot (2.2M elems with margin) while inv_bytes stays sized for full M*k. */
+        const long long m_win = n > 0 ? (2200000LL / n > 1 ? 2200000LL / n : 1) : M;
+        const long long mr = M < m_win ? M : m_win;
+        const long long s1_rows = (mr < nb_cap * 4 ? mr : nb_cap * 4) + nb_cap;
+        const long long s4_rows = (mr + 1) / 2 + 2 * nb_cap;
         const long long ring_rows = s1_rows > s4_rows ? s1_rows : s4_rows;
         ring_bytes = (int64_t)align16((long)(ring_rows * n * 2));
     }
