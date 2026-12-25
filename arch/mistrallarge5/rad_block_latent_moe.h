@@ -154,6 +154,25 @@ inline bool mistrallarge5_shard_fc2(const Geom& g, const NemoChonkFfnShape& s, c
            (!g.i8_group || ln.q8_fed);
 }
 
+/* Row-chunk limits for pointwise FFN scratch (avoids allocating full 32K up/ff tensors).
+ * 0 disables chunking (full max_tok). Monotonic across plan_level() probes. */
+inline int64_t ml5_env_pass_rows(const char* name, int64_t dflt) {
+    if (const char* ev = std::getenv(name)) {
+        char* endp = nullptr;
+        const long long v = std::strtoll(ev, &endp, 10);
+        if (endp != ev && v >= 0) return (int64_t)v;
+    }
+    return dflt;
+}
+inline int64_t ml5_dense_pass_rows(const Geom& g) {
+    const int64_t cap = ml5_env_pass_rows("RADIANCE_ML5_DENSE_PASS_ROWS", 4096);
+    return (cap > 0 && g.max_tok > cap) ? cap : g.max_tok;
+}
+inline int64_t ml5_shexp_pass_rows(const Geom& g) {
+    const int64_t cap = ml5_env_pass_rows("RADIANCE_ML5_SHEXP_PASS_ROWS", 4096);
+    return (cap > 0 && g.max_tok > cap) ? cap : g.max_tok;
+}
+
 /* One ungated clamped-relu^2 MLP: up [ff, embd] -> relu2_clamped (f32, one rounding: the
  * dense/shared-expert kernel, ML5/mlp.py:17-35, §3) -> down [embd, ff]. Row/col-sharded across
  * TP ranks when `sharded` is true (caller reduces `output`). */
@@ -162,33 +181,37 @@ struct NemoChonkRelu2Mlp {
     GateQuant act{};
     ActQ      in{}, ff{};
     rad_buf   hup = 0, out = 0;
-    int64_t   n_ff = 0;
+    int64_t   n_ff = 0, embd = 0, chunk_rows = 0;
     rad_op    op_up_relu2_i8g = 0;
     int64_t   up_relu2_rows = 0;
 
     int declare(RadBuilder* b, Names& nm, const Geom& g, int layer, const char* up_base,
                 const char* down_base, const char* src_up, const char* src_down, int64_t width,
                 double clamp, const ActQ& input, rad_buf up_out, const ActQ& inter,
-                rad_buf output, bool sharded = false) {
+                rad_buf output, bool sharded = false, int64_t scratch_rows = 0) {
         in = input;
         ff = inter;
         hup = up_out;
         out = output;
+        embd = g.n_embd;
+        chunk_rows = (scratch_rows > 0 && scratch_rows < g.max_tok) ? scratch_rows : 0;
         n_ff = sharded ? width / g.world : width;
         op_up_relu2_i8g = 0;
         up_relu2_rows = 0;
         if (!in.x || !hup || !ff.x || !out || n_ff <= 0 || !(clamp > 0)) return RAD_E_INVAL;
+        Geom mg = g;
+        if (chunk_rows > 0) mg.max_tok = chunk_rows;
         const RadWeightGroup grp = grp_layer(layer);
-        RAD_ARCH_TRY(up.declare(b, nm, g, up_base, n_ff, g.n_embd,
+        RAD_ARCH_TRY(up.declare(b, nm, mg, up_base, n_ff, g.n_embd,
                                 sharded ? RAD_SHARD_ROW : RAD_SHARD_NONE, grp,
                                 { src_up }, in, hup));
         /* Probe the down projection first: a plain (bf16) one reads the product itself, so the
          * activation writes no codes nobody reads. */
-        if (!down.mapped) RAD_ARCH_TRY(down.probe(b, nm, g, down_base, { src_down }));
+        if (!down.mapped) RAD_ARCH_TRY(down.probe(b, nm, mg, down_base, { src_down }));
         const bool down_needs_x = down.reads_x && !(ff.q8_fed && down.probed_i8);
         act.silu_only = down_needs_x;
         act.relu2_round = false;
-        RAD_ARCH_TRY(act.declare(b, g, hup, ff, n_ff, "relu2", 0, down_needs_x, false, clamp));
+        RAD_ARCH_TRY(act.declare(b, mg, hup, ff, n_ff, "relu2", 0, down_needs_x, false, clamp));
         if (!down_needs_x && up.i8 && up.i8_rot && !up.iqr && !up.op_q &&
             up.w_dtype == RAD_I8 && up.ws_dtype == RAD_BF16 &&
             up.w_group == RAD_SCALE_GROUP && std::strcmp(up.qdt_name, "i8a8h") == 0 &&
@@ -196,7 +219,7 @@ struct NemoChonkRelu2Mlp {
             ff.cg() == RAD_SCALE_GROUP && (n_ff % RAD_SCALE_GROUP) == 0 &&
             (g.n_embd % RAD_SCALE_GROUP) == 0 &&
             rad_op_declared(b, "gemm_nt_q_relu2_had_i8g")) {
-            const int64_t hi = std::min<int64_t>(g.max_tok, 64);
+            const int64_t hi = std::min<int64_t>(mg.max_tok, 64);
             if (hi >= 1) {
                 op_up_relu2_i8g = rw(b, RAD_OP_OPT(b, "gemm_nt_q_relu2_had_i8g",
                                         RAD_PARAMS(RAD_RANGE("M", 1, hi),
@@ -211,22 +234,41 @@ struct NemoChonkRelu2Mlp {
                 if (op_up_relu2_i8g) up_relu2_rows = hi;
             }
         }
-        return down.declare(b, nm, g, down_base, g.n_embd, n_ff,
+        return down.declare(b, nm, mg, down_base, g.n_embd, n_ff,
                             sharded ? RAD_SHARD_COL : RAD_SHARD_NONE, grp,
                             { src_down }, ff, out);
     }
     void step(RadCtx* c, int64_t T) const {
-        if (op_up_relu2_i8g && T <= up_relu2_rows) {
-            RAD_ISSUE_N(c, op_up_relu2_i8g, T,
-                        brows(in.cq(), T), brows(in.cs(), T),
-                        RAD_W(up.w), RAD_W(up.ws),
-                        brows(ff.cq(), T), brows(ff.cs(), T),
-                        RAD_NONE);
-        } else {
-            up.step(c, in, hup, T);
-            act.step(c, hup, T);
+        if (chunk_rows <= 0 || T <= chunk_rows) {
+            if (op_up_relu2_i8g && T <= up_relu2_rows) {
+                RAD_ISSUE_N(c, op_up_relu2_i8g, T,
+                            brows(in.cq(), T), brows(in.cs(), T),
+                            RAD_W(up.w), RAD_W(up.ws),
+                            brows(ff.cq(), T), brows(ff.cs(), T),
+                            RAD_NONE);
+            } else {
+                up.step(c, in, hup, T);
+                act.step(c, hup, T);
+            }
+            down.step(c, ff, out, T);
+            return;
         }
-        down.step(c, ff, out, T);
+        for (int64_t r0 = 0; r0 < T; r0 += chunk_rows) {
+            const int64_t n = std::min<int64_t>(chunk_rows, T - r0);
+            if (op_up_relu2_i8g && n <= up_relu2_rows) {
+                RAD_ISSUE_N(c, op_up_relu2_i8g, n,
+                            brow_slice(in.cq(), r0, n, embd),
+                            brow_slice(in.cs(), r0, n, embd / in.cg()),
+                            RAD_W(up.w), RAD_W(up.ws),
+                            brow_slice(ff.cq(), 0, n, n_ff),
+                            brow_slice(ff.cs(), 0, n, n_ff / ff.cg()),
+                            RAD_NONE);
+            } else {
+                up.step(c, in, hup, T, r0, n, /*y0=*/0);
+                act.step(c, hup, n);
+            }
+            down.step(c, ff, out, n, /*r0=*/0, n, /*y0=*/r0);
+        }
     }
 };
 
@@ -253,12 +295,15 @@ struct NemoChonkDense {
         if (!b || !w) return RAD_E_INVAL;
         RAD_ARCH_TRY(s.check());
         const int64_t F = mistrallarge5_shard_mlp(g, s.dense_ff) ? s.dense_ff / g.world : s.dense_ff;
-        w->up = decl_b(b, nm.f("mistrallarge5_dense.up"), RAD_BF16, { g.max_tok, F });
-        w->ff.x = decl_b(b, nm.f("mistrallarge5_dense.ff"), RAD_BF16, { g.max_tok, F });
+        const int64_t DT = ml5_dense_pass_rows(g);
+        w->up = decl_b(b, nm.f("mistrallarge5_dense.up"), RAD_BF16, { DT, F });
+        w->ff.x = decl_b(b, nm.f("mistrallarge5_dense.ff"), RAD_BF16, { DT, F });
         if (!w->up || !w->ff.x) return RAD_E_INVAL;
         const bool i8 = g.i8_group != 0;
         const int64_t g8 = i8 ? g.i8_group : (int64_t)RAD_SCALE_GROUP;
-        return w->ff.declare_pair(b, nm, g, "mistrallarge5_dense.ff", F, 0, i8, g8,
+        Geom mg = g;
+        mg.max_tok = DT;
+        return w->ff.declare_pair(b, nm, mg, "mistrallarge5_dense.ff", F, 0, i8, g8,
                                   "relu2_clamped_had_quant_i8g");
     }
 
@@ -285,7 +330,7 @@ struct NemoChonkDense {
         RAD_ARCH_TRY(mlp.declare(b, nm, g, l, up_stem, dn_stem,
                                  nm.ckpt("%s.ffn.ffn.w1.weight", pre),
                                  nm.ckpt("%s.ffn.ffn.w2.weight", pre), s.dense_ff, s.clamp, w.in,
-                                 w.up, w.ff, w.out, sh));
+                                 w.up, w.ff, w.out, sh, ml5_dense_pass_rows(g)));
         if (sh && own_reduce) {
             op_ar = decl_all_reduce(b, g, w.out);
             if (!op_ar) return RAD_E_INVAL;
@@ -631,10 +676,11 @@ struct NemoChonkMoe {
         RAD_ARCH_TRY(s.check());
         RAD_ARCH_TRY(check_config(s, c));
         const int64_t T = g.max_tok, slots = pass_rows(g, c) * s.top_k, ne = local_experts(s, c);
+        const int64_t ST = ml5_shexp_pass_rows(g);
         const int64_t SF = mistrallarge5_shard_mlp(g, s.shared_ff) ? s.shared_ff / g.world
                                                                    : s.shared_ff;
-        w->sup = decl_b(b, nm.f("mistrallarge5_moe.shared_up"), RAD_BF16, { T, SF });
-        w->sff.x = decl_b(b, nm.f("mistrallarge5_moe.shared_ff"), RAD_BF16, { T, SF });
+        w->sup = decl_b(b, nm.f("mistrallarge5_moe.shared_up"), RAD_BF16, { ST, SF });
+        w->sff.x = decl_b(b, nm.f("mistrallarge5_moe.shared_ff"), RAD_BF16, { ST, SF });
         w->sout = decl_b(b, nm.f("mistrallarge5_moe.shared_out"), RAD_BF16, { T, s.embd });
         w->lat.x = decl_b(b, nm.f("mistrallarge5_moe.latent"), RAD_BF16, { T, s.latent });
         w->ln.x = decl_b(b, nm.f("mistrallarge5_moe.latent_norm"), RAD_BF16, { T, s.latent });
@@ -642,7 +688,9 @@ struct NemoChonkMoe {
         const bool sff_i8 = c.sff_probed ? c.sff_i8 : (g.i8_group != 0);
         const int64_t sff_g8 = sff_i8 ? (c.sff_probed ? c.sff_g8 : g.i8_group)
                                       : (int64_t)RAD_SCALE_GROUP;
-        RAD_ARCH_TRY(w->sff.declare_pair(b, nm, g, "mistrallarge5_moe.shared_ff", SF, 0, sff_i8,
+        Geom smg = g;
+        smg.max_tok = ST;
+        RAD_ARCH_TRY(w->sff.declare_pair(b, nm, smg, "mistrallarge5_moe.shared_ff", SF, 0, sff_i8,
                                          sff_g8, "relu2_clamped_had_quant_i8g"));
         const bool ln_i8 = c.ln_probed ? c.ln_i8 : (g.i8_group != 0);
         const int64_t ln_g8 = ln_i8 ? (c.ln_probed ? c.ln_g8 : g.i8_group)
@@ -885,7 +933,8 @@ struct NemoChonkMoe {
         RAD_ARCH_TRY(shared.declare(b, nm, g, l, sh_up, sh_dn,
                                     nm.ckpt("%s.shared_experts.w1.weight", pre),
                                     nm.ckpt("%s.shared_experts.w2.weight", pre), s.shared_ff,
-                                    s.clamp, w.in, w.sup, w.sff, w.sout, sh_sh));
+                                    s.clamp, w.in, w.sup, w.sff, w.sout, sh_sh,
+                                    ml5_shexp_pass_rows(g)));
         op_add = op_shared_ar = op_trunk_ar = 0;
         needs_reduce_ = false;
         if (sh_fc2 && sh_sh) {

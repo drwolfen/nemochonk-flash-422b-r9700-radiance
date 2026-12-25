@@ -43,11 +43,13 @@ __device__ bool ct_in_pool(uint64_t p, const rad::CtPools& pl) {
 __global__ __launch_bounds__(kPostThreads) void ct_post_k(
     int32_t* __restrict__ eoff, int32_t* __restrict__ sorted, int32_t* __restrict__ inv, int T,
     int ne, void* const* map, rad::CtPools pools, const int8_t* __restrict__ aq,
-    const float* __restrict__ as, int rows, int n_embd, int n_as, int top_k, int cap, int check,
-    rad::CtBox* box, const uint32_t* done, rad::CtCtl* ctl, int layer, int wq0, int wq1, int wmax,
-    int fmt, float relu2_limit, int relu2_round, int ue8m0) {
+    const float* __restrict__ as, int rows, int n_embd, int n_as, int top_k, int cap, int gpu_share,
+    int gpu_min_host, int check, rad::CtBox* box, const uint32_t* done, rad::CtCtl* ctl, int layer,
+    int wq0, int wq1, int wmax, int fmt, float relu2_limit, int relu2_round, int ue8m0) {
     __shared__ int s_sorted[rad::kCtMaxSlots];
     __shared__ int s_w[33];
+    __shared__ int s_best_cnt[16];
+    __shared__ int s_best_id[16];
     __shared__ int s_ok, s_skip, s_live;
     const int tid = threadIdx.x;
     /* Skip offloading if the tail is dead or a prior timed-out mailbox is still in flight on the
@@ -85,7 +87,40 @@ __global__ __launch_bounds__(kPostThreads) void ct_post_k(
     __syncthreads();
     if (!s_ok) host = 0;
     int n_host = 0;
-    const int hpos = ct_scan(host, s_w, &n_host);
+    int hpos = ct_scan(host, s_w, &n_host);
+    /* Hybrid CPU+GPU host-expert split: when RADIANCE_CPU_TAIL_GPU_SHARE > 0 and enough host
+     * experts exist, steer the top-G highest-row-count host experts back to GPU zero-copy over
+     * PCIe so GPU HBM/PCIe run concurrently with CPU-TAIL on the remaining single-row experts. */
+    if (gpu_share > 0 && n_host >= gpu_min_host && n_host > 1) {
+        const int g_drop = gpu_share < (n_host - 1) ? gpu_share : (n_host - 1);
+        const int lane = tid % warpSize, wave = tid / warpSize;
+        const int nw = (blockDim.x + warpSize - 1) / warpSize;
+        for (int g = 0; g < g_drop; ++g) {
+            int my_c = (tid < ne && host) ? cnt : -1;
+            int my_i = (tid < ne && host) ? tid : kPostThreads;
+            for (int d = warpSize >> 1; d > 0; d >>= 1) {
+                const int oc = __shfl_xor(my_c, d, warpSize);
+                const int oi = __shfl_xor(my_i, d, warpSize);
+                if (oc > my_c || (oc == my_c && oi < my_i)) { my_c = oc; my_i = oi; }
+            }
+            if (lane == 0) { s_best_cnt[wave] = my_c; s_best_id[wave] = my_i; }
+            __syncthreads();
+            if (tid == 0) {
+                int bc = -1, bi = kPostThreads;
+                for (int w = 0; w < nw; ++w) {
+                    if (s_best_cnt[w] > bc || (s_best_cnt[w] == bc && s_best_id[w] < bi)) {
+                        bc = s_best_cnt[w];
+                        bi = s_best_id[w];
+                    }
+                }
+                s_best_id[0] = bi;
+            }
+            __syncthreads();
+            if (tid == s_best_id[0]) host = 0;
+            __syncthreads();
+        }
+        hpos = ct_scan(host, s_w, &n_host);
+    }
     const int eff = host && hpos < cap && hpos < rad::kCtMaxJobs;
     int nj = 0, nl = 0, row0 = c0, lpos = 0;
     const int j = ct_scan(eff, s_w, &nj);
@@ -536,16 +571,17 @@ extern "C" int rad_ct_pci_bus_id(int device, char* buf, int n) {
 extern "C" int rad_ct_post_launch(int32_t* eoff, int32_t* sorted, int32_t* inv, int T,
                                   int ne, void* const* map, rad::CtPools pools, const int8_t* aq,
                                   const float* as, int rows, int n_embd, int n_as, int top_k,
-                                  int cap, int check, rad::CtBox* box, const uint32_t* done,
-                                  rad::CtCtl* ctl, int layer, int wq0, int wq1, int wmax,
-                                  int fmt, float relu2_limit, int relu2_round, int ue8m0,
-                                  void* stream) {
+                                  int cap, int gpu_share, int gpu_min_host, int check,
+                                  rad::CtBox* box, const uint32_t* done, rad::CtCtl* ctl, int layer,
+                                  int wq0, int wq1, int wmax, int fmt, float relu2_limit,
+                                  int relu2_round, int ue8m0, void* stream) {
     if (ne > kPostThreads || T > rad::kCtMaxSlots || rows > rad::kCtMaxRows ||
         n_embd > rad::kCtMaxEmbd || n_embd % 16)
         return -1;
     hipLaunchKernelGGL(ct_post_k, dim3(1), dim3(kPostThreads), 0, (hipStream_t)stream, eoff, sorted,
-                       inv, T, ne, map, pools, aq, as, rows, n_embd, n_as, top_k, cap, check, box,
-                       done, ctl, layer, wq0, wq1, wmax, fmt, relu2_limit, relu2_round, ue8m0);
+                       inv, T, ne, map, pools, aq, as, rows, n_embd, n_as, top_k, cap, gpu_share,
+                       gpu_min_host, check, box, done, ctl, layer, wq0, wq1, wmax, fmt,
+                       relu2_limit, relu2_round, ue8m0);
     return hipGetLastError() == hipSuccess ? 0 : -1;
 }
 

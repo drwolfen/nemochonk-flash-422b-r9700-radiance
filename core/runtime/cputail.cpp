@@ -31,8 +31,8 @@ extern "C" int rad_ct_wall_clock_khz(int) { return 100000; }
 extern "C" int rad_ct_pci_bus_id(int, char*, int) { return -1; }
 extern "C" int rad_ct_post_launch(int32_t*, int32_t*, int32_t*, int, int, void* const*,
                                   rad::CtPools, const int8_t*, const float*, int, int, int, int,
-                                  int, int, rad::CtBox*, const uint32_t*, rad::CtCtl*, int, int,
-                                  int, int, int, float, int, int, void*) {
+                                  int, int, int, int, rad::CtBox*, const uint32_t*, rad::CtCtl*,
+                                  int, int, int, int, int, float, int, int, void*) {
     return -1;
 }
 extern "C" int rad_ct_merge_launch(rad::CtCtl*, const uint32_t*, const uint16_t*, uint16_t*, int,
@@ -389,6 +389,14 @@ struct MxFp8Lut {
 };
 const MxFp8Lut kMxFp8Lut;
 
+struct MxE8m0Lut {
+    float v[256];
+    MxE8m0Lut() {
+        for (int i = 0; i < 256; ++i) v[i] = mx_e8m0_to_f32((uint8_t)i);
+    }
+};
+const MxE8m0Lut kMxE8m0Lut;
+
 inline float mx_ue8m0_ceil(float raw) {
     if (raw < 1.17549435e-38f) raw = 1.17549435e-38f;
     uint32_t rb;
@@ -491,12 +499,8 @@ __attribute__((target("avx512f,avx512bw,fma"))) inline void dot_mx_i16_loreg_avx
 
     if constexpr (OuterPf) {
         if (pf_ok) {
-            for (int wr = 0; wr < WRows; ++wr) {
-                const uint8_t* pw = w0 + (int64_t)(wr + WRows) * ws;
-                for (int off = 0; off < ng * 16; off += 64)
-                    _mm_prefetch((const char*)(pw + off), _MM_HINT_T0);
+            for (int wr = 0; wr < WRows; ++wr)
                 _mm_prefetch((const char*)(s0 + (int64_t)(wr + WRows) * ss), _MM_HINT_T0);
-            }
         }
     }
 
@@ -504,6 +508,10 @@ __attribute__((target("avx512f,avx512bw,fma"))) inline void dot_mx_i16_loreg_avx
     for (; g + 4 <= ng; g += 4) {
         __m512i lo[WRows], hi[WRows];
         for (int wr = 0; wr < WRows; ++wr) {
+            if constexpr (OuterPf) {
+                if (pf_ok)
+                    _mm_prefetch((const char*)(w0 + (int64_t)(wr + WRows) * ws + (int64_t)g * 16), _MM_HINT_T0);
+            }
             const __m512i raw = _mm512_loadu_si512(w0 + (int64_t)wr * ws + (int64_t)g * 16);
             lo[wr] = _mm512_shuffle_epi8(lut, _mm512_and_si512(raw, mask0f));
             hi[wr] = _mm512_shuffle_epi8(lut, _mm512_and_si512(_mm512_srli_epi16(raw, 4), mask0f));
@@ -515,21 +523,32 @@ __attribute__((target("avx512f,avx512bw,fma"))) inline void dot_mx_i16_loreg_avx
             for (int r = 0; r < R; ++r) {
                 ae[r] = _mm512_loadu_si512(a_ev[r] + (size_t)g * 16);
                 ao[r] = _mm512_loadu_si512(a_od[r] + (size_t)g * 16);
-                sc[r] = _mm512_mask_mov_ps(_mm512_set1_ps(a_sc[r][g]), (__mmask16)0xFF00u,
-                                           _mm512_set1_ps(a_sc[r][g + 1]));
+                if constexpr (R > 1) {
+                    sc[r] = _mm512_mask_mov_ps(_mm512_set1_ps(a_sc[r][g]), (__mmask16)0xFF00u,
+                                               _mm512_set1_ps(a_sc[r][g + 1]));
+                }
             }
             for (int wr = 0; wr < WRows; ++wr) {
                 const __m512i we = _mm512_cvtepi8_epi16(_mm512_castsi512_si256(lo[wr]));
                 const __m512i wo = _mm512_cvtepi8_epi16(_mm512_castsi512_si256(hi[wr]));
                 const uint8_t* sg = s0 + (int64_t)wr * ss + g;
-                const __m512 wsv = _mm512_mask_mov_ps(
-                    _mm512_set1_ps(mx_e8m0_to_f32(sg[0])), (__mmask16)0xFF00u,
-                    _mm512_set1_ps(mx_e8m0_to_f32(sg[1])));
-                for (int r = 0; r < R; ++r) {
-                    const __m512i d = _mm512_add_epi32(_mm512_madd_epi16(we, ae[r]),
-                                                       _mm512_madd_epi16(wo, ao[r]));
-                    f[wr][r] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), _mm512_mul_ps(wsv, sc[r]),
-                                               f[wr][r]);
+                if constexpr (R == 1) {
+                    const __m512 sv = _mm512_mask_mov_ps(
+                        _mm512_set1_ps(kMxE8m0Lut.v[sg[0]] * a_sc[0][g]), (__mmask16)0xFF00u,
+                        _mm512_set1_ps(kMxE8m0Lut.v[sg[1]] * a_sc[0][g + 1]));
+                    const __m512i d = _mm512_add_epi32(_mm512_madd_epi16(we, ae[0]),
+                                                       _mm512_madd_epi16(wo, ao[0]));
+                    f[wr][0] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), sv, f[wr][0]);
+                } else {
+                    const __m512 wsv = _mm512_mask_mov_ps(
+                        _mm512_set1_ps(kMxE8m0Lut.v[sg[0]]), (__mmask16)0xFF00u,
+                        _mm512_set1_ps(kMxE8m0Lut.v[sg[1]]));
+                    for (int r = 0; r < R; ++r) {
+                        const __m512i d = _mm512_add_epi32(_mm512_madd_epi16(we, ae[r]),
+                                                           _mm512_madd_epi16(wo, ao[r]));
+                        f[wr][r] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), _mm512_mul_ps(wsv, sc[r]),
+                                                   f[wr][r]);
+                    }
                 }
             }
         }
@@ -540,21 +559,32 @@ __attribute__((target("avx512f,avx512bw,fma"))) inline void dot_mx_i16_loreg_avx
             for (int r = 0; r < R; ++r) {
                 ae[r] = _mm512_loadu_si512(a_ev[r] + (size_t)(g + 2) * 16);
                 ao[r] = _mm512_loadu_si512(a_od[r] + (size_t)(g + 2) * 16);
-                sc[r] = _mm512_mask_mov_ps(_mm512_set1_ps(a_sc[r][g + 2]), (__mmask16)0xFF00u,
-                                           _mm512_set1_ps(a_sc[r][g + 3]));
+                if constexpr (R > 1) {
+                    sc[r] = _mm512_mask_mov_ps(_mm512_set1_ps(a_sc[r][g + 2]), (__mmask16)0xFF00u,
+                                               _mm512_set1_ps(a_sc[r][g + 3]));
+                }
             }
             for (int wr = 0; wr < WRows; ++wr) {
                 const __m512i we = _mm512_cvtepi8_epi16(_mm512_extracti64x4_epi64(lo[wr], 1));
                 const __m512i wo = _mm512_cvtepi8_epi16(_mm512_extracti64x4_epi64(hi[wr], 1));
                 const uint8_t* sg = s0 + (int64_t)wr * ss + g + 2;
-                const __m512 wsv = _mm512_mask_mov_ps(
-                    _mm512_set1_ps(mx_e8m0_to_f32(sg[0])), (__mmask16)0xFF00u,
-                    _mm512_set1_ps(mx_e8m0_to_f32(sg[1])));
-                for (int r = 0; r < R; ++r) {
-                    const __m512i d = _mm512_add_epi32(_mm512_madd_epi16(we, ae[r]),
-                                                       _mm512_madd_epi16(wo, ao[r]));
-                    f[wr][r] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), _mm512_mul_ps(wsv, sc[r]),
-                                               f[wr][r]);
+                if constexpr (R == 1) {
+                    const __m512 sv = _mm512_mask_mov_ps(
+                        _mm512_set1_ps(kMxE8m0Lut.v[sg[0]] * a_sc[0][g + 2]), (__mmask16)0xFF00u,
+                        _mm512_set1_ps(kMxE8m0Lut.v[sg[1]] * a_sc[0][g + 3]));
+                    const __m512i d = _mm512_add_epi32(_mm512_madd_epi16(we, ae[0]),
+                                                       _mm512_madd_epi16(wo, ao[0]));
+                    f[wr][0] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), sv, f[wr][0]);
+                } else {
+                    const __m512 wsv = _mm512_mask_mov_ps(
+                        _mm512_set1_ps(kMxE8m0Lut.v[sg[0]]), (__mmask16)0xFF00u,
+                        _mm512_set1_ps(kMxE8m0Lut.v[sg[1]]));
+                    for (int r = 0; r < R; ++r) {
+                        const __m512i d = _mm512_add_epi32(_mm512_madd_epi16(we, ae[r]),
+                                                           _mm512_madd_epi16(wo, ao[r]));
+                        f[wr][r] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), _mm512_mul_ps(wsv, sc[r]),
+                                                   f[wr][r]);
+                    }
                 }
             }
         }
@@ -606,6 +636,76 @@ __attribute__((target("avx512f,avx512bw,fma"))) void dot_mx_i16_nw_avx512bw(
         break;
     default: break;
     }
+}
+
+/* Specialized R=1, WRows=8 AVX-512BW MXFP4 microkernel for dominant single-row decode jobs.
+ * Reuses loaded activation blocks across 8 weight rows while staying ~20 ZMMs peak (zero spills). */
+__attribute__((target("avx512f,avx512bw,fma"))) void dot_mx_i16_r1_8w_avx512bw(
+    const uint8_t* w0, int64_t ws, const uint8_t* s0, int64_t ss, int ng,
+    const int16_t* a_ev, const int16_t* a_od, const float* a_sc,
+    bool pf_ok, float* out) {
+    const __m512i lut = _mm512_broadcast_i32x4(
+        _mm_setr_epi8(0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12));
+    const __m512i mask0f = _mm512_set1_epi8(0x0f);
+    __m512 f[8];
+    for (int wr = 0; wr < 8; ++wr) f[wr] = _mm512_setzero_ps();
+    if (pf_ok) {
+        for (int wr = 0; wr < 8; ++wr)
+            _mm_prefetch((const char*)(s0 + (int64_t)(wr + 8) * ss), _MM_HINT_T0);
+    }
+    int g = 0;
+    for (; g + 4 <= ng; g += 4) {
+        const __m512i ae0 = _mm512_loadu_si512(a_ev + (size_t)g * 16);
+        const __m512i ao0 = _mm512_loadu_si512(a_od + (size_t)g * 16);
+        const __m512i ae1 = _mm512_loadu_si512(a_ev + (size_t)(g + 2) * 16);
+        const __m512i ao1 = _mm512_loadu_si512(a_od + (size_t)(g + 2) * 16);
+        const float as0 = a_sc[g], as1 = a_sc[g + 1], as2 = a_sc[g + 2], as3 = a_sc[g + 3];
+        for (int wr = 0; wr < 8; ++wr) {
+            if (pf_ok)
+                _mm_prefetch((const char*)(w0 + (int64_t)(wr + 8) * ws + (int64_t)g * 16), _MM_HINT_T0);
+            const __m512i raw = _mm512_loadu_si512(w0 + (int64_t)wr * ws + (int64_t)g * 16);
+            const __m512i lo = _mm512_shuffle_epi8(lut, _mm512_and_si512(raw, mask0f));
+            const __m512i hi = _mm512_shuffle_epi8(lut, _mm512_and_si512(_mm512_srli_epi16(raw, 4), mask0f));
+            const uint8_t* sg = s0 + (int64_t)wr * ss + g;
+            {
+                const __m512i we = _mm512_cvtepi8_epi16(_mm512_castsi512_si256(lo));
+                const __m512i wo = _mm512_cvtepi8_epi16(_mm512_castsi512_si256(hi));
+                const __m512i d0 = _mm512_add_epi32(_mm512_madd_epi16(we, ae0),
+                                                    _mm512_madd_epi16(wo, ao0));
+                const __m512 sv0 = _mm512_mask_mov_ps(
+                    _mm512_set1_ps(kMxE8m0Lut.v[sg[0]] * as0), (__mmask16)0xFF00u,
+                    _mm512_set1_ps(kMxE8m0Lut.v[sg[1]] * as1));
+                f[wr] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d0), sv0, f[wr]);
+            }
+            {
+                const __m512i we = _mm512_cvtepi8_epi16(_mm512_extracti64x4_epi64(lo, 1));
+                const __m512i wo = _mm512_cvtepi8_epi16(_mm512_extracti64x4_epi64(hi, 1));
+                const __m512i d1 = _mm512_add_epi32(_mm512_madd_epi16(we, ae1),
+                                                    _mm512_madd_epi16(wo, ao1));
+                const __m512 sv1 = _mm512_mask_mov_ps(
+                    _mm512_set1_ps(kMxE8m0Lut.v[sg[2]] * as2), (__mmask16)0xFF00u,
+                    _mm512_set1_ps(kMxE8m0Lut.v[sg[3]] * as3));
+                f[wr] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d1), sv1, f[wr]);
+            }
+        }
+    }
+    float tail_acc[8] = {};
+    for (; g < ng; ++g) {
+        static const int8_t kI8[16] = { 0,1,2,3,4,6,8,12, 0,-1,-2,-3,-4,-6,-8,-12 };
+        const float as_g = a_sc[g];
+        for (int wr = 0; wr < 8; ++wr) {
+            const uint8_t* wg = w0 + (int64_t)wr * ws + (int64_t)g * 16;
+            const float ws_f = kMxE8m0Lut.v[s0[(int64_t)wr * ss + g]];
+            int32_t s = 0;
+            for (int i = 0; i < 16; ++i) {
+                const uint8_t b = wg[i];
+                s += (int32_t)kI8[b & 15u] * a_ev[(size_t)g * 16 + i] +
+                     (int32_t)kI8[b >> 4] * a_od[(size_t)g * 16 + i];
+            }
+            tail_acc[wr] += (float)s * (ws_f * as_g);
+        }
+    }
+    for (int wr = 0; wr < 8; ++wr) out[wr] = _mm512_reduce_add_ps(f[wr]) + tail_acc[wr];
 }
 
 void prep_row_mxfp4(const uint8_t* aq, const float* as, int n, float* a_even, float* a_odd) {
@@ -704,7 +804,7 @@ __attribute__((target("avx512f,avx512bw,avx512dq,avx512vl,fma"))) void dot_mx_4w
     }
 }
 
-inline void mx_quant_blk32_i16(const float* hg, int ue8m0, bool use512,
+__attribute__((noinline)) inline void mx_quant_blk32_i16(const float* hg, int ue8m0, bool use512,
                                int16_t* dev, int16_t* dod, float* sc_out) {
     float am = 0.0f;
     for (int i = 0; i < 32; ++i) am = std::max(am, std::fabs(hg[i]));
@@ -1345,7 +1445,7 @@ void ct_worker(CtState& x, int id) {
                 x.item0[0][j] = ia;
                 x.item0[2][j] = ic;
                 ia += (int)((w_mult * x.wq[jb.cls & 1] + kGuChunk - 1) / kGuChunk);
-                ic += (x.n_embd + kDnChunk - 1) / kDnChunk;
+                ic += (x.n_embd + x.dn_chunk - 1) / x.dn_chunk;
                 for (int i = 0; i < jb.n && ti < kCtMaxSlots; ++i) {
                     const int row = jb.row0 + i;
                     if (row < 0 || row >= kCtMaxSlots) continue;
@@ -1492,7 +1592,18 @@ void ct_worker(CtState& x, int id) {
                 const uint8_t* S = (const uint8_t*)(uintptr_t)jb.gus;
                 if (use_mx_i16) {
                     for (int64_t n = n0; n < n1;) {
-                        if (ng_e <= ct_wrows4_max_ng() && n + 4 <= n1) {
+                        if (nr == 1 && ng_e <= ct_wrows4_max_ng() && n + 8 <= n1) {
+                            dot_mx_i16_r1_8w_avx512bw(
+                                W + n * ws1, ws1, S + n * ss1, ss1, ng_e,
+                                tl_ae16p[0], tl_ao16p[0], tl_as16p[0],
+                                n + 16 <= n1, tl_tmp4.data());
+                            float* dst = fuse_ab
+                                ? (tl_blk.data() + (size_t)(n - n0))
+                                : (x.gbuf.data() + (size_t)x.job_ti[j] * (2 * kCtMaxFf) + n);
+                            for (int wr = 0; wr < 8; ++wr)
+                                dst[wr] = mx_relu2c_f32(tl_tmp4[(size_t)wr], x.relu2_limit, x.relu2_round);
+                            n += 8;
+                        } else if (ng_e <= ct_wrows4_max_ng() && n + 4 <= n1) {
                             dot_mx_i16_nw_avx512bw<4>(
                                 W + n * ws1, ws1, S + n * ss1, ss1, ng_e,
                                 tl_ae16p.data(), tl_ao16p.data(), tl_as16p.data(),
@@ -1636,8 +1747,8 @@ void ct_worker(CtState& x, int id) {
                 const int64_t fc = x.wq[jb.cls & 1];
                 const int ng_f = (int)(fc / 32);
                 const int64_t ws2 = fc / 2, ss2 = ng_f;
-                const int64_t n0 = (k - x.item0[2][j]) * kDnChunk;
-                const int64_t n1 = std::min<int64_t>(n0 + kDnChunk, n_embd);
+                const int64_t n0 = (k - x.item0[2][j]) * x.dn_chunk;
+                const int64_t n1 = std::min<int64_t>(n0 + x.dn_chunk, n_embd);
                 const int nr = x.job_ti[j + 1] - x.job_ti[j];
                 for (int r = 0; r < nr; ++r) {
                     const int ti = x.job_ti[j] + r;
@@ -1654,7 +1765,16 @@ void ct_worker(CtState& x, int id) {
                 const uint8_t* S = (const uint8_t*)(uintptr_t)jb.dns;
                 if (use_mx_i16) {
                     for (int64_t n = n0; n < n1;) {
-                        if (ng_f <= ct_wrows4_max_ng() && n + 4 <= n1) {
+                        if (nr == 1 && ng_f <= ct_wrows4_max_ng() && n + 8 <= n1) {
+                            dot_mx_i16_r1_8w_avx512bw(
+                                W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
+                                tl_ae16p[0], tl_ao16p[0], tl_as16p[0],
+                                n + 16 <= n1, tl_tmp4.data());
+                            const size_t row = (size_t)x.ti_row[x.job_ti[j]] * n_embd + n;
+                            for (int wr = 0; wr < 8; ++wr)
+                                x.plane[row + wr] = rad_f32_to_bf16(tl_tmp4[(size_t)wr]);
+                            n += 8;
+                        } else if (ng_f <= ct_wrows4_max_ng() && n + 4 <= n1) {
                             dot_mx_i16_nw_avx512bw<4>(
                                 W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
                                 tl_ae16p.data(), tl_ao16p.data(), tl_as16p.data(),
@@ -1798,8 +1918,8 @@ void ct_worker(CtState& x, int id) {
                 const CtJob& jb = x.jobs[j];
                 const int64_t fc = x.wq[jb.cls & 1];
                 const int nb = (int)(fc / 128);
-                const int64_t n0 = (k - x.item0[2][j]) * kDnChunk;
-                const int64_t n1 = std::min<int64_t>(n0 + kDnChunk, n_embd);
+                const int64_t n0 = (k - x.item0[2][j]) * x.dn_chunk;
+                const int64_t n1 = std::min<int64_t>(n0 + x.dn_chunk, n_embd);
                 const int nr = x.job_ti[j + 1] - x.job_ti[j];
                 for (int r = 0; r < nr; ++r) {
                     const int ti = x.job_ti[j] + r;
@@ -1959,6 +2079,12 @@ void Ctx::ct_open(const uint64_t* lo, const uint64_t* hi, int n) {
     x->pf_dist = std::clamp(env_int("RADIANCE_CPU_TAIL_PF", 2), 0, 8);
     x->mx_legacy = env_int("RADIANCE_CPU_TAIL_MX_LEGACY", 0) != 0;
     x->cap = std::clamp(env_int("RADIANCE_CPU_TAIL_MAX", kCtMaxJobs), 0, kCtMaxJobs);
+    x->gpu_share = std::clamp(env_int("RADIANCE_CPU_TAIL_GPU_SHARE", 0), 0, 4);
+    x->gpu_min_host = std::max(1, env_int("RADIANCE_CPU_TAIL_GPU_MIN_HOST", 5));
+    {
+        const int dc = env_int("RADIANCE_CPUTAIL_DN_CHUNK", 32);
+        x->dn_chunk = (dc == 16 || dc == 32 || dc == 64 || dc == 128) ? dc : 32;
+    }
     x->check = env_int("RADIANCE_CPU_TAIL_CHECK", 0) != 0;
     x->idle_ns = (uint64_t)std::max(1, env_int("RADIANCE_CPU_TAIL_IDLE_MS", 50)) * 1000000ull;
     x->stall_layer = env_int("RADIANCE_CPU_TAIL_TEST_STALL", -1);
@@ -2497,10 +2623,10 @@ int Ctx::ct_post(const RadCpuTail* d) {
                            (void* const*)(x.maps + (size_t)d->layer * kCtMaxNe * 4), x.pools,
                            (const int8_t*)(aq + d->r0 * d->n_embd),
                            (const float*)(as + d->r0 * n_as * 4), (int)d->rows, (int)d->n_embd,
-                           (int)n_as, (int)d->top_k, eff_cap, x.check, x.box, x.done, x.ctl, d->layer,
-                           (int)d->wq[0], (int)d->wq[1], (int)d->wmax, (int)d->fmt,
-                           d->relu2_limit, (int)d->relu2_round, (int)d->ue8m0,
-                           (void*)cur_stream()))
+                           (int)n_as, (int)d->top_k, eff_cap, x.gpu_share, x.gpu_min_host, x.check,
+                           x.box, x.done, x.ctl, d->layer, (int)d->wq[0], (int)d->wq[1],
+                           (int)d->wmax, (int)d->fmt, d->relu2_limit, (int)d->relu2_round,
+                           (int)d->ue8m0, (void*)cur_stream()))
         return RAD_E_DEVICE;
     return 1;
 }

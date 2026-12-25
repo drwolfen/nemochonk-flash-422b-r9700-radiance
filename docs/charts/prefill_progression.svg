@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 460" width="980" height="460" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
   <rect width="980" height="460" rx="12" fill="#0d1117"/>
   <rect x="16" y="16" width="948" height="428" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
-  <text x="42" y="54" fill="#e6edf3" font-size="22" font-weight="700">Cold Prefill Throughput by Context Length: v1.1.0 vs v2.0.0-p1 vs v2.0.0</text>
-  <text x="42" y="78" fill="#8b949e" font-size="13">Dual R9700 gfx1201 TP=2 | v2.0.0 (p2_32k_p4096_s85): +17.7% to +28.3% faster cold prefill across 8K-130K | Higher is better</text>
+  <text x="42" y="54" fill="#e6edf3" font-size="22" font-weight="700">Cold Prefill Throughput by Context Length: v1.1.0 vs v2.0.0 vs v2.1.0</text>
+  <text x="42" y="78" fill="#8b949e" font-size="13">Dual R9700 gfx1201 TP=2 | v2.1.0 (p2_share1): +19.7% to +30.6% faster cold prefill across 8K-130K | Higher is better</text>
   <line x1="86" y1="386.0" x2="926" y2="386.0" stroke="#30363d" stroke-width="1"/>
   <text x="74" y="390.0" fill="#8b949e" font-size="12" text-anchor="end">0</text>
   <line x1="86" y1="324.1" x2="926" y2="324.1" stroke="#30363d" stroke-width="1"/>
@@ -16,52 +16,52 @@
   <text x="34" y="256.0" fill="#8b949e" font-size="12" text-anchor="middle" transform="rotate(-90 34 256.0)">tok/s</text>
   <rect x="105.0" y="360.1" width="30" height="25.9" rx="4" fill="#58a6ff" opacity="0.93"/>
   <text x="120.0" y="355.1" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">210</text>
-  <rect x="141.0" y="358.3" width="30" height="27.7" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <text x="156.0" y="353.3" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">224</text>
-  <rect x="177.0" y="358.9" width="30" height="27.1" rx="4" fill="#3fb950" opacity="0.93"/>
-  <text x="192.0" y="353.9" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">219</text>
+  <rect x="141.0" y="358.9" width="30" height="27.1" rx="4" fill="#bc8cff" opacity="0.93"/>
+  <text x="156.0" y="353.9" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">219</text>
+  <rect x="177.0" y="358.4" width="30" height="27.6" rx="4" fill="#3fb950" opacity="0.93"/>
+  <text x="192.0" y="353.4" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">223</text>
   <text x="156.0" y="410" fill="#e6edf3" font-size="13" font-weight="600" text-anchor="middle">1.1K</text>
   <rect x="245.0" y="287.2" width="30" height="98.8" rx="4" fill="#58a6ff" opacity="0.93"/>
   <text x="260.0" y="282.2" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">798</text>
-  <rect x="281.0" y="287.5" width="30" height="98.5" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <text x="296.0" y="282.5" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">795</text>
-  <rect x="317.0" y="266.0" width="30" height="120.0" rx="4" fill="#3fb950" opacity="0.93"/>
-  <text x="332.0" y="261.0" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">969</text>
+  <rect x="281.0" y="266.0" width="30" height="120.0" rx="4" fill="#bc8cff" opacity="0.93"/>
+  <text x="296.0" y="261.0" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">969</text>
+  <rect x="317.0" y="263.3" width="30" height="122.7" rx="4" fill="#3fb950" opacity="0.93"/>
+  <text x="332.0" y="258.3" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">991</text>
   <text x="296.0" y="410" fill="#e6edf3" font-size="13" font-weight="600" text-anchor="middle">8.4K</text>
   <rect x="385.0" y="251.8" width="30" height="134.2" rx="4" fill="#58a6ff" opacity="0.93"/>
   <text x="400.0" y="246.8" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1084</text>
-  <rect x="421.0" y="256.1" width="30" height="129.9" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <text x="436.0" y="251.1" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1049</text>
-  <rect x="457.0" y="226.5" width="30" height="159.5" rx="4" fill="#3fb950" opacity="0.93"/>
-  <text x="472.0" y="221.5" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1288</text>
+  <rect x="421.0" y="226.5" width="30" height="159.5" rx="4" fill="#bc8cff" opacity="0.93"/>
+  <text x="436.0" y="221.5" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1288</text>
+  <rect x="457.0" y="220.9" width="30" height="165.1" rx="4" fill="#3fb950" opacity="0.93"/>
+  <text x="472.0" y="215.9" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1334</text>
   <text x="436.0" y="410" fill="#e6edf3" font-size="13" font-weight="600" text-anchor="middle">19.6K</text>
   <rect x="525.0" y="219.1" width="30" height="166.9" rx="4" fill="#58a6ff" opacity="0.93"/>
   <text x="540.0" y="214.1" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1348</text>
-  <rect x="561.0" y="219.7" width="30" height="166.3" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <text x="576.0" y="214.7" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1343</text>
-  <rect x="597.0" y="189.7" width="30" height="196.3" rx="4" fill="#3fb950" opacity="0.93"/>
-  <text x="612.0" y="184.7" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1586</text>
+  <rect x="561.0" y="189.7" width="30" height="196.3" rx="4" fill="#bc8cff" opacity="0.93"/>
+  <text x="576.0" y="184.7" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1586</text>
+  <rect x="597.0" y="186.3" width="30" height="199.7" rx="4" fill="#3fb950" opacity="0.93"/>
+  <text x="612.0" y="181.3" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1613</text>
   <text x="576.0" y="410" fill="#e6edf3" font-size="13" font-weight="600" text-anchor="middle">33.9K</text>
   <rect x="665.0" y="217.0" width="30" height="169.0" rx="4" fill="#58a6ff" opacity="0.93"/>
   <text x="680.0" y="212.0" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1365</text>
-  <rect x="701.0" y="207.7" width="30" height="178.3" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <text x="716.0" y="202.7" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1440</text>
-  <rect x="737.0" y="169.2" width="30" height="216.8" rx="4" fill="#3fb950" opacity="0.93"/>
-  <text x="752.0" y="164.2" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1751</text>
+  <rect x="701.0" y="169.2" width="30" height="216.8" rx="4" fill="#bc8cff" opacity="0.93"/>
+  <text x="716.0" y="164.2" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1751</text>
+  <rect x="737.0" y="165.3" width="30" height="220.7" rx="4" fill="#3fb950" opacity="0.93"/>
+  <text x="752.0" y="160.3" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1782</text>
   <text x="716.0" y="410" fill="#e6edf3" font-size="13" font-weight="600" text-anchor="middle">67.7K</text>
   <rect x="805.0" y="199.0" width="30" height="187.0" rx="4" fill="#58a6ff" opacity="0.93"/>
   <text x="820.0" y="194.0" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1511</text>
-  <rect x="841.0" y="199.0" width="30" height="187.0" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <text x="856.0" y="194.0" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1510</text>
-  <rect x="877.0" y="154.1" width="30" height="231.9" rx="4" fill="#3fb950" opacity="0.93"/>
-  <text x="892.0" y="149.1" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1873</text>
+  <rect x="841.0" y="154.1" width="30" height="231.9" rx="4" fill="#bc8cff" opacity="0.93"/>
+  <text x="856.0" y="149.1" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1873</text>
+  <rect x="877.0" y="153.1" width="30" height="232.9" rx="4" fill="#3fb950" opacity="0.93"/>
+  <text x="892.0" y="148.1" fill="#e6edf3" font-size="9.5" font-weight="600" text-anchor="middle">1881</text>
   <text x="856.0" y="410" fill="#e6edf3" font-size="13" font-weight="600" text-anchor="middle">130.1K</text>
   <rect x="640" y="94" width="290" height="24" rx="6" fill="#172b20" stroke="#3fb950" stroke-width="1"/>
-  <text x="785" y="110" fill="#3fb950" font-size="12" font-weight="700" text-anchor="middle">130K: 86.11s -&gt; 69.44s (+24.0%)</text>
+  <text x="785" y="110" fill="#3fb950" font-size="12" font-weight="700" text-anchor="middle">130K: 86.11s -&gt; 69.15s (+24.5%)</text>
   <rect x="86" y="426" width="12" height="12" rx="3" fill="#58a6ff"/>
   <text x="104" y="436" fill="#e6edf3" font-size="12">v1.1.0 (16K, p2048)</text>
   <rect x="331" y="426" width="12" height="12" rx="3" fill="#bc8cff"/>
-  <text x="349" y="436" fill="#e6edf3" font-size="12">v2.0.0-p1 (16K, p2048)</text>
+  <text x="349" y="436" fill="#e6edf3" font-size="12">v2.0.0 (32K, p4096, s85)</text>
   <rect x="576" y="426" width="12" height="12" rx="3" fill="#3fb950"/>
-  <text x="594" y="436" fill="#e6edf3" font-size="12">v2.0.0 (32K, p4096, s85)</text>
+  <text x="594" y="436" fill="#e6edf3" font-size="12">v2.1.0 (32K, share1, dn32)</text>
 </svg>

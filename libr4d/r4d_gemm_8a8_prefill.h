@@ -160,6 +160,9 @@ __device__ __forceinline__ void gemm_8a8_prefill_body(
         bm = lin % m_blks;
         bn = lin / m_blks;
     }
+    // One value for all lanes. Told so, the compiler keeps what derives from it in scalar registers.
+    bm = __builtin_amdgcn_readfirstlane(bm);
+    bn = __builtin_amdgcn_readfirstlane(bn);
     const uint32_t m0 = bm * kBM, n0 = bn * kPBN;
     const uint32_t ksuper = K / kSuperK, nkb = K / SB;
     pre.begin(bm, bn, &s_a[0][0]);
@@ -230,8 +233,9 @@ __device__ __forceinline__ void gemm_8a8_prefill_body(
     /* A 128-wide signed int8 dot product satisfies |sum| <= 128 * 128 * 128 = 2^21 < 2^22, so
      * starting the int32 accumulator at kRbBias (0x4B400000, 12582912.0f) makes the slot read as
      * f32 equal 12582912.0f + sum with zero rounding, and subtracting kRbBiasF is bit-exact to
-     * (float)sum while using VOPD-eligible v_add_f32 instead of v_cvt_f32_i32. */
-    constexpr bool kBiasAcc = (RB != 0) || (SB == kBlock);
+     * (float)sum while using VOPD-eligible v_add_f32 instead of v_cvt_f32_i32. A 256-wide one stays
+     * below 2^22 too, because weight codes are within +-127: 256 * 128 * 127 = 4161536 < 4194304. */
+    constexpr bool kBiasAcc = (RB != 0) || (SB == kBlock) || (SB == 256u);
     constexpr uint32_t kCI = RB == 8 ? kPTW : 1u;   // corr's tiles: one per tile, or the wave's
     f8v raw[kPTW][kPTA], out[kPTW][kPTA];
     float corr[kCI][kPTA];
@@ -430,9 +434,25 @@ __device__ __forceinline__ void gemm_8a8_prefill_body(
                         wsc[2 * t + 1] = __uint_as_float(d[t] & 0xFFFF0000u);
                     }
                 }
+                /* -bias * scale is exact (a bf16 scale has 8 significant bits, the bias is 3 * 2^22), so
+                 * fma(raw, wsc, wbias) is sum * wsc rounded once: a slot folds in two instructions, not
+                 * three. The activation's scale is a full f32; its product with the bias would round. */
+                float wbias[8];
+#pragma unroll
+                for (uint32_t t = 0; t < 8u; ++t) wbias[t] = -kRbBiasF * wsc[t];
 #pragma unroll
                 for (uint32_t j = 0; j < kPTA; ++j) {
                     const float as = asv[j];
+                    if constexpr (kBiasAcc) {
+                        float rw[8];
+#pragma unroll
+                        for (uint32_t t = 0; t < 8u; ++t)
+                            rw[t] = __builtin_fmaf(raw[i][j][t], wsc[t], wbias[t]);
+#pragma unroll
+                        for (uint32_t t = 0; t < 8u; ++t)
+                            out[i][j][t] = __builtin_fmaf(rw[t], as, out[i][j][t]);
+                        continue;
+                    }
                     float s[8], rf[8];
 #pragma unroll
                     for (uint32_t t = 0; t < 8u; ++t) s[t] = as * wsc[t];

@@ -2,6 +2,39 @@
 
 All notable changes to `drwolfen/nemochonk-flash-422b-r9700-radiance` are documented in this file.
 
+## [2.1.0] - 2026-12-25
+
+Two-pass decode-recovery, Skylake-SP AVX-512BW MXFP4 `CPU-TAIL`, hybrid CPU+GPU host-expert split, and Hermes decisiveness release. Recovers and surpasses `v1.1.0` decode throughput at full `32K` spanned prefill while setting new records across **every** throughput and quality metric.
+
+### Performance Highlights (`p2_share1` vs `v2.0.0` / `v1.1.0` / Stock `v2.13.0`)
+- **`c=1` warm decode (`32K`):** **`48.56 med / 49.04 peak`** (`+2.09` vs `v2.0.0` `46.47`, `+1.98` vs `v1.1.0` `s2049` `46.58`, **`4.13×`** vs stock `11.75`; `55.91` peak / `39.97 ms` best step in `10B-warm`).
+- **`c=2` aggregate decode:** **`61.19 tok/s`** (`[35.89, 34.38]`; **`+16.0%`** vs `v2.0.0` `52.76`, **`+17.1%`** vs `v1.1.0` `52.25`, **`4.77×`** vs stock `12.84`).
+- **`114.5K` warm decode (`100%` hit):** **`39.44 tok/s`** (`prime 61.79s`; **`+11.7%`** vs `v2.0.0` `35.30`, **`+15.4%`** vs `v1.1.0` `34.17`, **`4.83×`** vs stock `8.16`).
+- **Cold prefill (`+19.7%` to `+30.6%` across `8K–130K` vs `v1.1.0`, beats `v2.0.0` at every length):**
+  - `1.1K`: `223.1 tok/s` (`5.04s`) · `8.4K`: `991.1` (`8.48s`) · `19.6K`: `1,333.9` (`14.68s`)
+  - `33.9K`: `1,613.0` (`21.01s`) · `67.7K`: `1,782.2` (`37.98s`) · `130.1K`: **`1,881.3`** (`69.15s`, `0.17s` warm **`398.8×`**)
+- **Hermes 8-turn agentic (`44K→66K`, 23 tools):** **`123.52s` wall** (`2.42×` vs stock `298.72s`), cold T0 **`33.92s`**, warm TTFT med **`5.63s`**, warm decode **`46.16 med / 47.01 mean / 55.68 peak tok/s`**.
+- **Vision & Tools:** PNG/SVG **`3.95s / 5.11s`** (pass), tool calls **`2.39s / 2.38s`** (pass).
+- **Quality & Stress:** **`10/10` IQ** (incl. `linux_cmd`), **`4/4` cyber (`0` refusals, incl. `sigma_yara_ps`)**, **`3/3` Hermes stress**.
+- **`profile-ops` total step:** **`106.21 ms/step`** (`-14.1%` vs `v2.0.0` `123.65`, `-9.9%` vs `v1.1.0` `117.92`; host wait `84.34 → 60.00 ms/step`, **`-28.9%`**).
+- **Hermes decisiveness (`9D` probe):** `reasoning_effort=low`, `thinking_token_budget=2048`, `presence_penalty=0.0` cut reasoning **`-61.8%`**, hesitation **`-71.0%`**, latency **`2.11×`** (`109.11s → 51.70s`), improving accuracy **`3/4 → 4/4`**.
+
+### Added & Changed
+- **VRAM Arena & Scratch Recovery (`+3.1 GiB` permanent experts, `+5.0 GiB` total `decode_pool` at `32K`):**
+  - `arch/mistrallarge5/rad_block_latent_moe.h`: row-chunked `NemoChonkDense` (`RADIANCE_ML5_DENSE_PASS_ROWS=4096`, `-1,545 MiB/card`) and `NemoChonkMoe` shared expert (`RADIANCE_ML5_SHEXP_PASS_ROWS=4096`, `-491 MiB/card`).
+  - `arch/mistrallarge5/rad_block_ml5_mtp.h`: skip dead `mtp.concat.{q8,s8}` when `eh_proj` is BF16 (`-357.5 MiB/card`).
+  - `libr4d/r4d_gdp.hip`: `RADIANCE_GDP_CHUNK_SCRATCH_MAX_M=4096` (`scratch 657.50 → 82.19 MiB`, **`-575.31 MiB/card`** unlent VRAM; zero-scratch fallback handles `T > 4096`).
+  - `core/build/rad_builder.cpp` + `core/runtime/{ctx.h,ctx.cpp,issue.cpp}`: exclude `RAD_DOMAIN_HOST` from device `scratch_bytes` (`-46.50 MiB/card`) and allocate 4 KiB-aligned lazy host scratch (`ensure_host_scratch()`).
+  - `libr4d/r4d_rows.cpp`, `libr4d/r4d_ar_entry.hip`, `kernelcommon/rad_ar_entry.h`: row-windowed `ar_wres_write`, `ar_wres_write_read_had_quant_{i8g,iq8r}`, and `ar_gather_rmsnorm_had_quant_{i8g,iq8r}` (`ar_gather` `-45.6%` ms/step vs `v2.0.0`); registered in `ar_row_decl_ok()`.
+  - `core/engine.cpp`: `RADIANCE_ARENA_HOLD_MS=50` when `!sched_.prefill_continues()` (retains `2000 ms` during continuing prefill).
+  - `libr4d/r4d_moe_mxfp4.hip`: `RADIANCE_MOE_RUN_K3584_MAX_T=32` (preserves decode win, eliminates `T01` prefill spike).
+- **Hybrid CPU+GPU Host-Expert Split (`core/runtime/cputail.{h,hip,cpp}`):** `RADIANCE_CPU_TAIL_GPU_SHARE=1`, `RADIANCE_CPU_TAIL_GPU_MIN_HOST=5` steers the top-1 highest-row-count host expert back to GPU zero-copy concurrently with CPU-TAIL.
+- **AVX-512BW MXFP4 `CPU-TAIL` Optimization (`core/runtime/cputail.{cpp,_state.h}`):** Branchless `kMxE8m0Lut`, 1-line-ahead `_mm_prefetch` (eliminates Skylake-SP LFB flooding), specialized `R=1, WRows=8` microkernel (`dot_mx_i16_r1_8w_avx512bw`, zero spills), `R==1` fused scale, `noinline` `mx_quant_blk32_i16`, and `RADIANCE_CPUTAIL_DN_CHUNK=32` (`716 us/L @ 59.1 GB/s`, `705.8 us/L @ 63.6 GB/s` in `10B`, `0` timeouts across `362K` layers).
+- **Adaptive Draft Timer Fix (`core/engine_draft.cpp`):** Raised cycle cutoff `30 ms → 250 ms` so `45–70 ms` decode cycles report real timing (`K=3`: `52.1 ms / 2.069 acc = 58.9 tok/s`).
+- **Upstream Radiance PRs:** Merged `#1761` (IQ8R `SB=256`), `#1751`, `#1752` (kept per-class `demand_mean_by_class_`), `#1758`. Intentionally skipped `#1757` (would disable CPU-TAIL on clamped `relu2`).
+- **Fixed `r4d_selftest` & `v2.0.0` Docs:** Updated `libr4d/r4d_selftest.cpp:36922` for windowed AR dispatch counts (`666/666`, `0 failure(s)`). Corrected `v1.1.0` `s2049`/`s4097` agentic attribution and `v2.0.0` `596.62 MiB` permanent experts note in docs.
+- **Baked `Dockerfile` Defaults:** Added `ML5_DENSE_PASS_ROWS=4096`, `ML5_SHEXP_PASS_ROWS=4096`, `ARENA_HOLD_MS=50`, `MOE_RUN_K3584_MAX_T=32`, `GDP_CHUNK_SCRATCH_MAX_M=4096`, `CPU_TAIL_GPU_SHARE=1`, `CPU_TAIL_GPU_MIN_HOST=5`, `CPUTAIL_DN_CHUNK=32`, `THINK_SOFT_CLOSE_FRAC=0.70`.
+
 ## [2.0.0] - 2026-12-25
 
 Major Pass 1 + Pass 2 release adding upstream Radiance PRs (`#1710`, `#1702`, `#1703`, `#1705`, `#1716`, `#1730`, `#1731`), zero-spill `K=3584` MXFP4 decode run kernel, Skylake-SP `WRows=4` `CPU-TAIL`, `32K/16K` spanned prefill with `pass_rows=4096` and `stager_max_frac=85`, and a 15-crate Rust workspace backing 44 host/runtime files (`0` portable ISA violations).

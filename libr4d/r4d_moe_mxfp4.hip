@@ -3350,15 +3350,25 @@ int body(const RadArgs* a, RadStream stream) {
                                   0, (const uint8_t*)aq->data, (const float*)as->data, w[0]->data,
                                   s[0]->data, w[1]->data, s[1]->data, (const int*)sorted->data,
                                   (const int*)off->data, (uint16_t*)y->data, m);
-        /* Flash-422B down-proj decode run form (K = 3584 = 7 * 512, N <= 1536). */
+        /* Flash-422B down-proj decode run form (K = 3584 = 7 * 512, N <= 1536).
+         * Gate to narrow decode/verify steps (RADIANCE_MOE_RUN_K3584_MAX_T, default 32) so
+         * prompt prefills (T=59..512) stay on the faster tiled kernel instead of spiking T01. */
         static const bool run_k3584 = [] {
             const char* ev = std::getenv("RADIANCE_MOE_RUN_K3584");
             return !ev || !*ev || std::strcmp(ev, "0") != 0;
         }();
+        static const int64_t run_k3584_max_t = [] {
+            const char* ev = std::getenv("RADIANCE_MOE_RUN_K3584_MAX_T");
+            if (ev && *ev) {
+                const long long v = std::strtoll(ev, nullptr, 10);
+                if (v > 0) return (int64_t)v;
+            }
+            return (int64_t)32;
+        }();
         if (run_k3584 && kk[0] == 3584 && m.N <= 1536 && m.N % 2 == 0 && m.sorted_a &&
-            m.parts == 1 && m.T <= m.experts && m.T <= INT16_MAX && m.ar % 16 == 0 &&
-            (reinterpret_cast<uintptr_t>(aq->data) & 15) == 0 && m.wrow[0] % 8 == 0 &&
-            m.wrow[1] % 8 == 0)
+            m.parts == 1 && m.T <= run_k3584_max_t && m.T <= m.experts && m.T <= INT16_MAX &&
+            m.ar % 16 == 0 && (reinterpret_cast<uintptr_t>(aq->data) & 15) == 0 &&
+            m.wrow[0] % 8 == 0 && m.wrow[1] % 8 == 0)
             return decode_chain
                        ? R4D_EMIT(stream, (moe_mxfp4_run_k512_kernel<7, r4dchain>), dim3(48),
                                   dim3(256), 0, (const uint8_t*)aq->data, (const float*)as->data,
