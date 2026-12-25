@@ -8,6 +8,7 @@
  * as row AXPYs over head_v. Every decay factor is e^{x}, x <= 0 (ref_gdp.cpp). */
 #include "avx_vec.h"
 #include "avx_common.h"
+#include "rad_gdp_anchor.h"
 
 #include <algorithm>
 #include <cmath>
@@ -351,7 +352,7 @@ void quant_o_had_i8g(const Gdp& g) {
 
 /* The anchor form (state_form "anchor"): libref/ref_gdp.cpp's, the records in the factor block. */
 int64_t rec_len(const Gdp& g) { return 1 + g.n * (g.K + g.V + 1); }
-int64_t rec_tmax(const Gdp& g) { return g.V * g.K / rec_len(g); }
+int64_t rec_tmax(const Gdp& g) { return rad_gdp_anchor_tmax(g.K, g.V, g.n); }
 
 int64_t rec_off(const Gdp& g, int64_t slot, int64_t h, int64_t p) {
     return g.soff(slot, h) + (p / g.K) * g.state->stride[2] + (p % g.K) * g.state->stride[3];

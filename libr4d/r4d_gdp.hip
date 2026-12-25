@@ -40,6 +40,7 @@
 #include "r4d_keyed.h"
 #include "r4d_q8.h"
 
+#include <cstdlib>
 #include <map>
 #include <mutex>
 #include <tuple>
@@ -90,6 +91,7 @@ struct GdpArgs {
   int is0, is1, iw;                  // state_idx strides and width
   int H, V, n, verify;
   int anchor;                        // state_form anchor: column 0 the anchor, column 3 the records
+  int state_nt;                      // non-temporal hint for streaming GDP state (MALL bypass)
   float scale, eps, lower;
   int N;                             // sequences (gdp_chunk's prep kernel walks cu)
   int cw_ld;
@@ -107,6 +109,29 @@ static_assert(sizeof(GdpArgs) <= RAD_CHAIN_KARG_OFF, "GdpArgs overlaps chain rec
 __device__ __forceinline__ float bfv(unsigned short h) {
   return __builtin_bit_cast(float, (unsigned)h << 16);
 }
+using gdp_f32x4 = float __attribute__((ext_vector_type(4)));
+__device__ __forceinline__ float4 gdp_load_f4(const float* p, bool nt) {
+#if defined(__HIP_DEVICE_COMPILE__)
+  if (nt) {
+    const gdp_f32x4 v = __builtin_nontemporal_load((const gdp_f32x4*)p);
+    return make_float4(v[0], v[1], v[2], v[3]);
+  }
+#endif
+  (void)nt;
+  return *(const float4*)p;
+}
+__device__ __forceinline__ void gdp_store_f4(float* p, float4 v, bool nt) {
+#if defined(__HIP_DEVICE_COMPILE__)
+  if (nt) {
+    const gdp_f32x4 u = { v.x, v.y, v.z, v.w };
+    __builtin_nontemporal_store(u, (gdp_f32x4*)p);
+    return;
+  }
+#endif
+  (void)nt;
+  *(float4*)p = v;
+}
+
 // Round to nearest even, as libref's stores do (r4d_gdn_wmma.h's f2bf rounds half away; the
 // outputs here are compared against libref's bytes, and the hi/lo split wants the nearer value).
 __device__ __forceinline__ unsigned short bf_rne(float f) {
@@ -270,7 +295,7 @@ __device__ __forceinline__ void r4d_gdp_update_body(GdpArgs g) {
       const float* sh = g.state + (long)read * g.ss0 + (long)h * g.ss1;
 #pragma unroll
       for (int m = 0; m < 8; ++m) {
-        const float4 x = warm ? *(const float4*)(sh + row_off + 16 * m)
+        const float4 x = warm ? gdp_load_f4(sh + row_off + 16 * m, g.state_nt != 0)
                               : make_float4(0.f, 0.f, 0.f, 0.f);
         S[4 * m] = x.x; S[4 * m + 1] = x.y; S[4 * m + 2] = x.z; S[4 * m + 3] = x.w;
       }
@@ -335,8 +360,9 @@ __device__ __forceinline__ void r4d_gdp_update_body(GdpArgs g) {
         float* sh = g.state + (long)wr * g.ss0 + (long)h * g.ss1;
 #pragma unroll
         for (int m = 0; m < 8; ++m)
-          *(float4*)(sh + row_off + 16 * m) =
-              make_float4(S[4 * m], S[4 * m + 1], S[4 * m + 2], S[4 * m + 3]);
+          gdp_store_f4(sh + row_off + 16 * m,
+                       make_float4(S[4 * m], S[4 * m + 1], S[4 * m + 2], S[4 * m + 3]),
+                       g.state_nt != 0);
       }
     }
     if (t + 1 < e0) lds_barrier();               // the next token's keys overwrite kn
@@ -380,7 +406,7 @@ __device__ __forceinline__ void r4d_gdp_replay_body(GdpArgs g) {
   float S[32];
 #pragma unroll
   for (int m = 0; m < 8; ++m) {
-    const float4 x = warm ? *(const float4*)(a_head + row_off + 16 * m)
+    const float4 x = warm ? gdp_load_f4(a_head + row_off + 16 * m, g.state_nt != 0)
                           : make_float4(0.f, 0.f, 0.f, 0.f);
     S[4 * m] = x.x; S[4 * m + 1] = x.y; S[4 * m + 2] = x.z; S[4 * m + 3] = x.w;
   }
@@ -409,8 +435,9 @@ __device__ __forceinline__ void r4d_gdp_replay_body(GdpArgs g) {
   }
 #pragma unroll
   for (int m = 0; m < 8; ++m)
-    *(float4*)(a_head + row_off + 16 * m) =
-        make_float4(S[4 * m], S[4 * m + 1], S[4 * m + 2], S[4 * m + 3]);
+    gdp_store_f4(a_head + row_off + 16 * m,
+                 make_float4(S[4 * m], S[4 * m + 1], S[4 * m + 2], S[4 * m + 3]),
+                 g.state_nt != 0);
 }
 
 template <class CH>
@@ -620,7 +647,7 @@ __device__ __forceinline__ void r4d_gdp_anchor_v64_body(GdpArgs g) {
       const float* arow = ks->state + (long)anc * ks->ss0 + (long)h * ks->ss1 + (long)e * GKD;
 #pragma unroll
       for (int m = 0; m < kF4; ++m) {
-        const float4 x = warm ? *(const float4*)(arow + 4 * (part + kRowL * m))
+        const float4 x = warm ? gdp_load_f4(arow + 4 * (part + kRowL * m), ks->state_nt != 0)
                               : make_float4(0.f, 0.f, 0.f, 0.f);
         S[4 * m + 0] = x.x; S[4 * m + 1] = x.y; S[4 * m + 2] = x.z; S[4 * m + 3] = x.w;
       }
@@ -1216,8 +1243,9 @@ __device__ __forceinline__ void r4d_gdp_anchor_v64_body(GdpArgs g) {
         float* arow = k2c->state + (long)anc * k2c->ss0 + (long)h * k2c->ss1 + (long)e * GKD;
 #pragma unroll
         for (int m = 0; m < kF4; ++m)
-          *(float4*)(arow + 4 * (part + kRowL * m)) =
-              make_float4(S[4 * m + 0], S[4 * m + 1], S[4 * m + 2], S[4 * m + 3]);
+          gdp_store_f4(arow + 4 * (part + kRowL * m),
+                       make_float4(S[4 * m + 0], S[4 * m + 1], S[4 * m + 2], S[4 * m + 3]),
+                       k2c->state_nt != 0);
       }
     }
 
@@ -4516,6 +4544,11 @@ int gdp_launch(const RadArgs* a, RadStream s, bool chunk) {
       hipLaunchKernelGGL(r4d_gdp_chunk_kernel, grid, dim3(256), 0, (hipStream_t)s, g);
     }
   } else {
+    static const long long nt_mb = [] {
+      const char* ev = std::getenv("RADIANCE_GDP_STATE_NT_MB");
+      return (ev && *ev) ? std::atoll(ev) : 0LL;
+    }();
+    g.state_nt = (nt_mb > 0 && (long long)g.slots * g.ss0 * 4LL >= nt_mb * 1024LL * 1024LL) ? 1 : 0;
     /* The anchor's records hold a token's update in a head's block: at least one window of the
      * core's widest (six columns, one factor column among them) must fit. */
     if (g.anchor && (g.iw < 4 || 6 * (1 + n * (GKD + V + 1)) > V * GKD)) return R4D_NO(RAD_E_SHAPE);

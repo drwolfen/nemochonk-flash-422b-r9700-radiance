@@ -19,6 +19,7 @@
 #pragma once
 #include <cstdint>
 #include <vector>
+#include "rad_rust_ffi.h"
 
 namespace rad {
 
@@ -39,10 +40,18 @@ public:
     enum { kMaxN = 15 };
     static constexpr int64_t kMaxLen = ((int64_t)1 << 27) - 1;
 
+    NgramIndex() = default;
+    ~NgramIndex();
+    NgramIndex(const NgramIndex&) = delete;
+    NgramIndex& operator=(const NgramIndex&) = delete;
+    NgramIndex(NgramIndex&& o) noexcept : rust_(o.rust_) { o.rust_ = nullptr; }
+    NgramIndex& operator=(NgramIndex&& o) noexcept;
+
     /* Empties the index and releases its table. `owner` names the sequence it is built for (a
      * request id); a lookup for any other owner starts over. */
     void reset(uint64_t owner = 0);
-    uint64_t owner() const { return owner_; }
+    uint64_t owner() const
+    ;
 
     /* Proposes up to `depth` tokens into `out` for the sequence `seq`, indexing what it added
      * since the last call. For n = nmax down to nmin: if the last n tokens occurred earlier, the
@@ -63,28 +72,14 @@ public:
     /* The latest end position e < seq.size() - 1 of an earlier occurrence of the sequence's last
      * `n` tokens, or -1. Visible for tests; propose() calls it after indexing. */
     int64_t find_suffix(const TokenSeq& seq, int n) const;
-
-    /* Dedicated lookahead index: test suffixes after each possible accepted prefix. Only
-     * committed history may enter the persistent table. */
     bool may_repeat(const TokenSeq& seq, int n, const int32_t* draft, int count);
 
-    int64_t indexed() const { return filled_; }   /* n-grams ending before this are in */
-    int64_t entries() const { return entries_; }
-    size_t  bytes() const { return tab_.capacity() * sizeof(uint32_t); }
+    int64_t indexed() const;
+    int64_t entries() const;
+    size_t  bytes() const;
 
 private:
-    std::vector<uint32_t> tab_;   /* 0 empty, else (end + 1) << 4 | n */
-    uint64_t mask_ = 0;
-    int64_t  filled_ = 0;         /* every n-gram ending at e < filled_ is indexed */
-    int64_t  entries_ = 0;
-    uint64_t owner_ = 0;
-    int      nmin_ = 0, nmax_ = 0;
-
-    static uint64_t hash(const TokenSeq& s, int64_t end, int n);
-    static bool same(const TokenSeq& s, int64_t e1, int64_t e2, int n);
-    void insert(const TokenSeq& s, int64_t end, int n);
-    void grow(const TokenSeq& s, int64_t want_entries);
-    void index_to(const TokenSeq& s, int64_t upto);
+    RadRustNgramIndex* rust_ = nullptr;
 };
 
 }  /* namespace rad */

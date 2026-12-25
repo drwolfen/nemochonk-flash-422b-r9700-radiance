@@ -12,22 +12,25 @@
   <text x="74" y="226.7" fill="#8b949e" font-size="11" text-anchor="end">200s</text>
   <line x1="84" y1="155.1" x2="444" y2="155.1" stroke="#30363d" stroke-width="1"/>
   <text x="74" y="159.1" fill="#8b949e" font-size="11" text-anchor="end">300s</text>
-  <rect x="98.0" y="155.9" width="44" height="202.1" rx="5" fill="#f85149" opacity="0.92"/>
-  <text x="120.0" y="148.9" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">298.7s</text>
-  <text x="120.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">Stock</text>
-  <rect x="170.0" y="217.7" width="44" height="140.3" rx="5" fill="#d29922" opacity="0.92"/>
-  <text x="192.0" y="210.7" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">207.4s</text>
-  <text x="192.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">Pass 1</text>
-  <rect x="242.0" y="260.3" width="44" height="97.7" rx="5" fill="#39c5cf" opacity="0.92"/>
-  <text x="264.0" y="253.3" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">144.5s</text>
-  <text x="264.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">Pass 2</text>
-  <rect x="314.0" y="262.1" width="44" height="95.9" rx="5" fill="#58a6ff" opacity="0.92"/>
-  <text x="336.0" y="255.1" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">141.7s</text>
-  <text x="336.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">v1.0.0</text>
-  <rect x="386.0" y="266.3" width="44" height="91.7" rx="5" fill="#3fb950" opacity="0.92"/>
-  <text x="408.0" y="259.3" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">135.5s</text>
-  <text x="408.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">v1.1.0</text>
-  <text x="264.0" y="406" fill="#3fb950" font-size="12" font-weight="600" text-anchor="middle">-54.6% wall time vs stock (2.20x faster)</text>
+  <rect x="95.0" y="155.9" width="38" height="202.1" rx="5" fill="#f85149" opacity="0.92"/>
+  <text x="114.0" y="148.9" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">298.7s</text>
+  <text x="114.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">Stock</text>
+  <rect x="155.0" y="217.7" width="38" height="140.3" rx="5" fill="#d29922" opacity="0.92"/>
+  <text x="174.0" y="210.7" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">207.4s</text>
+  <text x="174.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">Pass 1</text>
+  <rect x="215.0" y="260.3" width="38" height="97.7" rx="5" fill="#39c5cf" opacity="0.92"/>
+  <text x="234.0" y="253.3" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">144.5s</text>
+  <text x="234.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">Pass 2</text>
+  <rect x="275.0" y="262.1" width="38" height="95.9" rx="5" fill="#58a6ff" opacity="0.92"/>
+  <text x="294.0" y="255.1" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">141.7s</text>
+  <text x="294.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">v1.0.0</text>
+  <rect x="335.0" y="266.3" width="38" height="91.7" rx="5" fill="#bc8cff" opacity="0.92"/>
+  <text x="354.0" y="259.3" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">135.5s</text>
+  <text x="354.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">v1.1.0</text>
+  <rect x="395.0" y="274.2" width="38" height="83.8" rx="5" fill="#3fb950" opacity="0.92"/>
+  <text x="414.0" y="267.2" fill="#e6edf3" font-size="11.5" font-weight="700" text-anchor="middle">123.9s</text>
+  <text x="414.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">v2.0.0</text>
+  <text x="264.0" y="406" fill="#3fb950" font-size="12" font-weight="600" text-anchor="middle">-58.5% wall time vs stock (2.41x faster)</text>
   <text x="736.0" y="112" fill="#e6edf3" font-size="14" font-weight="700" text-anchor="middle">Warm Turns (T1-T7) Decode (tok/s, higher is better)</text>
   <line x1="556" y1="358.0" x2="916" y2="358.0" stroke="#30363d" stroke-width="1"/>
   <text x="546" y="362.0" fill="#8b949e" font-size="11" text-anchor="end">0</text>
@@ -39,31 +42,36 @@
   <text x="546" y="189.5" fill="#8b949e" font-size="11" text-anchor="end">45</text>
   <line x1="556" y1="128.0" x2="916" y2="128.0" stroke="#30363d" stroke-width="1"/>
   <text x="546" y="132.0" fill="#8b949e" font-size="11" text-anchor="end">60</text>
-  <rect x="564.0" y="313.7" width="26" height="44.3" rx="4" fill="#58a6ff" opacity="0.93"/>
-  <text x="577.0" y="307.7" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">11.6</text>
-  <rect x="594.0" y="306.7" width="26" height="51.3" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <text x="607.0" y="300.7" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">13.4</text>
-  <text x="592.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">Stock</text>
-  <rect x="636.0" y="285.2" width="26" height="72.8" rx="4" fill="#58a6ff" opacity="0.93"/>
-  <text x="649.0" y="279.2" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">19.0</text>
-  <rect x="666.0" y="277.1" width="26" height="80.9" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <text x="679.0" y="271.1" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">21.1</text>
-  <text x="664.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">Pass 1</text>
-  <rect x="708.0" y="194.2" width="26" height="163.8" rx="4" fill="#58a6ff" opacity="0.93"/>
-  <text x="721.0" y="188.2" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">42.7</text>
-  <rect x="738.0" y="154.8" width="26" height="203.2" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <text x="751.0" y="148.8" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">53.0</text>
-  <text x="736.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">Pass 2</text>
-  <rect x="780.0" y="199.5" width="26" height="158.5" rx="4" fill="#58a6ff" opacity="0.93"/>
-  <text x="793.0" y="193.5" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">41.4</text>
-  <rect x="810.0" y="175.9" width="26" height="182.1" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <text x="823.0" y="169.9" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">47.5</text>
-  <text x="808.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">v1.0.0</text>
-  <rect x="852.0" y="179.0" width="26" height="179.0" rx="4" fill="#58a6ff" opacity="0.93"/>
-  <text x="865.0" y="173.0" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">46.7</text>
-  <rect x="882.0" y="173.0" width="26" height="185.0" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <text x="895.0" y="167.0" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">48.2</text>
-  <text x="880.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">v1.1.0</text>
+  <rect x="558.0" y="313.7" width="26" height="44.3" rx="4" fill="#58a6ff" opacity="0.93"/>
+  <text x="571.0" y="307.7" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">11.6</text>
+  <rect x="588.0" y="306.7" width="26" height="51.3" rx="4" fill="#bc8cff" opacity="0.93"/>
+  <text x="601.0" y="300.7" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">13.4</text>
+  <text x="586.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">Stock</text>
+  <rect x="618.0" y="285.2" width="26" height="72.8" rx="4" fill="#58a6ff" opacity="0.93"/>
+  <text x="631.0" y="279.2" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">19.0</text>
+  <rect x="648.0" y="277.1" width="26" height="80.9" rx="4" fill="#bc8cff" opacity="0.93"/>
+  <text x="661.0" y="271.1" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">21.1</text>
+  <text x="646.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">Pass 1</text>
+  <rect x="678.0" y="194.2" width="26" height="163.8" rx="4" fill="#58a6ff" opacity="0.93"/>
+  <text x="691.0" y="188.2" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">42.7</text>
+  <rect x="708.0" y="154.8" width="26" height="203.2" rx="4" fill="#bc8cff" opacity="0.93"/>
+  <text x="721.0" y="148.8" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">53.0</text>
+  <text x="706.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">Pass 2</text>
+  <rect x="738.0" y="199.5" width="26" height="158.5" rx="4" fill="#58a6ff" opacity="0.93"/>
+  <text x="751.0" y="193.5" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">41.4</text>
+  <rect x="768.0" y="175.9" width="26" height="182.1" rx="4" fill="#bc8cff" opacity="0.93"/>
+  <text x="781.0" y="169.9" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">47.5</text>
+  <text x="766.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">v1.0.0</text>
+  <rect x="798.0" y="179.0" width="26" height="179.0" rx="4" fill="#58a6ff" opacity="0.93"/>
+  <text x="811.0" y="173.0" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">46.7</text>
+  <rect x="828.0" y="173.0" width="26" height="185.0" rx="4" fill="#bc8cff" opacity="0.93"/>
+  <text x="841.0" y="167.0" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">48.2</text>
+  <text x="826.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">v1.1.0</text>
+  <rect x="858.0" y="189.6" width="26" height="168.4" rx="4" fill="#58a6ff" opacity="0.93"/>
+  <text x="871.0" y="183.6" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">43.9</text>
+  <rect x="888.0" y="156.6" width="26" height="201.4" rx="4" fill="#bc8cff" opacity="0.93"/>
+  <text x="901.0" y="150.6" fill="#e6edf3" font-size="11" font-weight="600" text-anchor="middle">52.5</text>
+  <text x="886.0" y="380" fill="#e6edf3" font-size="12" font-weight="600" text-anchor="middle">v2.0.0</text>
   <rect x="618" y="395" width="11" height="11" rx="2" fill="#58a6ff"/>
   <text x="634" y="405" fill="#e6edf3" font-size="12">Warm Median</text>
   <rect x="748" y="395" width="11" height="11" rx="2" fill="#bc8cff"/>

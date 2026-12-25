@@ -1,0 +1,97 @@
+libr4d.so: 230 gfx1201 code object(s), 23196 kernels, 945 with spill/scratch
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=112 (sgpr=56, vgpr=193) :: _Z18r4d_attn_ps_kernelILi128ELi3ELi2ELi64ELb0ELb0EEvPKtS1_PKaPKfS1_PtPKiS8_iS8_S8_iS1_ifiiiiiiiS5_S8_S5_i
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=64 (sgpr=50, vgpr=170) :: _Z18r4d_attn_ps_kernelILi128ELi3ELi4ELi64ELb0ELb0EEvPKtS1_PKaPKfS1_PtPKiS8_iS8_S8_iS1_ifiiiiiiiS5_S8_S5_i
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=128 (sgpr=58, vgpr=207) :: _Z18r4d_attn_ps_kernelILi128ELi5ELi1ELi64ELb0ELb0EEvPKtS1_PKaPKfS1_PtPKiS8_iS8_S8_iS1_ifiiiiiiiS5_S8_S5_i
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=112 (sgpr=56, vgpr=193) :: _Z18r4d_attn_ps_kernelILi128ELi6ELi1ELi64ELb0ELb0EEvPKtS1_PKaPKfS1_PtPKiS8_iS8_S8_iS1_ifiiiiiiiS5_S8_S5_i
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=96 (sgpr=54, vgpr=190) :: _Z18r4d_attn_ps_kernelILi128ELi7ELi1ELi64ELb0ELb0EEvPKtS1_PKaPKfS1_PtPKiS8_iS8_S8_iS1_ifiiiiiiiS5_S8_S5_i
+  SPILL: sgpr_spill=0 vgpr_spill=13 priv=56 (sgpr=38, vgpr=256) :: _Z20r4d_attn_usel_kernelILi8ELi12ELi0ELi0EEv7R4DArgs7R4DUsel
+  SPILL: sgpr_spill=0 vgpr_spill=13 priv=56 (sgpr=48, vgpr=256) :: _Z20r4d_attn_usel_kernelILi8ELi12ELi0ELi1EEv7R4DArgs7R4DUsel
+  SPILL: sgpr_spill=0 vgpr_spill=23 priv=64 (sgpr=38, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi12ELi4ELi0ELi112481979ELi0EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=31 priv=80 (sgpr=40, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi12ELi4ELi0ELi112482235ELi0EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=25 priv=104 (sgpr=38, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi12ELi4ELi0ELi1186223675ELi0EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=22 priv=92 (sgpr=41, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi12ELi4ELi1ELi11818555ELi0EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=13 priv=56 (sgpr=34, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi1ELi16ELi0ELi1186223675ELi0EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=21 priv=88 (sgpr=38, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi1ELi16ELi1ELi11818555ELi0EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=15 priv=64 (sgpr=40, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi2ELi16ELi0ELi1177835067ELi1EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=15 priv=64 (sgpr=38, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi2ELi16ELi0ELi1312052795ELi1EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=19 priv=80 (sgpr=41, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi2ELi16ELi0ELi1848923707ELi1EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=26 priv=108 (sgpr=40, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi2ELi16ELi1ELi137647675ELi1EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=26 priv=108 (sgpr=38, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi2ELi16ELi1ELi3429947ELi1EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=19 priv=80 (sgpr=43, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi2ELi16ELi1ELi674518587ELi1EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=15 priv=64 (sgpr=34, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi4ELi16ELi0ELi1186223675ELi0EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=23 priv=96 (sgpr=34, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi4ELi16ELi1ELi11818555ELi0EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=23 priv=64 (sgpr=38, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi4ELi4ELi0ELi112481979ELi0EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=31 priv=80 (sgpr=40, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi4ELi4ELi0ELi112482235ELi0EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=24 priv=100 (sgpr=38, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi4ELi4ELi0ELi1186223675ELi0EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=22 priv=92 (sgpr=41, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi4ELi4ELi1ELi11818555ELi0EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=16 priv=68 (sgpr=34, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi6ELi16ELi0ELi1177835067ELi0EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=16 priv=68 (sgpr=36, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi6ELi16ELi0ELi1714705979ELi0EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=23 priv=96 (sgpr=34, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi6ELi16ELi1ELi3429947ELi0EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=21 priv=88 (sgpr=39, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi6ELi16ELi1ELi540300859ELi0EEv7R4DArgsi
+  SPILL: sgpr_spill=0 vgpr_spill=23 priv=64 (sgpr=38, vgpr=256) :: _Z20r4dchain_attn_decodeILi1ELi16ELi256ELi6ELi4ELi0ELi112481979ELi0EEv7R4DArgsi
+  ... (915 more)
+libgeneric.so: 201 gfx1201 code object(s), 4269 kernels, 34 with spill/scratch
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=304 (sgpr=29, vgpr=55) :: _Z31gen_rmsnorm_had_quant_i8_kernelILi128ELi1024ELb1EEvPK14__hip_bfloat16PS0_S2_S3_PaPfifff
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=304 (sgpr=29, vgpr=55) :: _Z31gen_rmsnorm_had_quant_i8_kernelILi128ELi256ELb1EEvPK14__hip_bfloat16PS0_S2_S3_PaPfifff
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=304 (sgpr=29, vgpr=55) :: _Z31gen_rmsnorm_had_quant_i8_kernelILi128ELi512ELb1EEvPK14__hip_bfloat16PS0_S2_S3_PaPfifff
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=304 (sgpr=28, vgpr=83) :: _Z31gen_rmsnorm_had_quant_i8_kernelILi256ELi1024ELb1EEvPK14__hip_bfloat16PS0_S2_S3_PaPfifff
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=304 (sgpr=28, vgpr=83) :: _Z31gen_rmsnorm_had_quant_i8_kernelILi256ELi256ELb1EEvPK14__hip_bfloat16PS0_S2_S3_PaPfifff
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=304 (sgpr=28, vgpr=83) :: _Z31gen_rmsnorm_had_quant_i8_kernelILi256ELi512ELb1EEvPK14__hip_bfloat16PS0_S2_S3_PaPfifff
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=272 (sgpr=28, vgpr=114) :: _Z31gen_rmsnorm_had_quant_i8_kernelILi512ELi1024ELb1EEvPK14__hip_bfloat16PS0_S2_S3_PaPfifff
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=272 (sgpr=28, vgpr=114) :: _Z31gen_rmsnorm_had_quant_i8_kernelILi512ELi256ELb1EEvPK14__hip_bfloat16PS0_S2_S3_PaPfifff
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=272 (sgpr=28, vgpr=114) :: _Z31gen_rmsnorm_had_quant_i8_kernelILi512ELi512ELb1EEvPK14__hip_bfloat16PS0_S2_S3_PaPfifff
+  SPILL: sgpr_spill=0 vgpr_spill=23 priv=92 (sgpr=37, vgpr=256) :: _ZN12_GLOBAL__N_116attn_na3d_kernelILi64EEEvPKvS2_S2_PKiPvxiiifxxxxbbbb
+  SPILL: sgpr_spill=1 vgpr_spill=0 priv=0 (sgpr=107, vgpr=159) :: _ZN12_GLOBAL__N_116attn_swin_kernelILi64EfEEvPKtS2_S2_PKT0_Ptiiiiiiiifxxxxi
+  SPILL: sgpr_spill=1 vgpr_spill=0 priv=0 (sgpr=107, vgpr=159) :: _ZN12_GLOBAL__N_116attn_swin_kernelILi64EtEEvPKtS2_S2_PKT0_Ptiiiiiiiifxxxxi
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=272 (sgpr=90, vgpr=139) :: _ZN12_GLOBAL__N_119attn_xca_map_kernelILi64EfEEvPKtS2_PKT0_Pfxixx
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=272 (sgpr=90, vgpr=139) :: _ZN12_GLOBAL__N_119attn_xca_map_kernelILi64EtEEvPKtS2_PKT0_Pfxixx
+  SPILL: sgpr_spill=3 vgpr_spill=0 priv=0 (sgpr=107, vgpr=145) :: _ZN12_GLOBAL__N_120moe_iqr_tiled_kernelILj2ELj15EEEvNS_4MoePE
+  SPILL: sgpr_spill=3 vgpr_spill=0 priv=0 (sgpr=107, vgpr=145) :: _ZN12_GLOBAL__N_120moe_iqr_tiled_kernelILj2ELj16EEEvNS_4MoePE
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=32 (sgpr=107, vgpr=116) :: _ZN12_GLOBAL__N_120moe_iqr_tiled_kernelILj3ELj16EEEvNS_4MoePE
+  SPILL: sgpr_spill=3 vgpr_spill=0 priv=0 (sgpr=107, vgpr=138) :: _ZN12_GLOBAL__N_120moe_iqr_tiled_kernelILj4ELj16EEEvNS_4MoePE
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=48 (sgpr=107, vgpr=117) :: _ZN12_GLOBAL__N_120moe_iqr_tiled_kernelILj5ELj16EEEvNS_4MoePE
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=64 (sgpr=107, vgpr=117) :: _ZN12_GLOBAL__N_120moe_iqr_tiled_kernelILj6ELj16EEEvNS_4MoePE
+  SPILL: sgpr_spill=0 vgpr_spill=0 priv=64 (sgpr=107, vgpr=109) :: _ZN12_GLOBAL__N_120moe_iqr_tiled_kernelILj7ELj16EEEvNS_4MoePE
+  SPILL: sgpr_spill=0 vgpr_spill=19 priv=76 (sgpr=38, vgpr=256) :: _ZN12_GLOBAL__N_121attn_na3d_bf16_kernelILi64EEEvPKtS2_S2_PKiPtxiiifxxxx
+  SPILL: sgpr_spill=0 vgpr_spill=15 priv=52 (sgpr=42, vgpr=256) :: _ZN12_GLOBAL__N_121attn_na3d_h128_kernelEPKvS1_S1_PKiPvxiiifxxxxbbbb
+  SPILL: sgpr_spill=8 vgpr_spill=0 priv=704 (sgpr=107, vgpr=41) :: _ZN12_GLOBAL__N_121raon_mhc_route_kernelEPKtS1_PKfS3_PfS4_S4_llifflllll
+  SPILL: sgpr_spill=0 vgpr_spill=8 priv=36 (sgpr=46, vgpr=256) :: _ZN12_GLOBAL__N_126attn_na3d_bf16_h128_kernelEPKtS1_S1_PKiPtxiiifxxxx
+  SPILL: sgpr_spill=0 vgpr_spill=4 priv=20 (sgpr=85, vgpr=128) :: _ZN12_GLOBAL__N_127router_ernie_scatter_kernelILi16ELj32ELb0E12GenUnchainedEEvPKfS3_S3_PiPfS4_S4_S4_S4_llllliiiiiiNS_7ProtectE
+  SPILL: sgpr_spill=0 vgpr_spill=6 priv=28 (sgpr=88, vgpr=128) :: _ZN12_GLOBAL__N_127router_ernie_scatter_kernelILi16ELj32ELb0E8r4dchainEEvPKfS3_S3_PiPfS4_S4_S4_S4_llllliiiiiiNS_7ProtectE
+  SPILL: sgpr_spill=0 vgpr_spill=4 priv=20 (sgpr=87, vgpr=128) :: _ZN12_GLOBAL__N_127router_ernie_scatter_kernelILi16ELj32ELb1E12GenUnchainedEEvPKfS3_S3_PiPfS4_S4_S4_S4_llllliiiiiiNS_7ProtectE
+  SPILL: sgpr_spill=0 vgpr_spill=6 priv=28 (sgpr=90, vgpr=128) :: _ZN12_GLOBAL__N_127router_ernie_scatter_kernelILi16ELj32ELb1E8r4dchainEEvPKfS3_S3_PiPfS4_S4_S4_S4_llllliiiiiiNS_7ProtectE
+  SPILL: sgpr_spill=0 vgpr_spill=36 priv=148 (sgpr=93, vgpr=128) :: _ZN12_GLOBAL__N_135router_sigmoid_group_scatter_kernelILi16ELj32ELb0E12GenUnchainedEEvPKfS3_PiPfS4_S4_S4_PtS4_llllliiiiiiifiNS_7ProtectE
+  ... (4 more)
+spechub.so: 6 gfx1201 code object(s), 60 kernels, 4 with spill/scratch
+  SPILL: sgpr_spill=3 vgpr_spill=0 priv=0 (sgpr=107, vgpr=87) :: _ZN12_GLOBAL__N_113dflash_coupleI12R4dUnchainedEEvPKiPKfPKtS3_S7_S7_S3_PKjPiPjllllllllllllf
+  SPILL: sgpr_spill=3 vgpr_spill=0 priv=0 (sgpr=107, vgpr=93) :: _ZN12_GLOBAL__N_113dflash_coupleI8r4dchainEEvPKiPKfPKtS3_S7_S7_S3_PKjPiPjllllllllllllf
+  SPILL: sgpr_spill=112 vgpr_spill=0 priv=17904 (sgpr=107, vgpr=113) :: _ZN12_GLOBAL__N_118couple_verify_wideI12R4dUnchainedEEvPKiPKfPKjS7_Pillllllll
+  SPILL: sgpr_spill=115 vgpr_spill=0 priv=17904 (sgpr=107, vgpr=113) :: _ZN12_GLOBAL__N_118couple_verify_wideI8r4dchainEEvPKiPKfPKjS7_Pillllllll
+glm.so: 4 gfx1201 code object(s), 18 kernels, 0 with spill/scratch
+
+REGRESSIONS vs docs/baseline-elf-spills.json: 25
+  INC libr4d.so :: _ZN10r4d_coded429twoshot_4rank_coded_u4_kernelILb0E12R4dUnchainedLb1EEEvPK15HIP_vector_typeIiLj4EE14R4DArWidePeersIcLi3EEPKcPjPS3_SA_NS_8ShardOffElllliiiiPxSA_iNS_9Wres4ArgsE (sgpr_spill:18->47)
+  INC libr4d.so :: _ZN10r4d_coded429twoshot_4rank_coded_u4_kernelILb0E8r4dchainLb1EEEvPK15HIP_vector_typeIiLj4EE14R4DArWidePeersIcLi3EEPKcPjPS3_SA_NS_8ShardOffElllliiiiPxSA_iNS_9Wres4ArgsE (sgpr_spill:9->56)
+  INC libr4d.so :: _ZN10r4d_coded429twoshot_4rank_coded_u4_kernelILb1E12R4dUnchainedLb1EEEvPK15HIP_vector_typeIiLj4EE14R4DArWidePeersIcLi3EEPKcPjPS3_SA_NS_8ShardOffElllliiiiPxSA_iNS_9Wres4ArgsE (sgpr_spill:53->98)
+  INC libr4d.so :: _ZN10r4d_coded429twoshot_4rank_coded_u4_kernelILb1E8r4dchainLb1EEEvPK15HIP_vector_typeIiLj4EE14R4DArWidePeersIcLi3EEPKcPjPS3_SA_NS_8ShardOffElllliiiiPxSA_iNS_9Wres4ArgsE (sgpr_spill:61->99)
+  NEW libr4d.so :: _ZN12_GLOBAL__N_116qsa_score_kernelILi6ELi7EEEvPK14__hip_bfloat16S3_PKiS5_S5_Pfiiiiiiiiii (sgpr_spill=0, vgpr_spill=5, priv=24)
+  NEW libr4d.so :: _ZN12_GLOBAL__N_116qsa_score_kernelILi6ELi8EEEvPK14__hip_bfloat16S3_PKiS5_S5_Pfiiiiiiiiii (sgpr_spill=0, vgpr_spill=17, priv=72)
+  NEW libr4d.so :: _ZN12_GLOBAL__N_116qsa_score_kernelILi7ELi7EEEvPK14__hip_bfloat16S3_PKiS5_S5_Pfiiiiiiiiii (sgpr_spill=0, vgpr_spill=14, priv=60)
+  NEW libr4d.so :: _ZN12_GLOBAL__N_116qsa_score_kernelILi7ELi8EEEvPK14__hip_bfloat16S3_PKiS5_S5_Pfiiiiiiiiii (sgpr_spill=0, vgpr_spill=45, priv=184)
+  NEW libr4d.so :: _ZN12_GLOBAL__N_116qsa_score_kernelILi8ELi6EEEvPK14__hip_bfloat16S3_PKiS5_S5_Pfiiiiiiiiii (sgpr_spill=0, vgpr_spill=21, priv=88)
+  NEW libr4d.so :: _ZN12_GLOBAL__N_116qsa_score_kernelILi8ELi7EEEvPK14__hip_bfloat16S3_PKiS5_S5_Pfiiiiiiiiii (sgpr_spill=0, vgpr_spill=55, priv=224)
+  NEW libr4d.so :: _ZN12_GLOBAL__N_116qsa_score_kernelILi8ELi8EEEvPK14__hip_bfloat16S3_PKiS5_S5_Pfiiiiiiiiii (sgpr_spill=0, vgpr_spill=89, priv=360)
+  INC libgeneric.so :: _ZN12_GLOBAL__N_116attn_na3d_kernelILi64EEEvPKvS2_S2_PKiPvxiiifxxxxbbbb (vgpr_spill:22->23, priv:88->92)
+  INC libgeneric.so :: _ZN12_GLOBAL__N_121raon_mhc_route_kernelEPKtS1_PKfS3_PfS4_S4_llifflllll (sgpr_spill:7->8)
+  NEW libgeneric.so :: _ZN12_GLOBAL__N_127router_ernie_scatter_kernelILi16ELj32ELb0E12GenUnchainedEEvPKfS3_S3_PiPfS4_S4_S4_S4_llllliiiiiiNS_7ProtectE (sgpr_spill=0, vgpr_spill=4, priv=20)
+  NEW libgeneric.so :: _ZN12_GLOBAL__N_127router_ernie_scatter_kernelILi16ELj32ELb0E8r4dchainEEvPKfS3_S3_PiPfS4_S4_S4_S4_llllliiiiiiNS_7ProtectE (sgpr_spill=0, vgpr_spill=6, priv=28)
+  NEW libgeneric.so :: _ZN12_GLOBAL__N_127router_ernie_scatter_kernelILi16ELj32ELb1E12GenUnchainedEEvPKfS3_S3_PiPfS4_S4_S4_S4_llllliiiiiiNS_7ProtectE (sgpr_spill=0, vgpr_spill=4, priv=20)
+  NEW libgeneric.so :: _ZN12_GLOBAL__N_127router_ernie_scatter_kernelILi16ELj32ELb1E8r4dchainEEvPKfS3_S3_PiPfS4_S4_S4_S4_llllliiiiiiNS_7ProtectE (sgpr_spill=0, vgpr_spill=6, priv=28)
+  NEW libgeneric.so :: _ZN12_GLOBAL__N_135router_sigmoid_group_scatter_kernelILi16ELj32ELb0E12GenUnchainedEEvPKfS3_PiPfS4_S4_S4_PtS4_llllliiiiiiifiNS_7ProtectE (sgpr_spill=0, vgpr_spill=36, priv=148)
+  NEW libgeneric.so :: _ZN12_GLOBAL__N_135router_sigmoid_group_scatter_kernelILi16ELj32ELb0E8r4dchainEEvPKfS3_PiPfS4_S4_S4_PtS4_llllliiiiiiifiNS_7ProtectE (sgpr_spill=0, vgpr_spill=38, priv=156)
+  NEW libgeneric.so :: _ZN12_GLOBAL__N_135router_sigmoid_group_scatter_kernelILi16ELj32ELb1E12GenUnchainedEEvPKfS3_PiPfS4_S4_S4_PtS4_llllliiiiiiifiNS_7ProtectE (sgpr_spill=0, vgpr_spill=36, priv=148)
+  NEW libgeneric.so :: _ZN12_GLOBAL__N_135router_sigmoid_group_scatter_kernelILi16ELj32ELb1E8r4dchainEEvPKfS3_PiPfS4_S4_S4_PtS4_llllliiiiiiifiNS_7ProtectE (sgpr_spill=0, vgpr_spill=38, priv=156)
+  NEW spechub.so :: _ZN12_GLOBAL__N_113dflash_coupleI12R4dUnchainedEEvPKiPKfPKtS3_S7_S7_S3_PKjPiPjllllllllllllf (sgpr_spill=3, vgpr_spill=0, priv=0)
+  NEW spechub.so :: _ZN12_GLOBAL__N_113dflash_coupleI8r4dchainEEvPKiPKfPKtS3_S7_S7_S3_PKjPiPjllllllllllllf (sgpr_spill=3, vgpr_spill=0, priv=0)
+  INC spechub.so :: _ZN12_GLOBAL__N_118couple_verify_wideI12R4dUnchainedEEvPKiPKfPKjS7_Pillllllll (priv:17888->17904)
+  INC spechub.so :: _ZN12_GLOBAL__N_118couple_verify_wideI8r4dchainEEvPKiPKfPKjS7_Pillllllll (priv:17888->17904)

@@ -41,6 +41,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 
 #include "rad_spechub.h"
 
@@ -363,6 +364,15 @@ inline void draft_depth_load_defaults(DraftDepthCfg* c) {
     static const double lam[8]   = { 0.2325, 0.3558, 0.4341, 0.5125, 0.5494, 0.5863, 0.6232, 0.6602 };
     static const double row[8]   = { 1.159, 0.824, 0.706, 0.587, 0.548, 0.510, 0.471, 0.432 };
     static const double round[8] = { 0.470, 0.540, 0.570, 0.600, 0.645, 0.690, 0.735, 0.780 };
+    static const double ml5_lam[8]   = { 0.0505, 0.0770, 0.0940, 0.1110, 0.1190, 0.1270, 0.1350, 0.1430 };
+    static const double ml5_row[8]   = { 2.000, 1.420, 1.220, 1.010, 0.945, 0.880, 0.815, 0.745 };
+    static const double ml5_round[8] = { 1.428, 1.500, 1.570, 1.650, 1.750, 1.850, 1.950, 2.050 };
+    const char* prior_env = std::getenv("RADIANCE_DRAFT_DEPTH_PRIOR");
+    const bool use_ml5 = prior_env && (std::strcmp(prior_env, "nemochonk") == 0 ||
+                                       std::strcmp(prior_env, "ml5") == 0);
+    const double* lam_p   = use_ml5 ? ml5_lam   : lam;
+    const double* row_p   = use_ml5 ? ml5_row   : row;
+    const double* round_p = use_ml5 ? ml5_round : round;
     static const double jump[DraftDepthCfg::kJumps] = { 1.30, 1.40, 2.30, 1.00 };
     static const double x[8] = { 0, 0.3, 0.5, 0.7, 0.85, 0.95, 0.99, 1 };
     static const double cal[3][4][8] = {
@@ -379,10 +389,10 @@ inline void draft_depth_load_defaults(DraftDepthCfg* c) {
           { 0.096, 0.166, 0.346, 0.508, 0.648, 0.783, 0.914, 0.970 },
           { 0.063, 0.142, 0.352, 0.478, 0.594, 0.769, 0.899, 0.968 } } };
     for (int n = 1; n <= DraftDepthCfg::kLoadSeqs; ++n) {
-        c->load_lam[n] = lam[n - 1]; c->load_row_ms[n] = row[n - 1]; c->load_round_ms[n] = round[n - 1];
+        c->load_lam[n] = lam_p[n - 1]; c->load_row_ms[n] = row_p[n - 1]; c->load_round_ms[n] = round_p[n - 1];
         for (int k = 0; k < DraftDepthCfg::kJumps; ++k) c->load_jump_ms[n][k] = jump[k];
     }
-    c->load_lam[0] = lam[0]; c->load_row_ms[0] = row[0]; c->load_round_ms[0] = round[0];
+    c->load_lam[0] = lam_p[0]; c->load_row_ms[0] = row_p[0]; c->load_round_ms[0] = round_p[0];
     c->load_jump_at[0] = 16; c->load_jump_at[1] = 32; c->load_jump_at[2] = 48; c->load_jump_at[3] = 64;
     for (int k = 0; k < DraftDepthCfg::kCalKnots; ++k) c->cal_x[k] = x[k];
     for (int t = 0; t < 3; ++t)

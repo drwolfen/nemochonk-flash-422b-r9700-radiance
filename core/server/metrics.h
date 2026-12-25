@@ -15,6 +15,7 @@
 #pragma once
 
 #include "rad_core.h"
+#include "rad_rust_ffi.h"
 
 #include <algorithm>
 #include <atomic>
@@ -81,19 +82,28 @@ private:
 class Histogram {
 public:
     explicit Histogram(std::vector<double> bounds);
+    ~Histogram() {
+        if (h_) rad_rust_hist_free(h_);
+    }
+    Histogram(const Histogram&) = delete;
+    Histogram& operator=(const Histogram&) = delete;
     void observe(double v);
 
     const std::vector<double>& bounds() const { return bounds_; }
     /* Read the buckets in ascending order, then the count, for a consistent picture (observe). */
-    uint64_t bucket(size_t i) const { return cnt_[i].load(std::memory_order_acquire); }
-    uint64_t count() const { return n_.load(std::memory_order_acquire); }
-    double   sum() const { return sum_.load(std::memory_order_relaxed); }
+    uint64_t bucket(size_t i) const {
+        return h_ ? rad_rust_hist_bucket(h_, i) : 0;
+    }
+    uint64_t count() const {
+        return h_ ? rad_rust_hist_count(h_) : 0;
+    }
+    double   sum() const {
+        return h_ ? rad_rust_hist_sum(h_) : 0.0;
+    }
 
 private:
     std::vector<double> bounds_;
-    std::unique_ptr<std::atomic<uint64_t>[]> cnt_;
-    std::atomic<uint64_t> n_{0};
-    std::atomic<double>   sum_{0.0};
+    RadRustHistogram* h_ = nullptr;
 };
 
 /* vLLM's bucket layouts, verbatim. Changing one breaks every histogram quantile a dashboard

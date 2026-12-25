@@ -29,9 +29,11 @@
 #include "r4d_ar_wres.h"    // NemoChonk wide-residual write fused with the two-rank exact all-reduce
 #include "r4d_ar_arc.h"     // the lossless chunk codec of the coded pushes
 #include "r4d_ar_arc2.h"    // two-rank coded slot layout and wave-coalesced pack/sum/unpack
+#include "r4d_ar_form.h"    // which form each launch took
 #include <hip/hip_fp16.h>
 #include <hip/hip_bf16.h>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -607,7 +609,8 @@ __global__ __launch_bounds__(1024) void r4d_ar_oneshot_2rank_exact_reg_kernel(Ar
   if (CH::on) r4d_chain_done();
 }
 
-// Staged lossless coded P2P prefill exact all-reduce (BF16 only, S = 1..16).
+// Staged lossless coded prefill exact all-reduce (BF16 only, S = 1..16). On a host mailbox the
+// passes past the register cache decode from the VRAM mirror the check filled (r4d_arc2_sum_keep).
 // Single pipelined push(j) -> publish(j) -> fold(j - 1) loop with double-buffered checksum LDS,
 // single-pass ar_arc2_sum_get register cache (up to 6 passes/stage), and LDS-only DPP barriers.
 // Safe in place (in4 == out4) because stage ranges are disjoint and fold(j - 1) follows push(j - 1).
@@ -617,7 +620,7 @@ __global__ __launch_bounds__(1024) void r4d_ar_oneshot_2rank_exact_coded_staged_
   (void)K_arg;
   {
     const ArExactKarg Kw = ar_exact_karg();
-    r4d_ar_link_wake(Kw->peer_flags, Kw->nbw);
+    if (!Kw->stage) r4d_ar_link_wake(Kw->peer_flags, Kw->nbw);
   }
   if (CH::on) r4d_chain_wait();
   __shared__ unsigned int s_seqv[R4D_ARC_STAGES_MAX], s_slot;
@@ -697,6 +700,7 @@ __global__ __launch_bounds__(1024) void r4d_ar_oneshot_2rank_exact_coded_staged_
         const unsigned int slot = s_slot;
         const R4dArc2 ms =
             r4d_arc2_at(Kw->my_base + (size_t)slot * Kw->slot_stride16, Kw->n16);
+        const long md = r4d_archk_md(Kw->stage, Kw->my_base);
         if (tid == 0) {
           unsigned long long z = 0;
           while (r4d_ar_seq_behind(__hip_atomic_load(&Kw->my_flags[v], __ATOMIC_RELAXED,
@@ -720,17 +724,18 @@ __global__ __launch_bounds__(1024) void r4d_ar_oneshot_2rank_exact_coded_staged_
               else if (pass == 4) pv4 = dec;
               else                pv5 = dec;
             } else {
-              hh += r4d_arc2_sum(ms, k - lane);
+              hh += r4d_arc2_sum_keep(ms, k - lane, md);
             }
           }
         });
+        if (md) __syncthreads();   /* the mirror's stores, before the fold reads them */
       }
       {
         const ArExactKarg Kd = ar_exact_karg();
         const r4d_u32x4* const in4 = reinterpret_cast<const r4d_u32x4*>(Kd->in4);
         r4d_u32x4* const out4 = reinterpret_cast<r4d_u32x4*>(Kd->out4);
         const R4dArc2 ms =
-            r4d_arc2_at(Kd->my_base + (size_t)s_slot * Kd->slot_stride16, Kd->n16);
+            r4d_arc2_read(Kd->my_base, s_slot, Kd->slot_stride16, Kd->n16, Kd->stage);
         int pass = 0;
         for (int k = s0 + tid; k < e; k += nt, ++pass) {
           r4d_u32x4 pv;
@@ -1337,7 +1342,7 @@ __global__ __launch_bounds__(1024) void r4d_ar_hc_write_coded_staged_kernel(ArHc
   (void)K_arg;
   {
     const ArHcKarg Kw = ar_hc_karg();
-    r4d_ar_link_wake(Kw->peer_flags, Kw->nbw);
+    if (!Kw->stage) r4d_ar_link_wake(Kw->peer_flags, Kw->nbw);
   }
   if (CH::on) r4d_chain_wait();
   constexpr int kTab = (MODE == 1) ? (R4D_ARG_ROWS * R4D_ARG_SLOTS) : 1;
@@ -1464,6 +1469,7 @@ __global__ __launch_bounds__(1024) void r4d_ar_hc_write_coded_staged_kernel(ArHc
         const unsigned int slot = s_slot;
         const R4dArc2 ms =
             r4d_arc2_at(Kw->my_base + (size_t)slot * Kw->slot_stride16, Kw->n16);
+        const long md = r4d_archk_md(Kw->stage, Kw->my_base);
         if (tid == 0) {
           unsigned long long z = 0;
           while (r4d_ar_seq_behind(__hip_atomic_load(&Kw->my_flags[v], __ATOMIC_RELAXED,
@@ -1485,10 +1491,11 @@ __global__ __launch_bounds__(1024) void r4d_ar_hc_write_coded_staged_kernel(ArHc
               else if (pass == 2) pv2 = dec;
               else                pv3 = dec;
             } else {
-              hh += r4d_arc2_sum(ms, k - lane);
+              hh += r4d_arc2_sum_keep(ms, k - lane, md);
             }
           }
         });
+        if (md) __syncthreads();   /* the mirror's stores, before the fold reads them */
         if (j == S - 1) {
           r4d_ar_link_landed(Kw->gate, (tid == 0) ? s_gate_word : 0LL, Kw->gate_ctr,
                              (unsigned int)nb, (unsigned int)tid);
@@ -1498,7 +1505,7 @@ __global__ __launch_bounds__(1024) void r4d_ar_hc_write_coded_staged_kernel(ArHc
         const ArHcKarg Kd = ar_hc_karg();
         r4d_u32x4* const y4 = reinterpret_cast<r4d_u32x4*>(Kd->y4);
         const R4dArc2 ms =
-            r4d_arc2_at(Kd->my_base + (size_t)s_slot * Kd->slot_stride16, Kd->n16);
+            r4d_arc2_read(Kd->my_base, s_slot, Kd->slot_stride16, Kd->n16, Kd->stage);
         const int n = Kd->n;
         const int wpr = n >> 3;
         int pass = 0;
@@ -1757,7 +1764,7 @@ __global__ __launch_bounds__(1024) void r4d_ar_wres_write_coded_staged_kernel(Ar
   (void)K_arg;
   {
     const ArWresKarg Kw = ar_wres_karg();
-    r4d_ar_link_wake(Kw->peer_flags, Kw->nbw);
+    if (!Kw->stage) r4d_ar_link_wake(Kw->peer_flags, Kw->nbw);
   }
   if (CH::on) r4d_chain_wait();
   __shared__ unsigned int s_seqv[R4D_ARC_STAGES_MAX], s_slot;
@@ -1845,6 +1852,7 @@ __global__ __launch_bounds__(1024) void r4d_ar_wres_write_coded_staged_kernel(Ar
         const unsigned int slot = s_slot;
         const R4dArc2 ms =
             r4d_arc2_at(Kw->my_base + (size_t)slot * Kw->slot_stride16, Kw->n16);
+        const long md = r4d_archk_md(Kw->stage, Kw->my_base);
         if (tid == 0) {
           unsigned long long z = 0;
           while (r4d_ar_seq_behind(__hip_atomic_load(&Kw->my_flags[v], __ATOMIC_RELAXED,
@@ -1866,10 +1874,11 @@ __global__ __launch_bounds__(1024) void r4d_ar_wres_write_coded_staged_kernel(Ar
               else if (pass == 2) pv2 = dec;
               else                pv3 = dec;
             } else {
-              hh += r4d_arc2_sum(ms, k - lane);
+              hh += r4d_arc2_sum_keep(ms, k - lane, md);
             }
           }
         });
+        if (md) __syncthreads();   /* the mirror's stores, before the fold reads them */
         if (j == S - 1) {
           r4d_ar_link_landed(Kw->gate, (tid == 0) ? s_gate_word : 0LL, Kw->gate_ctr,
                              (unsigned int)nb, (unsigned int)tid);
@@ -1880,7 +1889,7 @@ __global__ __launch_bounds__(1024) void r4d_ar_wres_write_coded_staged_kernel(Ar
         const r4d_u32x4* const u4 = reinterpret_cast<const r4d_u32x4*>(Kd->u4);
         const r4d_u32x4* const u2_4 = reinterpret_cast<const r4d_u32x4*>(Kd->u2_4);
         const R4dArc2 ms =
-            r4d_arc2_at(Kd->my_base + (size_t)s_slot * Kd->slot_stride16, Kd->n16);
+            r4d_arc2_read(Kd->my_base, s_slot, Kd->slot_stride16, Kd->n16, Kd->stage);
         const int n = Kd->n;
         const int wpr = n >> 3;
         int pass = 0;
@@ -1927,14 +1936,26 @@ static int ar_coded_stages(int n16, int nb, unsigned nbw, bool gather = false) {
   return S >= 2 ? S : 0;
 }
 
-/* Whether a message of n16 chunks fits the coded form in a slot of `slot_stride16` words on a P2P
- * instance (`stage` 0): whole waves' chunks, and the coded image within the slot. */
-int r4d_ar_coded2_ok(long n16, long slot_stride16, long stage) {
-  return n16 > 0 && n16 % 32 == 0 && !stage &&
-         r4d_arc2_bytes(n16) <= (size_t)slot_stride16 * 16;
+/* Whether a message of n16 chunks fits the coded form in a slot of `slot_stride16` words, on
+ * either mailbox: whole waves' chunks, and the coded image within the slot. */
+int r4d_ar_coded2_ok(long n16, long slot_stride16) {
+  return n16 > 0 && n16 % 32 == 0 && r4d_arc2_bytes(n16) <= (size_t)slot_stride16 * 16;
 }
 /* Bytes a slot needs to hold the coded form of any message of up to n16 chunks. */
 long r4d_ar_coded2_bytes(long n16) { return (long)r4d_arc2_bytes((n16 + 31) / 32 * 32); }
+
+/* Which form each two-rank launch took (r4d_ar_form.h). */
+static R4dArForms g_ar_forms;
+void r4d_ar_form_note(int site, bool coded, long n16, long slot16) {
+  if (!g_ar_forms.add(site, coded, n16)) return;
+  char line[256];
+  (void)r4d_ar_form_line(line, sizeof line, site, coded, n16, slot16);
+  std::fprintf(stderr, "%s\n", line);
+}
+extern "C" __attribute__((visibility("default")))
+int r4d_ar_form_row(int i, const char** site, const char** form, long long* calls, long long* bytes) {
+  return g_ar_forms.row(i, site, form, calls, bytes);
+}
 
 /* Test hooks (r4d_selftest). */
 static int g_ar_form = -1;
@@ -2097,15 +2118,17 @@ void r4d_ar_hc_write(long peer_scratch, long my_scratch, long peer_flags, long m
   K.nbw           = nbw;
   K.S             = 1;
 
-  if (coded && r4d_ar_coded2_ok(n16, slot_stride16, stage)) {
+  if (coded && r4d_ar_coded2_ok(n16, slot_stride16)) {
     if (nb > n16 / 32) nb = n16 / 32;
     if (g_ar_late_push) K.drain = 4;
     const int stg = (K.drain == 4) ? 0 : ar_coded_stages(n16, nb, nbw);
     K.S = stg ? stg : 1;
     if (chain) r4d_ar_hc_write_coded_staged_kernel<0, r4dchain><<<nb, nt, 0, st>>>(K);
     else       r4d_ar_hc_write_coded_staged_kernel<0, R4dUnchained><<<nb, nt, 0, st>>>(K);
+    r4d_ar_form_note(R4D_ARS_HC_WRITE, true, n16, slot_stride16);
     return;
   }
+  r4d_ar_form_note(R4D_ARS_HC_WRITE, false, n16, slot_stride16);
   if (ar_reg_form(n16, nb, nt, hc, stage)) {
     if (g_ar_late_push) K.drain = 4;
     if (chain) r4d_ar_hc_write_reg_kernel<r4dchain><<<nb, nt, 0, st>>>(K);
@@ -2135,7 +2158,7 @@ int r4d_ar_gather_hc_write(long peer_scratch, long my_scratch, long peer_flags, 
   if (nb < 1) nb = 1;
   int wmax = (R4D_ARG_ROWS - 1) * wpr;
   const int wmax_c = ((R4D_ARG_ROWS - 1) * wpr) & ~31;
-  bool cod = coded && r4d_ar_coded2_ok(n16, slot_stride16, stage);
+  bool cod = coded && r4d_ar_coded2_ok(n16, slot_stride16);
   if (cod && wmax_c >= 32) wmax = wmax_c;
   else if (cod && inv != 0 && n16 > nb) wmax = 1;
   else cod = false;
@@ -2200,7 +2223,11 @@ int r4d_ar_gather_hc_write(long peer_scratch, long my_scratch, long peer_flags, 
     } else {
       r4d_ar_hc_write_coded_staged_kernel<1, R4dUnchained><<<nb, nt, 0, st>>>(K);
     }
-  } else if (!by_inv && ar_reg_form(n16, nb, nt, hc, stage)) {
+    r4d_ar_form_note(R4D_ARS_GATHER_HC_WRITE, true, n16, slot_stride16);
+    return (int)hipGetLastError();
+  }
+  r4d_ar_form_note(R4D_ARS_GATHER_HC_WRITE, false, n16, slot_stride16);
+  if (!by_inv && ar_reg_form(n16, nb, nt, hc, stage)) {
     if (g_ar_late_push) K.drain = 4;
     if (chain) r4d_ar_gather_hc_write_reg_kernel<r4dchain><<<nb, nt, 0, st>>>(K);
     else       r4d_ar_gather_hc_write_reg_kernel<R4dUnchained><<<nb, nt, 0, st>>>(K);
@@ -2263,9 +2290,8 @@ void r4d_ar_oneshot_2rank_exact(long peer_scratch, long my_scratch, long peer_fl
   K.nbw           = nbw;
   K.S             = 1;
 
-  /* 1. Lossless coded staged P2P prefill path (BF16, >= 512 KiB). */
-  if (dtype == 0 && !stage && g_ar_form != 0 && n16 >= 32768 &&
-      r4d_ar_coded2_ok(n16, slot_stride16, stage)) {
+  /* 1. Lossless coded staged prefill path (BF16, >= 512 KiB), on either mailbox. */
+  if (g_ar_form != 0 && r4d_ar_oneshot_coded(dtype, n16, r4d_ar_coded2_ok(n16, slot_stride16))) {
     int nb_c = nb;
     if (nb_c > n16 / 32) nb_c = n16 / 32;
     int S = 1;
@@ -2281,8 +2307,10 @@ void r4d_ar_oneshot_2rank_exact(long peer_scratch, long my_scratch, long peer_fl
     K.S = S;
     if (chain) r4d_ar_oneshot_2rank_exact_coded_staged_kernel<r4dchain><<<nb_c, nt, 0, st>>>(K);
     else       r4d_ar_oneshot_2rank_exact_coded_staged_kernel<R4dUnchained><<<nb_c, nt, 0, st>>>(K);
+    r4d_ar_form_note(R4D_ARS_ONESHOT, true, n16, slot_stride16);
     return;
   }
+  if (dtype == 0) r4d_ar_form_note(R4D_ARS_ONESHOT, false, n16, slot_stride16);
 
   /* 2. Register-cached P2P decode / small-message path (<= 4 words/thread, right-sized grid). */
   if (!stage && g_ar_form != 0) {
@@ -2393,15 +2421,17 @@ void r4d_ar_wres_write(long peer_scratch, long my_scratch, long peer_flags, long
   K.nbw           = nbw;
   K.S             = 1;
 
-  if (coded && r4d_ar_coded2_ok(n16, slot_stride16, stage)) {
+  if (coded && r4d_ar_coded2_ok(n16, slot_stride16)) {
     if (nb > n16 / 32) nb = n16 / 32;
     if (g_ar_late_push) K.drain = 4;
     const int stg = (K.drain == 4) ? 0 : ar_coded_stages(n16, nb, nbw);
     K.S = stg ? stg : 1;
     if (chain) r4d_ar_wres_write_coded_staged_kernel<r4dchain><<<nb, nt, 0, st>>>(K);
     else       r4d_ar_wres_write_coded_staged_kernel<R4dUnchained><<<nb, nt, 0, st>>>(K);
+    r4d_ar_form_note(R4D_ARS_WRES_WRITE, true, n16, slot_stride16);
     return;
   }
+  r4d_ar_form_note(R4D_ARS_WRES_WRITE, false, n16, slot_stride16);
   if (ar_reg_form(n16, nb, nt, ns, stage)) {
     if (g_ar_late_push) K.drain = 4;
     if (chain) r4d_ar_wres_write_reg_kernel<r4dchain><<<nb, nt, 0, st>>>(K);

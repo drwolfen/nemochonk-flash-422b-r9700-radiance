@@ -1510,10 +1510,16 @@ void Engine::tiering_dispatch(Rank& r, int step) {
         const char* s = std::getenv("RADIANCE_MOVER_SKIP_STAGED");
         return !(s && *s && std::atoi(s) == 0);
     }();
+    static const int64_t skip_prefill_min = [] {
+        const char* s = std::getenv("RADIANCE_MOVER_SKIP_PREFILL_MIN");
+        return (s && *s) ? std::atoll(s) : 0LL;
+    }();
     const RadBatch* cur_b = r.ctx.batch();
     const bool stager_active = cur_b && cur_b->draft_pass == 0 && r.stager.enabled() &&
                                r.stager.has_ring() && cur_b->n_tok >= r.stager.min_rows();
-    if (skip_staged && stager_active) return;
+    const bool medium_prefill =
+        skip_prefill_min > 0 && cur_b && cur_b->draft_pass == 0 && cur_b->n_tok >= skip_prefill_min;
+    if ((skip_staged && stager_active) || medium_prefill) return;
     static thread_local std::vector<Swap> swaps;
     swaps.clear();
     if (r.heat.step(&swaps) < 0) return;

@@ -60,6 +60,7 @@
  */
 #include "ref_common.h"
 #include "ref_ops.h"
+#include "rad_gdp_anchor.h"
 
 #include <algorithm>
 #include <cmath>
@@ -393,7 +394,7 @@ void quant_o_had_i8g(const Gdp& g) {
  * the next step replays the first num_accepted records onto the anchor, then runs its own tokens.
  * A fresh slot's records are zero, and a zero record replays as the identity. */
 int64_t rec_len(const Gdp& g) { return 1 + g.n * (g.K + g.V + 1); }
-int64_t rec_tmax(const Gdp& g) { return g.V * g.K / rec_len(g); }
+int64_t rec_tmax(const Gdp& g) { return rad_gdp_anchor_tmax(g.K, g.V, g.n); }
 
 float rec_get(const Gdp& g, int64_t slot, int64_t h, int64_t p) {
     return ldt(g.state, g.soff(slot, h, p / g.K, p % g.K));

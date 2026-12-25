@@ -56,6 +56,7 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <cstdlib>
 #include <stdexcept>
 
 #define R4D_MXD_DWN     8       // waves per block; the N tile is DWN*16 = 128 wide
@@ -523,7 +524,13 @@ MxdPlan mxd_plan(int M, int K, int N, int KS, int BK, int NT) {
   // 128-wide slab always.
   const bool slab64 = tm == 4 && p.ks == 1 && nblk >= 110;
   p.bk = BK > 0 ? BK : (slab64 ? 64 : 128);
-  p.nt = NT == 1 || (NT == 0 && (long)N * K / 2 >= (4l << 20));
+  static const int nt_env = [] {
+    const char* s = std::getenv("RADIANCE_MOE_NT_LOAD");
+    if (!s || !*s) return -1;
+    return std::atoi(s) == 0 ? 0 : 1;
+  }();
+  const bool nt_auto = (long)N * K / 2 >= (4l << 20);
+  p.nt = NT == 1 || (NT == 0 && (nt_env >= 0 ? nt_env != 0 : nt_auto));
   if (K % p.bk) {                      // a slab may not run past K
     p.bk = 64;
     if (p.ks == 2) p.ks = 4;

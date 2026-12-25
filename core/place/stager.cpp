@@ -2,6 +2,7 @@
 #include "place/stager.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace rad {
 
@@ -90,6 +91,17 @@ int PrefillStager::init(const Program& prog, const Plan& plan, Mover* mover, cha
     ring_ = bytes / 2 / RAD_ALIGN_UNIT * RAD_ALIGN_UNIT * 2;
     head_ = 0;
     min_rows_ = min_rows;
+    partial_max_bytes_ = 0;
+    if (const char* ev = std::getenv("RADIANCE_PARTIAL_STAGE_MAX_MIB")) {
+        const long long mb = std::strtoll(ev, nullptr, 10);
+        if (mb > 0) partial_max_bytes_ = (int64_t)mb * (1024LL * 1024LL);
+    }
+    partial_min_rows_ = 1024;
+    if (const char* ev = std::getenv("RADIANCE_PARTIAL_STAGE_MIN_ROWS")) {
+        const long long r = std::strtoll(ev, nullptr, 10);
+        if (r > 0) partial_min_rows_ = (int64_t)r;
+    }
+    partial_armed_ = false;
     n_early_ = 0;
     ring_order_.clear();
     spare_.clear();
@@ -131,8 +143,11 @@ int PrefillStager::init(const Program& prog, const Plan& plan, Mover* mover, cha
  * are, and withdrawn if not. */
 bool PrefillStager::begin_pass(const RadBatch* b) {
     if (!b || b->draft_pass != 0) return false;
-    armed_ = want_ != nullptr && enabled() && b->n_tok >= min_rows_;
+    const bool full_armed = b->n_tok >= min_rows_;
+    partial_armed_ = !full_armed && partial_max_bytes_ > 0 && b->n_tok >= partial_min_rows_;
+    armed_ = want_ != nullptr && enabled() && (full_armed || partial_armed_);
     if (!armed_) {
+        partial_armed_ = false;
         withdraw_early();
         return false;
     }
@@ -236,9 +251,16 @@ int PrefillStager::stage_layer(int32_t li, bool now, RadEvent gate, int* got) {
     *got = kLater;
     const Layer& L = layers_[(size_t)li];
     int64_t unit = 0;
-    const int64_t need = mover_->stage_need(L.units, &unit);
+    int64_t need = mover_->stage_need(L.units, &unit);
     if (need <= 0) { *got = kNone; return RAD_OK; }
-    if (!now && need > ring_ * 3 / 5) return RAD_OK;
+    const int64_t cap_bytes = partial_armed_ ? partial_max_bytes_ : -1;
+    if (cap_bytes > 0 && need > cap_bytes) need = cap_bytes;
+    static const int64_t max_frac = [] {
+        const char* s = std::getenv("RADIANCE_STAGER_MAX_FRAC");
+        const long v = (s && *s) ? std::atol(s) : 60L;
+        return (v >= 40 && v <= 95) ? (int64_t)v : 60L;
+    }();
+    if (!now && need > ring_ * max_frac / 100) return RAD_OK;
     /* A place that wraps past the region's end is two stretches, and the first may end with less
      * room than a unit, so it asks for one unit extra. */
     const int64_t want = head_ % ring_ + need > ring_ ? need + unit : need;
@@ -252,7 +274,8 @@ int PrefillStager::stage_layer(int32_t li, bool now, RadEvent gate, int* got) {
     const int64_t off = p.beg % ring_, len = p.end - p.beg;
     Mover::StageSpan sp[2] = { { base_ + off, std::min(len, ring_ - off) },
                                { base_, len - std::min(len, ring_ - off) } };
-    RAD_TRY(mover_->stage_units(L.units, sp, sp[1].cap > 0 ? 2 : 1, &after_, p.done, &p.staged));
+    RAD_TRY(mover_->stage_units(L.units, sp, sp[1].cap > 0 ? 2 : 1, &after_, p.done, &p.staged,
+                                cap_bytes));
     if (p.staged.empty()) {
         /* The gate paced this layer only; kept, it could be re-recorded before the next copy. */
         if (gate) after_.pop_back();

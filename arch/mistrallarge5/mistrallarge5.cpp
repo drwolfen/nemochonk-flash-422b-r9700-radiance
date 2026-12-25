@@ -998,10 +998,18 @@ static int declare_mtp(RadBuilder* b, Model& m, const RadModelMeta* meta, const 
         m.mtp_caches.index = m.sdsa_caches.index;
         hc = &m.mtp_caches;
     }
+    static const bool ml5_mtp_fuse_ar = [] {
+        const char* ev = std::getenv("RADIANCE_ML5_MTP_FUSE_SDSA_AR");
+        return ev && *ev && std::strcmp(ev, "0") != 0;
+    }();
+    static const bool ml5_mtp_prune_hist = [] {
+        const char* ev = std::getenv("RADIANCE_ML5_MTP_PRUNE_HISTORY");
+        return ev && *ev && std::strcmp(ev, "0") != 0;
+    }();
     const bool fuse_sdsa_ar =
-        !m.mtp_calib && w.shortcut_moe && Ml5Mtp::can_fuse_sdsa_ar(b, g, w.act);
+        !m.mtp_calib && (w.shortcut_moe || ml5_mtp_fuse_ar) && Ml5Mtp::can_fuse_sdsa_ar(b, g, w.act);
     m.mtp_sdsa_cfg.reduce_out = !fuse_sdsa_ar;
-    m.mtp_sdsa_cfg.prune_history = !m.mtp_calib && w.shortcut_moe && g.max_seqs > 1;
+    m.mtp_sdsa_cfg.prune_history = !m.mtp_calib && (w.shortcut_moe || ml5_mtp_prune_hist) && g.max_seqs > 1;
     RAD_ARCH_TRY(m.mtp_sdsa.declare(b, m.mtp.nm, g, l, m.sdsa_wire,
                                     m.mtp.nm.ckpt("%s.attention", Ml5Mtp::kPre), hc,
                                     m.mtp_sdsa_cfg));
@@ -1100,7 +1108,11 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     m.sdsa_cfg.idx_heads = s.idx_heads;
     m.mtp_sdsa_cfg = m.sdsa_cfg;
     m.mtp_sdsa_cfg.idx_heads = rad_meta_geti(meta, "mtp.dsa.n_heads", s.idx_heads);
-    if (s.mtp_kv_bf16) m.mtp_sdsa_cfg.fp8_kv = false;
+    static const bool mtp_fp8_kv = [] {
+        const char* ev = std::getenv("RADIANCE_MTP_FP8_KV");
+        return ev && *ev && std::strcmp(ev, "0") != 0;
+    }();
+    if (s.mtp_kv_bf16 && !mtp_fp8_kv) m.mtp_sdsa_cfg.fp8_kv = false;
     /* The streamed core group's free-ring ceiling (Geom::kv_stream_layers, core/kvstream/plan.h's
      * kv_resolve_declare): the layers bound to the core the engine will choose. A bf16 core is
      * wider than the 528-byte FP8 core, so MTP joins the trunk count only when it shares it; when
@@ -1128,7 +1140,7 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     m.moe_cfg.combine = false;
     /* Cap MoE scratch rows across multi-pass prefill so 12K/16K batches don't bloat the arena. */
     {
-        int64_t pass_rows_cap = 2048;
+        int64_t pass_rows_cap = 4096;
         if (const char* ev = std::getenv("RADIANCE_ML5_MOE_PASS_ROWS")) {
             char* endp = nullptr;
             const long long v = std::strtoll(ev, &endp, 10);
@@ -1448,7 +1460,13 @@ static void draft_pass(RadCtx* c, Model& m, const RadBatch* batch) {
         m.mtp_sdsa.step(c, batch);
         m.mtp.step_join(c, batch);
     }
-    m.mtp_moe.step_rows(c, Ml5Mtp::head_rows(batch, m.mtp.w.calib));
+    const int64_t L = Ml5Mtp::head_rows(batch, m.mtp.w.calib);
+    static const bool ml5_mtp_shexp_overlap = [] {
+        const char* ev = std::getenv("RADIANCE_ML5_MTP_SHEXP_OVERLAP");
+        return ev && *ev && std::strcmp(ev, "0") != 0;
+    }();
+    if (m.dual_lane && ml5_mtp_shexp_overlap) m.mtp_moe.step_rows_overlap(c, L);
+    else                                      m.mtp_moe.step_rows(c, L);
     m.mtp.step_head(c, batch);
 }
 
