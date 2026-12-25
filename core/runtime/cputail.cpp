@@ -31,8 +31,8 @@ extern "C" int rad_ct_wall_clock_khz(int) { return 100000; }
 extern "C" int rad_ct_pci_bus_id(int, char*, int) { return -1; }
 extern "C" int rad_ct_post_launch(int32_t*, int32_t*, int32_t*, int, int, void* const*,
                                   rad::CtPools, const int8_t*, const float*, int, int, int, int,
-                                  int, int, rad::CtBox*, const uint32_t*, rad::CtCtl*, int, int,
-                                  int, int, int, float, int, int, void*) {
+                                  int, int, int, int, rad::CtBox*, const uint32_t*, rad::CtCtl*,
+                                  int, int, int, int, int, float, int, int, void*) {
     return -1;
 }
 extern "C" int rad_ct_merge_launch(rad::CtCtl*, const uint32_t*, const uint16_t*, uint16_t*, int,
@@ -1959,6 +1959,8 @@ void Ctx::ct_open(const uint64_t* lo, const uint64_t* hi, int n) {
     x->pf_dist = std::clamp(env_int("RADIANCE_CPU_TAIL_PF", 2), 0, 8);
     x->mx_legacy = env_int("RADIANCE_CPU_TAIL_MX_LEGACY", 0) != 0;
     x->cap = std::clamp(env_int("RADIANCE_CPU_TAIL_MAX", kCtMaxJobs), 0, kCtMaxJobs);
+    x->gpu_share = std::clamp(env_int("RADIANCE_CPU_TAIL_GPU_SHARE", 0), 0, 4);
+    x->gpu_min_host = std::max(1, env_int("RADIANCE_CPU_TAIL_GPU_MIN_HOST", 5));
     x->check = env_int("RADIANCE_CPU_TAIL_CHECK", 0) != 0;
     x->idle_ns = (uint64_t)std::max(1, env_int("RADIANCE_CPU_TAIL_IDLE_MS", 50)) * 1000000ull;
     x->stall_layer = env_int("RADIANCE_CPU_TAIL_TEST_STALL", -1);
@@ -2497,10 +2499,10 @@ int Ctx::ct_post(const RadCpuTail* d) {
                            (void* const*)(x.maps + (size_t)d->layer * kCtMaxNe * 4), x.pools,
                            (const int8_t*)(aq + d->r0 * d->n_embd),
                            (const float*)(as + d->r0 * n_as * 4), (int)d->rows, (int)d->n_embd,
-                           (int)n_as, (int)d->top_k, eff_cap, x.check, x.box, x.done, x.ctl, d->layer,
-                           (int)d->wq[0], (int)d->wq[1], (int)d->wmax, (int)d->fmt,
-                           d->relu2_limit, (int)d->relu2_round, (int)d->ue8m0,
-                           (void*)cur_stream()))
+                           (int)n_as, (int)d->top_k, eff_cap, x.gpu_share, x.gpu_min_host, x.check,
+                           x.box, x.done, x.ctl, d->layer, (int)d->wq[0], (int)d->wq[1],
+                           (int)d->wmax, (int)d->fmt, d->relu2_limit, (int)d->relu2_round,
+                           (int)d->ue8m0, (void*)cur_stream()))
         return RAD_E_DEVICE;
     return 1;
 }

@@ -164,8 +164,12 @@ struct Ml5Mtp {
         const bool fuse_in_q8 = eh_i8_rot && (E % g.i8_group) == 0 &&
                                 rad_op_declared(b, "rmsnorm_had_quant_i8g") != 0;
         if (fuse_in_q8) concat.q8_fed = concat.q8_rot = true;
-        RAD_ARCH_TRY(concat.declare_qs(b, nm, g, "concat", 2 * E, 0, i8, !i8,
-                                       i8 ? g.i8_group : (int64_t)RAD_SCALE_GROUP));
+        const bool eh_plain = eh_known && rad_enc_is(&eh_enc, "plain") && eh_enc.n_planes == 1 &&
+                              eh_enc.plane[0].dtype == RAD_BF16;
+        /* Plain BF16 eh_proj reads concat.x directly; skip dead concat.{q8,s8} (357.5 MiB @32K). */
+        if (fuse_in_q8 || !eh_plain)
+            RAD_ARCH_TRY(concat.declare_qs(b, nm, g, "concat", 2 * E, 0, i8, !i8,
+                                           i8 ? g.i8_group : (int64_t)RAD_SCALE_GROUP));
         const auto grp = grp_layer(layer);
         auto gain = [&](const char* n, const char* src) {
             const char* name = nm.f("%s", n);

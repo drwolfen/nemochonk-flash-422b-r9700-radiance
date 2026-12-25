@@ -1727,4 +1727,33 @@ TEST(pass4_moe_pass_rows_and_shexp_overlap_declare) {
     }
 }
 
+TEST(pass5_ml5_chunked_ffn_and_mtp_lane1_window) {
+    Chonk f;
+    RadBuilder b;
+    iq8r_encs(b);
+    setenv("RADIANCE_ML5_DENSE_PASS_ROWS", "4096", 1);
+    setenv("RADIANCE_ML5_SHEXP_PASS_ROWS", "4096", 1);
+    setenv("RADIANCE_ML5_MTP_SHEXP_OVERLAP", "1", 1);
+    RadBuildCtx ctx = build_ctx(0, 2);
+    ctx.max_tok = 8192;
+    ctx.max_spec = 3;
+    const int rc = mistrallarge5::declare(&b, f.meta(), &ctx);
+    unsetenv("RADIANCE_ML5_DENSE_PASS_ROWS");
+    unsetenv("RADIANCE_ML5_SHEXP_PASS_ROWS");
+    unsetenv("RADIANCE_ML5_MTP_SHEXP_OVERLAP");
+    REQUIRE_EQ(rc, RAD_OK);
+    const int d_up = buf_named(b, "mistrallarge5_dense.up");
+    const int d_ff = buf_named(b, "mistrallarge5_dense.ff");
+    const int s_up = buf_named(b, "mistrallarge5_moe.shared_up");
+    const int s_ff = buf_named(b, "mistrallarge5_moe.shared_ff");
+    REQUIRE(d_up > 0 && d_ff > 0 && s_up > 0 && s_ff > 0);
+    CHECK_EQ(b.bufs[(size_t)(d_up - 1)].d.shape[0], (int64_t)4096);
+    CHECK_EQ(b.bufs[(size_t)(d_ff - 1)].d.shape[0], (int64_t)4096);
+    CHECK_EQ(b.bufs[(size_t)(s_up - 1)].d.shape[0], (int64_t)4096);
+    CHECK_EQ(b.bufs[(size_t)(s_ff - 1)].d.shape[0], (int64_t)4096);
+    // Plain BF16 eh_proj must not allocate dead mtp.concat.q8 / mtp.concat.s8.
+    CHECK_EQ(buf_named(b, "mtp.concat.q8"), 0);
+    CHECK_EQ(buf_named(b, "mtp.concat.s8"), 0);
+}
+
 RAD_TEST_MAIN()

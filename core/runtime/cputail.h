@@ -162,10 +162,10 @@ extern "C" int rad_ct_pci_bus_id(int device, char* buf, int n);
 extern "C" int rad_ct_post_launch(int32_t* eoff, int32_t* sorted, int32_t* inv, int T,
                                   int ne, void* const* map, rad::CtPools pools, const int8_t* aq,
                                   const float* as, int rows, int n_embd, int n_as, int top_k,
-                                  int cap, int check, rad::CtBox* box, const uint32_t* done,
-                                  rad::CtCtl* ctl, int layer, int wq0, int wq1, int wmax,
-                                  int fmt, float relu2_limit, int relu2_round, int ue8m0,
-                                  void* stream);
+                                  int cap, int gpu_share, int gpu_min_host, int check,
+                                  rad::CtBox* box, const uint32_t* done, rad::CtCtl* ctl, int layer,
+                                  int wq0, int wq1, int wmax, int fmt, float relu2_limit,
+                                  int relu2_round, int ue8m0, void* stream);
 extern "C" int rad_ct_merge_launch(rad::CtCtl* ctl, const uint32_t* done, const uint16_t* plane,
                                    uint16_t* edn, int n_embd, int check, rad::CtStats* host_st,
                                    const rad::CtBox* box, float* fb, unsigned long long limit,

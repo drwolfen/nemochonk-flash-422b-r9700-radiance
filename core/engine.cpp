@@ -1524,7 +1524,7 @@ void Engine::tiering_dispatch(Rank& r, int step) {
     swaps.clear();
     if (r.heat.step(&swaps) < 0) return;
     /* What the turnover slots follow (MoverConfig::turnover_adaptive). */
-    r.mover.swap_demand((int64_t)swaps.size());
+    r.mover.swap_demand(swaps);
     for (const Swap& s : swaps) {
         /* Contract: every proposed unit is busy until `issue` takes it or `abandon` returns it;
          * a dropped proposal stays busy forever. */
@@ -3669,9 +3669,19 @@ int Engine::arena_level(int64_t rows) const { return arena_level_for(arena_rows_
  * step's size. */
 void Engine::arena_tick(uint64_t now_ns) {
     if (arena_rows_.size() <= 1) return;
-    if (arena_last_ < arena_floor_ && now_ns - arena_floor_ns_ > 2000000000ull) {
-        arena_floor_ = arena_last_;
-        arena_floor_ns_ = now_ns;
+    if (arena_last_ < arena_floor_) {
+        static const uint64_t idle_hold_ns = []() -> uint64_t {
+            if (const char* e = std::getenv("RADIANCE_ARENA_HOLD_MS"); e && *e) {
+                const long long ms = std::strtoll(e, nullptr, 10);
+                if (ms >= 0) return (uint64_t)ms * 1000000ull;
+            }
+            return 50ull * 1000000ull;
+        }();
+        const uint64_t hold_ns = sched_.prefill_continues() ? 2000000000ull : idle_hold_ns;
+        if (now_ns - arena_floor_ns_ >= hold_ns) {
+            arena_floor_ = arena_last_;
+            arena_floor_ns_ = now_ns;
+        }
     }
     const int level = arena_level(arena_floor_);
     for (auto& r : ranks_) {

@@ -1272,6 +1272,11 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
         rad_param_gets(meta->options, meta->n_options, "shortcut-overlap", "auto");
     const bool allow_lane1 = std::strcmp(ovl_opt, "off") != 0;
     const bool lane1_win = allow_lane1 && g.world > 1 && s.n_moe > 0;
+    static const bool ml5_mtp_shexp_overlap = [] {
+        const char* ev = std::getenv("RADIANCE_ML5_MTP_SHEXP_OVERLAP");
+        return ev && *ev && std::strcmp(ev, "0") != 0;
+    }();
+    const bool extend_lane1_mtp = lane1_win && m.want_mtp && ml5_mtp_shexp_overlap;
     if (lane1_win) RAD_ARCH_TRY(rad_lane1_window_begin(b));
     WideWrite* pending = nullptr;
     bool lane1_gather_inv = false;
@@ -1356,7 +1361,7 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
             write_src(nm, j, "ffn_connection"), m.y, u2, m.S, ffn_reduce));
         pending = &lay.ffn_write;
     }
-    if (lane1_win) RAD_ARCH_TRY(rad_lane1_window_end(b));
+    if (lane1_win && !extend_lane1_mtp) RAD_ARCH_TRY(rad_lane1_window_end(b));
     if (m.dual_lane) {
         const rad_buf cbufs[] = {
             m.S, m.y, m.act.x, m.act.cq(), m.act.cs(),
@@ -1413,6 +1418,17 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     if (!m.gather || !m.head_op) return RAD_E_INVAL;
     if (m.want_df) RAD_ARCH_TRY(declare_dflash2(b, meta, ctx, m));
     else if (m.want_mtp) RAD_ARCH_TRY(declare_mtp(b, m, meta, ctx));
+    if (extend_lane1_mtp) {
+        RAD_ARCH_TRY(rad_lane1_window_end(b));
+        if (m.dual_lane && m.own_mtp_moe_wire) {
+            const rad_buf mbufs[] = {
+                m.mtp_moe_wire.sup, m.mtp_moe_wire.sff.x, m.mtp_moe_wire.sff.cq(),
+                m.mtp_moe_wire.sff.cs(), m.mtp_moe_wire.sout,
+            };
+            for (rad_buf cb : mbufs)
+                if (cb) RAD_ARCH_TRY(rad_buf_concurrent(b, cb));
+        }
+    }
     rad_note(b,
              "NemoChonk-Nano (mistrallarge5): TP%d, %zu blocks over %lld sublayers: %d GDP, %d "
              "sparse attention, %d dense FFN, %d shortcut MoE (%zu pruned override(s), %zu local "
@@ -1511,7 +1527,12 @@ static void step(RadCtx* c, const RadBatch* batch) {
         if (l.bl.mixer == 'M') l.gdp.step(c, batch);
         else                   l.sdsa.step(c, batch);
         if (!l.bl.ffn) continue;
-        if (l.bl.ffn == 'E' && m.dual_lane && l.ffn_junc.op_arw && l.moe.can_overlap()) {
+        static const int64_t dl_min_t = [&] {
+            if (const char* e = std::getenv("RADIANCE_ML5_DL_MIN_T"); e && *e)
+                return (int64_t)std::atoll(e);
+            return m.shexp_overlap ? (int64_t)1 : (int64_t)65;
+        }();
+        if (l.bl.ffn == 'E' && m.dual_lane && T >= dl_min_t && l.ffn_junc.op_arw && l.moe.can_overlap()) {
             if (m.shexp_overlap) {
                 /* Hide shared expert compute directly behind routed CPU-TAIL compute on lane 0:
                  * lane 1 runs ffn_junc (AR #1) then shared expert, then joins BEFORE AR #2
