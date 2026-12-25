@@ -1,0 +1,190 @@
+{
+  "high_b4096_pp0": {
+    "tot_reason_chars": 18786,
+    "tot_content_chars": 1137,
+    "tot_hes": 31,
+    "rows": [
+      {
+        "id": "plan_tool",
+        "dt_s": 23.6,
+        "finish": "stop",
+        "comp_tok": 1013,
+        "reason_chars": 3561,
+        "content_chars": 314,
+        "hesitation_hits": 6,
+        "ok": true
+      },
+      {
+        "id": "debug_c",
+        "dt_s": 46.62,
+        "finish": "length",
+        "comp_tok": 2048,
+        "reason_chars": 9533,
+        "content_chars": 0,
+        "hesitation_hits": 17,
+        "ok": false
+      },
+      {
+        "id": "primes",
+        "dt_s": 5.25,
+        "finish": "stop",
+        "comp_tok": 194,
+        "reason_chars": 341,
+        "content_chars": 135,
+        "hesitation_hits": 1,
+        "ok": true
+      },
+      {
+        "id": "cyber_sigma",
+        "dt_s": 33.64,
+        "finish": "stop",
+        "comp_tok": 1503,
+        "reason_chars": 5351,
+        "content_chars": 688,
+        "hesitation_hits": 7,
+        "ok": true
+      }
+    ]
+  },
+  "high_b2048_pp0": {
+    "tot_reason_chars": 15263,
+    "tot_content_chars": 2313,
+    "tot_hes": 24,
+    "rows": [
+      {
+        "id": "plan_tool",
+        "dt_s": 12.9,
+        "finish": "stop",
+        "comp_tok": 569,
+        "reason_chars": 1812,
+        "content_chars": 344,
+        "hesitation_hits": 5,
+        "ok": true
+      },
+      {
+        "id": "debug_c",
+        "dt_s": 38.89,
+        "finish": "stop",
+        "comp_tok": 1690,
+        "reason_chars": 6942,
+        "content_chars": 1021,
+        "hesitation_hits": 7,
+        "ok": true
+      },
+      {
+        "id": "primes",
+        "dt_s": 5.39,
+        "finish": "stop",
+        "comp_tok": 191,
+        "reason_chars": 380,
+        "content_chars": 135,
+        "hesitation_hits": 1,
+        "ok": true
+      },
+      {
+        "id": "cyber_sigma",
+        "dt_s": 38.4,
+        "finish": "stop",
+        "comp_tok": 1721,
+        "reason_chars": 6129,
+        "content_chars": 813,
+        "hesitation_hits": 11,
+        "ok": true
+      }
+    ]
+  },
+  "high_b2048_pp01": {
+    "tot_reason_chars": 17200,
+    "tot_content_chars": 2348,
+    "tot_hes": 26,
+    "rows": [
+      {
+        "id": "plan_tool",
+        "dt_s": 23.72,
+        "finish": "stop",
+        "comp_tok": 1156,
+        "reason_chars": 3914,
+        "content_chars": 384,
+        "hesitation_hits": 7,
+        "ok": true
+      },
+      {
+        "id": "debug_c",
+        "dt_s": 41.49,
+        "finish": "stop",
+        "comp_tok": 1796,
+        "reason_chars": 6872,
+        "content_chars": 1240,
+        "hesitation_hits": 8,
+        "ok": true
+      },
+      {
+        "id": "primes",
+        "dt_s": 5.54,
+        "finish": "stop",
+        "comp_tok": 221,
+        "reason_chars": 383,
+        "content_chars": 135,
+        "hesitation_hits": 0,
+        "ok": true
+      },
+      {
+        "id": "cyber_sigma",
+        "dt_s": 35.14,
+        "finish": "stop",
+        "comp_tok": 1600,
+        "reason_chars": 6031,
+        "content_chars": 589,
+        "hesitation_hits": 11,
+        "ok": true
+      }
+    ]
+  },
+  "low_b2048_pp0": {
+    "tot_reason_chars": 7167,
+    "tot_content_chars": 1816,
+    "tot_hes": 9,
+    "rows": [
+      {
+        "id": "plan_tool",
+        "dt_s": 8.73,
+        "finish": "stop",
+        "comp_tok": 403,
+        "reason_chars": 1139,
+        "content_chars": 311,
+        "hesitation_hits": 2,
+        "ok": true
+      },
+      {
+        "id": "debug_c",
+        "dt_s": 21.08,
+        "finish": "stop",
+        "comp_tok": 871,
+        "reason_chars": 3406,
+        "content_chars": 732,
+        "hesitation_hits": 3,
+        "ok": true
+      },
+      {
+        "id": "primes",
+        "dt_s": 3.53,
+        "finish": "stop",
+        "comp_tok": 106,
+        "reason_chars": 160,
+        "content_chars": 103,
+        "hesitation_hits": 0,
+        "ok": true
+      },
+      {
+        "id": "cyber_sigma",
+        "dt_s": 18.36,
+        "finish": "stop",
+        "comp_tok": 707,
+        "reason_chars": 2462,
+        "content_chars": 670,
+        "hesitation_hits": 4,
+        "ok": true
+      }
+    ]
+  }
+}

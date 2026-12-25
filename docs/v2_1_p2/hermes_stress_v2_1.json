@@ -1,0 +1,52 @@
+{
+  "passed": 3,
+  "total": 3,
+  "tests": [
+    {
+      "name": "dry_pres_tool_path_preservation",
+      "ok": true,
+      "status": 200,
+      "dt_s": 4.155,
+      "completion_tokens": 148,
+      "content_len": 0,
+      "reasoning_len": 409,
+      "n_tool_calls": 1,
+      "finish_reason": "tool_calls",
+      "content_preview": "",
+      "tool_name": "write_patch",
+      "tool_args": "{\"path\":\"/mnt/fast-storage/nemochonk-radiance/core/runtime/cputail_state.h\",\"line\":42,\"content\":\"static constexpr int kCtMaxPools = 16;\"}"
+    },
+    {
+      "name": "dry_pres_think_soft_close_budget",
+      "ok": true,
+      "status": 200,
+      "dt_s": 21.638,
+      "completion_tokens": 1024,
+      "content_len": 1823,
+      "reasoning_len": 1472,
+      "n_tool_calls": 0,
+      "finish_reason": "length",
+      "content_preview": "### What MXFP4 dequantization requires\n\nOCP Microscaling FP4 (MXFP4) normally stores **32 four-bit elements per block**, together with one shared **E8M0 scale**. The nominal element values are the E2M1 codes\n\n\\[\n\\{0,\\pm0.5,\\pm1,\\pm1.5,\\pm2,"
+    },
+    {
+      "name": "dry_pres_json_structured_response",
+      "ok": true,
+      "status": 200,
+      "dt_s": 3.25,
+      "completion_tokens": 100,
+      "content_len": 164,
+      "reasoning_len": 229,
+      "n_tool_calls": 0,
+      "finish_reason": "stop",
+      "content_preview": "{\n  \"status\": \"ok\",\n  \"paths\": [\n    \"/opt/radiance/bin/radiance\",\n    \"/opt/radiance/share/radiance\"\n  ],\n  \"summary\": \"The requested Radiance paths are listed.\"\n}",
+      "parsed_json": {
+        "status": "ok",
+        "paths": [
+          "/opt/radiance/bin/radiance",
+          "/opt/radiance/share/radiance"
+        ],
+        "summary": "The requested Radiance paths are listed."
+      }
+    }
+  ]
+}
