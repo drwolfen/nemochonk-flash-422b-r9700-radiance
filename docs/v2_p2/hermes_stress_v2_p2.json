@@ -1,0 +1,52 @@
+{
+  "passed": 3,
+  "total": 3,
+  "tests": [
+    {
+      "name": "dry_pres_tool_path_preservation",
+      "ok": true,
+      "status": 200,
+      "dt_s": 4.088,
+      "completion_tokens": 99,
+      "content_len": 0,
+      "reasoning_len": 240,
+      "n_tool_calls": 1,
+      "finish_reason": "tool_calls",
+      "content_preview": "",
+      "tool_name": "write_patch",
+      "tool_args": "{\"path\":\"/mnt/fast-storage/nemochonk-radiance/core/runtime/cputail_state.h\",\"line\":42,\"content\":\"static constexpr int kCtMaxPools = 16;\"}"
+    },
+    {
+      "name": "dry_pres_think_soft_close_budget",
+      "ok": true,
+      "status": 200,
+      "dt_s": 24.783,
+      "completion_tokens": 1024,
+      "content_len": 1515,
+      "reasoning_len": 1546,
+      "n_tool_calls": 0,
+      "finish_reason": "length",
+      "content_preview": "`vpermi2ps`/`permutexvar_ps` help mainly with the **integer/nibble-to-float lookup**, not with the final scale multiplication. On Skylake-SP, the key limitation is that two Xeon 8160 sockets do not automatically share one AVX-512 workload\u2019s"
+    },
+    {
+      "name": "dry_pres_json_structured_response",
+      "ok": true,
+      "status": 200,
+      "dt_s": 3.565,
+      "completion_tokens": 101,
+      "content_len": 157,
+      "reasoning_len": 300,
+      "n_tool_calls": 0,
+      "finish_reason": "stop",
+      "content_preview": "{\"status\":\"ok\",\"paths\":[\"/opt/radiance/bin/radiance\",\"/opt/radiance/share/radiance\"],\"summary\":\"The requested Radiance binary and share paths are provided.\"}",
+      "parsed_json": {
+        "status": "ok",
+        "paths": [
+          "/opt/radiance/bin/radiance",
+          "/opt/radiance/share/radiance"
+        ],
+        "summary": "The requested Radiance binary and share paths are provided."
+      }
+    }
+  ]
+}

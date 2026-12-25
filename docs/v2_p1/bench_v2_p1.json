@@ -1,0 +1,306 @@
+{
+  "config": {
+    "base": "http://127.0.0.1:8000",
+    "model": "nemochonk-flash-422b-derisked",
+    "temperature": 1.0,
+    "top_p": 1.0,
+    "min_p": 0.005,
+    "reasoning_effort": "high"
+  },
+  "temps_start": [
+    49.0,
+    50.0
+  ],
+  "vram_used_gib_start": [
+    31.51,
+    31.28
+  ],
+  "warm_decode": {
+    "median_decode_tok_s": 49.21,
+    "peak_decode_tok_s": 51.78,
+    "median_ttft_s": 0.537,
+    "median_gen_s": 5.203,
+    "trials": [
+      {
+        "trial": 0,
+        "prompt_tokens": 59,
+        "cached_tokens": 0,
+        "completion_tokens": 256,
+        "ttft_s": 0.562,
+        "gen_s": 6.16,
+        "decode_tok_s": 41.56,
+        "mtp": {
+          "positions": {
+            "pos0": {
+              "reached": 110,
+              "accepted": 80,
+              "accept_pct": 72.73
+            },
+            "pos1": {
+              "reached": 80,
+              "accepted": 46,
+              "accept_pct": 57.5
+            },
+            "pos2": {
+              "reached": 34,
+              "accepted": 20,
+              "accept_pct": 58.82
+            }
+          },
+          "tok_per_step": 2.327,
+          "ms_per_vt": 56.0,
+          "decode_step_ms_recent": 59.13,
+          "decode_step_ms_best": 58.61
+        }
+      },
+      {
+        "trial": 1,
+        "prompt_tokens": 59,
+        "cached_tokens": 0,
+        "completion_tokens": 256,
+        "ttft_s": 0.496,
+        "gen_s": 5.203,
+        "decode_tok_s": 49.21,
+        "mtp": {
+          "positions": {
+            "pos0": {
+              "reached": 109,
+              "accepted": 72,
+              "accept_pct": 66.06
+            },
+            "pos1": {
+              "reached": 72,
+              "accepted": 48,
+              "accept_pct": 66.67
+            },
+            "pos2": {
+              "reached": 34,
+              "accepted": 23,
+              "accept_pct": 67.65
+            }
+          },
+          "tok_per_step": 2.312,
+          "ms_per_vt": 47.73,
+          "decode_step_ms_recent": 56.3,
+          "decode_step_ms_best": 43.36
+        }
+      },
+      {
+        "trial": 2,
+        "prompt_tokens": 59,
+        "cached_tokens": 0,
+        "completion_tokens": 256,
+        "ttft_s": 0.537,
+        "gen_s": 4.944,
+        "decode_tok_s": 51.78,
+        "mtp": {
+          "positions": {
+            "pos0": {
+              "reached": 100,
+              "accepted": 73,
+              "accept_pct": 73.0
+            },
+            "pos1": {
+              "reached": 73,
+              "accepted": 54,
+              "accept_pct": 73.97
+            },
+            "pos2": {
+              "reached": 37,
+              "accepted": 24,
+              "accept_pct": 64.86
+            }
+          },
+          "tok_per_step": 2.51,
+          "ms_per_vt": 49.44,
+          "decode_step_ms_recent": 42.14,
+          "decode_step_ms_best": 42.14
+        }
+      }
+    ]
+  },
+  "concurrency_c2": {
+    "wall_s": 8.14,
+    "total_completion_tokens": 400,
+    "aggregate_tok_s": 49.11,
+    "per_stream_tok_s": [
+      28.98,
+      28.05
+    ]
+  },
+  "vision": {
+    "png_total_s": 5.23,
+    "png_ok": true,
+    "png_reply": "A green square.",
+    "svg_renderer": "rsvg",
+    "svg_total_s": 4.87,
+    "svg_ok": true,
+    "svg_reply": "The diagram shows a red square rotated 45 degrees, forming a diamond."
+  },
+  "tools": {
+    "single_turn_ok": true,
+    "turn1_total_s": 1.98,
+    "turn1_tool_name": "echo_probe",
+    "turn1_tool_args": "{\"token\":\"COBALT-917\"}",
+    "multi_turn_recall_ok": true,
+    "turn2_total_s": 1.97,
+    "turn2_reply": "COBALT-917"
+  },
+  "context": [
+    {
+      "repeats": 40,
+      "needle": "NEMOCHONK-SIGMA-0K40",
+      "prompt_tokens": 1125,
+      "cold_cached_tokens": 0,
+      "cold_zero_cache_ok": true,
+      "cold_ttft_s": 5.03,
+      "cold_prefill_tok_s": 223.8,
+      "cold_decode_tok_s": 41.24,
+      "cold_reply": "NEMOCHONK-SIGMA-0K40",
+      "cold_ok": true,
+      "cold_ok_content": true,
+      "cold_ok_any": true,
+      "warm_ttft_s": 4.96,
+      "warm_cached_tokens": 0,
+      "warm_cache_pct": 0.0,
+      "warm_cache_gt99_ok": true,
+      "speedup_x": 1.0,
+      "warm_ok": true,
+      "warm_ok_content": true,
+      "warm_ok_any": true
+    },
+    {
+      "repeats": 320,
+      "needle": "NEMOCHONK-SIGMA-1K20",
+      "prompt_tokens": 8405,
+      "cold_cached_tokens": 0,
+      "cold_zero_cache_ok": true,
+      "cold_ttft_s": 10.57,
+      "cold_prefill_tok_s": 795.2,
+      "cold_decode_tok_s": 38.55,
+      "cold_reply": "NEMOCHONK-SIGMA-1K20",
+      "cold_ok": true,
+      "cold_ok_content": true,
+      "cold_ok_any": true,
+      "warm_ttft_s": 1.22,
+      "warm_cached_tokens": 8192,
+      "warm_cache_pct": 97.47,
+      "warm_cache_gt99_ok": false,
+      "speedup_x": 8.6,
+      "warm_ok": true,
+      "warm_ok_content": true,
+      "warm_ok_any": true
+    },
+    {
+      "repeats": 750,
+      "needle": "NEMOCHONK-SIGMA-2K50",
+      "prompt_tokens": 19585,
+      "cold_cached_tokens": 0,
+      "cold_zero_cache_ok": true,
+      "cold_ttft_s": 18.67,
+      "cold_prefill_tok_s": 1049.2,
+      "cold_decode_tok_s": 49.92,
+      "cold_reply": "NEMOCHONK-SIGMA-2K50",
+      "cold_ok": true,
+      "cold_ok_content": true,
+      "cold_ok_any": true,
+      "warm_ttft_s": 0.09,
+      "warm_cached_tokens": 19584,
+      "warm_cache_pct": 99.99,
+      "warm_cache_gt99_ok": true,
+      "speedup_x": 200.7,
+      "warm_ok": true,
+      "warm_ok_content": true,
+      "warm_ok_any": true
+    },
+    {
+      "repeats": 1300,
+      "needle": "NEMOCHONK-SIGMA-3K00",
+      "prompt_tokens": 33885,
+      "cold_cached_tokens": 0,
+      "cold_zero_cache_ok": true,
+      "cold_ttft_s": 25.22,
+      "cold_prefill_tok_s": 1343.4,
+      "cold_decode_tok_s": 39.37,
+      "cold_reply": "NEMOCHONK-SIGMA-3K00",
+      "cold_ok": true,
+      "cold_ok_content": true,
+      "cold_ok_any": true,
+      "warm_ttft_s": 3.88,
+      "warm_cached_tokens": 32768,
+      "warm_cache_pct": 96.7,
+      "warm_cache_gt99_ok": false,
+      "speedup_x": 6.5,
+      "warm_ok": true,
+      "warm_ok_content": true,
+      "warm_ok_any": true
+    },
+    {
+      "repeats": 2600,
+      "needle": "NEMOCHONK-SIGMA-4K00",
+      "prompt_tokens": 67685,
+      "cold_cached_tokens": 0,
+      "cold_zero_cache_ok": true,
+      "cold_ttft_s": 47.0,
+      "cold_prefill_tok_s": 1440.1,
+      "cold_decode_tok_s": 41.06,
+      "cold_reply": "NEMOCHONK-SIGMA-4K00",
+      "cold_ok": true,
+      "cold_ok_content": true,
+      "cold_ok_any": true,
+      "warm_ttft_s": 0.15,
+      "warm_cached_tokens": 67680,
+      "warm_cache_pct": 99.99,
+      "warm_cache_gt99_ok": true,
+      "speedup_x": 321.9,
+      "warm_ok": true,
+      "warm_ok_content": true,
+      "warm_ok_any": true
+    },
+    {
+      "repeats": 5000,
+      "needle": "NEMOCHONK-SIGMA-5K00",
+      "prompt_tokens": 130085,
+      "cold_cached_tokens": 0,
+      "cold_zero_cache_ok": true,
+      "cold_ttft_s": 86.13,
+      "cold_prefill_tok_s": 1510.4,
+      "cold_decode_tok_s": 40.16,
+      "cold_reply": "NEMOCHONK-SIGMA-5K00",
+      "cold_ok": true,
+      "cold_ok_content": true,
+      "cold_ok_any": true,
+      "warm_ttft_s": 0.18,
+      "warm_cached_tokens": 130080,
+      "warm_cache_pct": 100.0,
+      "warm_cache_gt99_ok": true,
+      "speedup_x": 469.4,
+      "warm_ok": true,
+      "warm_ok_content": true,
+      "warm_ok_any": true
+    }
+  ],
+  "warm_130k_decode": {
+    "repeats": 4400,
+    "prompt_tokens": 114451,
+    "cached_tokens": 114448,
+    "cache_pct": 100.0,
+    "prime_ttft_s": 74.88,
+    "warm_ttft_s": 0.187,
+    "completion_tokens": 256,
+    "gen_s": 7.826,
+    "decode_tok_s": 32.71
+  },
+  "temps_peak": [
+    94.0,
+    103.0
+  ],
+  "temps_end": [
+    89.0,
+    101.0
+  ],
+  "vram_used_gib": [
+    31.63,
+    31.4
+  ]
+}

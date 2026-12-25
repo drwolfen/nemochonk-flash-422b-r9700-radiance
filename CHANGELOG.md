@@ -2,6 +2,60 @@
 
 All notable changes to `drwolfen/nemochonk-flash-422b-r9700-radiance` are documented in this file.
 
+## [2.0.0] - 2026-12-25
+
+Major Pass 1 + Pass 2 release adding upstream Radiance PRs (`#1710`, `#1702`, `#1703`, `#1705`, `#1716`, `#1730`, `#1731`), zero-spill `K=3584` MXFP4 decode run kernel, Skylake-SP `WRows=4` `CPU-TAIL`, `32K/16K` spanned prefill with `pass_rows=4096` and `stager_max_frac=85`, and a 15-crate Rust workspace backing 44 host/runtime files (`0` portable ISA violations).
+
+### Performance Highlights (`p2_32k_p4096_s85` vs `v1.1.0` / vs Stock `v2.13.0`)
+- **Cold prefill (`+17.7%` to `+28.3%` across `8K–130K` vs `v1.1.0`):**
+  - `1.1K`: `209.5 → 218.7 tok/s` (`5.37s → 5.14s`, `+4.4%`)
+  - `8.4K`: `798.3 → 969.4 tok/s` (`10.53s → 8.67s`, **`+21.4%`**)
+  - `19.6K`: `1,084.3 → 1,288.3 tok/s` (`18.06s → 15.20s`, **`+18.8%`**)
+  - `33.9K`: `1,347.7 → 1,585.6 tok/s` (`25.14s → 21.37s`, **`+17.7%`**)
+  - `67.7K`: `1,364.7 → 1,751.1 tok/s` (`49.60s → 38.65s`, **`+28.3%`**)
+  - `130.1K`: `1,510.6 → 1,873.4 tok/s` (`86.11s → 69.44s`, **`+24.0%`**)
+- **Hermes 8-turn agentic (`44K→66K`, 23 tools):**
+  - Total wall time: `140.73s → 123.86s` (**`-12.0%` vs `v1.1.0`**, **`2.41×` vs stock `298.72s`**)
+  - Cold Turn 0 TTFT: `40.99s → 34.56s` (**`-15.7%`**)
+  - Warm T1–T7 median TTFT: `7.38s → 5.81s` (**`-21.2%`**, mean `7.72s → 6.17s`)
+  - Warm T1–T7 decode: `43.93` med / `44.62` mean / **`52.55` peak** (`+13.9%` vs `v1.1.0` `46.15`) / `44.36` agg
+- **Decode & Concurrency:**
+  - `c=2` aggregate: **`52.76 tok/s`** (`+1.0%` vs `v1.1.0` `52.25`, **`4.11×` vs stock `12.84`**)
+  - `114.5K` warm decode (`100%` cache hit): **`35.30 tok/s`** (`+3.3%` vs `v1.1.0` `34.17`, **`4.33×` vs stock `8.16`**)
+  - `c=1` warm decode (`32K` winner): `46.47` med / `47.93` peak / `43.45 ms` best step (`49.21` / `51.78` on `v2.0.0-p1` `16K`)
+- **Vision & Tools:** PNG/SVG `5.23s / 5.84s` (pass), single/multi-turn tools `1.98s / 1.51s` (pass).
+
+### Added & Changed
+- **Upstream Radiance PRs:** `#1710` coded 2-rank AR (verified active on all 4 collectives: `oneshot`, `wres_write_read_had_quant`, `wres_write`, `rmsnorm_had_quant`), `#1702` LUT-free MXFP4 `K=2048`, `#1703`, `#1705`, `#1716`, `#1730`, `#1731`.
+- **Zero-Spill `moe_mxfp4_run_k512_kernel<7>` (`libr4d/r4d_moe_mxfp4.hip`):** LUT-free MXFP4 decode run kernel for `K=3584, N<=1536` (`RADIANCE_MOE_RUN_K3584=1`). Uses `r4d_chain_wait()`, compile-time `CT=4/2` tiling, and `NR=1,2` specialization: **`ScratchSize=0`, `SGPRs Spill=0`, `VGPRs Spill=0`, `Occupancy=8`**. Beat `k512=0` on all 3 A/B metrics (`dec`, `p2k5`, `p33k`).
+- **`WRows=4` Skylake-SP `CPU-TAIL` (`core/runtime/cputail.cpp`):** Added `RADIANCE_CPUTAIL_WROWS4_MAX_NG=128` replacing four `<= 32` guards that silently forced `WRows=2` on `ng_e=48` / `ng_f=112`. Beat `WRows=2` on `dec` (`+1.3%`) and `p33k` (`+0.5%`), verified `rel_l2 2.297e-04 / 2.332e-04`, `964.7 / 949.3 us/layer`, `0` merge timeouts.
+- **Prefill & Stager Tuning (`arch/mistrallarge5/mistrallarge5.cpp`, `Dockerfile`):**
+  - Defaulted `RADIANCE_ML5_MOE_PASS_ROWS=4096` (`+61.6%` on `p2k5` in Pass 1 A/B: `369.9 → 597.8 tok/s` and cooler `maxT=[90,99]`).
+  - Added `RADIANCE_STAGER_MAX_FRAC=85`, `max-num-batched-tokens: 32768`, `checkpoint-interval: 16384`, `draft-depth-stop: 0.85`.
+  - Added opt-in heat-ranked bounded partial `PrefillStager` (`RADIANCE_PARTIAL_STAGE_MAX_MIB=0` default, `RADIANCE_PARTIAL_STAGE_MIN_ROWS=1024`).
+- **Oracle & MTP Fixes:**
+  - 3-line `ar_nc_mean_sq()` rounding-order oracle fix in `libr4d/r4d_selftest.cpp` (`666/666` passing, `0` failures).
+  - Fixed `iq8r` `group=256` op name in `arch/mistrallarge5/rad_block_ml5_mtp.h` (`can_fuse_sdsa_ar`, `op_en_ar_q`, `op_ar_ffn`).
+- **Rust Workspace (44 Rust-backed files):** 15-crate Rust workspace (`librad_rust.a`, `0` portable ISA violations) + 38 Pass 1 shims + 6 Pass 2 shims (`rowpool`, `stallwatch`, `imaging`, `rad_sidecar`, `rad_tokcheck`, `rad_tune`).
+- **Verification:**
+  - `cargo test --offline --workspace --release` (`-D warnings`): ok.
+  - `audit_cpu_isa.py --mode portable`: `0` violations across all binaries and `librad_rust.a`.
+  - `llvm-check.sh`: agreed.
+  - `235/235` CTests passed (incl. `chain_scalar_audit`).
+  - `666/666` `r4d_selftest` (`0` failures, `38` skipped).
+  - `CPU_TAIL_CHECK=1`: rank 0 `2.297e-04`, rank 1 `2.332e-04`, `0` merge timeouts.
+  - `3/3` Hermes stress tests passed; `2/2` tool calls passed; `9/10` IQ (`linux_cmd` hit 4096-token reasoning cap); `3/4` cyber (`sigma_yara_ps` returned empty content at `88.88s`, `0` refusals).
+  - `det=False` (`[62, 71, 71]`, exact prime list & sum `197`; same async-mover behavior as `v1.1.0`).
+
+### Pass 1 → Pass 2 Retrospective (Mistakes & Assumptions Corrected)
+1. **Widening `RADIANCE_MOE_SHORT_K_WIDE_N` `1024 → 1536` hurt all 3 metrics** (`dec`, `p2k5`, `p33k`) → reverted to `1024`.
+2. **`RADIANCE_DRAFT_DEPTH_PRIOR=nemochonk` + `K=5` underperformed `K=3, stop=0.85`** → kept `K=3, stop=0.85`.
+3. **Bundled `mtp_opts` failure isolated:** `iq8r` `group=256` op-name bug fixed (`p2_mtp_fuse_ar` and `p2_mtp_prune_hist` now pass with `0` errors), while `RADIANCE_ML5_MTP_SHEXP_OVERLAP=1` still faults on MTP → kept OFF.
+4. **Initial `moe_mxfp4_run_k512_kernel` had `r4d_chain_wait_vec()` (caught by `chain_scalar_audit`) and `priv=1792` scratch + `6` SGPR spills (caught by `audit_elf_spills.py`)** → fixed with `r4d_chain_wait()`, compile-time `CT=4/2` tiling, and `NR=1,2` specialization (`0` spills, `0` priv).
+5. **Partial staging (`p2_partial256`) regressed `p2k5` (`529.1` vs `590.8`)** once `pass_rows=4096` removed the `2.5K` bottleneck → kept opt-in default `0`.
+6. **`cputail.cpp` silently fell back to `WRows=2`** (`ng_e=48 > 32`, `ng_f=112 > 32`) → fixed via `ct_wrows4_max_ng=128`.
+7. **`32K` vs `16K` VRAM tradeoff:** `32K` (`p2_32k_p4096_s85`) delivers `+18–28%` cold prefill and `-21.2%` warm agentic TTFT / `-12.0%` wall time, while its activation arena leaves `8.39 MiB` dedicated experts (`card2` peak `105°C`). For users preferring `6.08 GiB` permanently pinned experts and `<=99°C` peak, set `max-num-batched-tokens: 16384`, `checkpoint-interval: 8192`, `RADIANCE_ML5_MOE_PASS_ROWS=8192`.
+
 ## [1.1.0] - 2026-12-24
 
 Pass 4 release eliminating the `<150 W` spanned-prefill bottleneck and upgrading Skylake-SP `AVX-512BW` MXFP4 `CPU-TAIL` kernels on dual AMD Radeon AI PRO R9700 (`gfx1201`, TP=2) + dual Xeon Platinum 8160 (`AVX-512BW/F`).

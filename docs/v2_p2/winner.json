@@ -1,0 +1,18 @@
+{
+  "winner": "p2_32k_p4096_s85",
+  "batch": 32768,
+  "ckpt": 16384,
+  "k": 3,
+  "stop": "0.85",
+  "env": "-e RADIANCE_ML5_SHEXP_OVERLAP=1 -e RADIANCE_PREFILL_STAGE_MIN_ROWS=4097 -e RADIANCE_ML5_MOE_PASS_ROWS=4096 -e RADIANCE_MOE_SHORT_K_WIDE_N=1024 -e RADIANCE_MOE_RUN_K3584=1 -e RADIANCE_CPUTAIL_WROWS4_MAX_NG=128 -e RADIANCE_STAGER_MAX_FRAC=85",
+  "geomean": 340.3,
+  "base_geomean": 329.975,
+  "dec_med_tok_s": 38.83,
+  "p_2k5_tok_s": 588.0,
+  "p_33k_tok_s": 1726.0,
+  "max_temp_c": [
+    97,
+    105
+  ],
+  "combo_labels": "p2_pass8192_s85,p2_partial256"
+}

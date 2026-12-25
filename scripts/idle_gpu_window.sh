@@ -132,8 +132,25 @@ sys.exit(0)
 PY
 }
 
-# Returns 0 if hermes-gateway logs have no recent active generation/tool-loop lines.
+# Returns 0 if hermes-gateway logs and state files have no recent active generation/tool-loop activity.
 check_hermes_idle() {
+  local quiet_s="${HERMES_QUIET_S:-180}"
+  if (( IDLE_S > quiet_s )); then
+    quiet_s="$IDLE_S"
+  fi
+  local now f mtime age
+  now="$(date +%s)"
+  for f in /home/ydj/.hermes/state.db-wal /home/ydj/.hermes/state.db /home/ydj/.hermes/state/rich_sent_index.json; do
+    if [[ -e "$f" ]]; then
+      mtime="$(stat -c %Y "$f" 2>/dev/null || echo 0)"
+      age=$((now - mtime))
+      if (( age < quiet_s )); then
+        echo "busy hermes state file ($(basename "$f") modified ${age}s ago)"
+        return 1
+      fi
+    fi
+  done
+
   local logs hit
   logs="$(journalctl --user -u hermes-gateway --since "45 seconds ago" --no-pager -o cat 2>/dev/null || true)"
   if [[ -z "$logs" ]]; then
@@ -149,6 +166,35 @@ check_hermes_idle() {
     return 1
   fi
   return 0
+}
+
+get_request_success_total() {
+  local body
+  if ! body="$(curl -sf --max-time 3 http://127.0.0.1:8000/metrics 2>/dev/null)"; then
+    echo ""
+    return 0
+  fi
+  python3 - "$body" <<'PY'
+import sys
+total = 0.0
+found = False
+for raw in sys.argv[1].splitlines():
+    line = raw.strip()
+    if not line or line.startswith("#"):
+        continue
+    if line.startswith("vllm:request_success_total"):
+        rest = line[len("vllm:request_success_total"):]
+        if rest and rest[0] not in ("{", " ", "\t"):
+            continue
+        parts = line.rsplit(None, 1)
+        if len(parts) == 2:
+            try:
+                total += float(parts[1])
+                found = True
+            except ValueError:
+                pass
+print(f"{total:.0f}" if found else "")
+PY
 }
 
 wait_kfd_clear() {
@@ -262,6 +308,7 @@ if PREV_UNIT="$(detect_active_unit)"; then
   else
     deadline=$((SECONDS + MAX_WAIT_S))
     idle_since=""
+    req_total_at_idle=""
     while (( SECONDS < deadline )); do
       m_msg=""
       h_msg=""
@@ -275,8 +322,16 @@ if PREV_UNIT="$(detect_active_unit)"; then
       fi
 
       if (( m_ok && h_ok )); then
+        cur_req_total="$(get_request_success_total)"
         if [[ -z "$idle_since" ]]; then
           idle_since=$SECONDS
+          req_total_at_idle="$cur_req_total"
+        elif [[ -n "$req_total_at_idle" && -n "$cur_req_total" && "$cur_req_total" != "$req_total_at_idle" ]]; then
+          echo "[idle_gpu_window] Waiting (new request completed during idle hold: ${req_total_at_idle} -> ${cur_req_total})..." >&2
+          idle_since=$SECONDS
+          req_total_at_idle="$cur_req_total"
+          sleep "$POLL_S"
+          continue
         fi
         held=$((SECONDS - idle_since))
         if (( held >= IDLE_S )); then
@@ -286,6 +341,7 @@ if PREV_UNIT="$(detect_active_unit)"; then
         echo "[idle_gpu_window] Idle ${held}/${IDLE_S}s..." >&2
       else
         idle_since=""
+        req_total_at_idle=""
         reason="${m_msg:-}${m_msg:+; }${h_msg:-}"
         echo "[idle_gpu_window] Waiting (${reason})..." >&2
       fi
