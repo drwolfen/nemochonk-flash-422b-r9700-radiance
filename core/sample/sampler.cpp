@@ -71,7 +71,7 @@ bool sampler_dry_skip_think() {
 }
 
 bool sampler_pen_skip_think() {
-    static const bool on = rad_rust_sampler_pen_skip_think();
+    static const bool on = env_bool_pair("RADIANCE_PEN_SKIP_THINK", "AFF_PEN_SKIP_THINK", false);
     return on;
 }
 
