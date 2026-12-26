@@ -1785,7 +1785,7 @@ TEST(v230_mistrallarge5_ckpt_snap_ok_and_in_step_gdp_split) {
 
     int n_gdp = 0;
     for (const auto& l : m.layers)
-        if (l.bl.mix == 'M') ++n_gdp;
+        if (l.bl.mixer == 'M') ++n_gdp;
     REQUIRE(n_gdp > 0);
     /* Both kv_gdp_state and kv_gdp_conv must be snapped once per GDP layer inside the step. */
     CHECK_EQ((int)ctx.snaps.size(), 2 * n_gdp);
