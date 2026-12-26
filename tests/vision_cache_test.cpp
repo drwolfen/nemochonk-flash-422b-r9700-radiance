@@ -166,17 +166,19 @@ TEST(vision_cache_round_trips_real_pixtral_processor_output) {
     config.image_break_token = "[IMG_BREAK]";
     config.image_end_token = "[IMG_END]";
     config.max_patches = 4096;
-    config.image_min_pixels = 28 * 28;
-    config.image_max_pixels = 1120 * 1120;
+    config.image_min_pixels = config.video_min_pixels = 28 * 28;
+    config.image_max_pixels = config.video_max_pixels = 1120 * 1120;
     config.min_frames = config.max_frames = 1;
     config.fps = 1.0;
     mm::Processor processor;
-    auto resolve = [](const std::string& tok) -> std::vector<int32_t> {
-        if (tok == "[IMG_BREAK]") return {11};
-        if (tok == "[IMG_END]") return {12};
-        return {10};
+    auto encode_text = [](const std::string&) { return std::vector<int32_t>{1}; };
+    auto token_id = [](const std::string& tok) -> int32_t {
+        if (tok == "[IMG]") return 10;
+        if (tok == "[IMG_BREAK]") return 11;
+        if (tok == "[IMG_END]") return 12;
+        return -1;
     };
-    REQUIRE_EQ(processor.init(config, resolve), RAD_OK);
+    REQUIRE_EQ(processor.init(config, encode_text, token_id), RAD_OK);
     mm::Frame frame;
     frame.w = 112;
     frame.h = 84;
