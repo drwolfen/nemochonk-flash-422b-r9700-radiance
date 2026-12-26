@@ -209,6 +209,25 @@ TEST(vision_cache_round_trips_real_pixtral_processor_output) {
 }
 
 #ifdef RAD_HAVE_VISION_DIGEST
+#ifndef RAD_HAVE_OPENSSL_CRYPTO
+TEST(vision_cache_builtin_sha256_matches_nist_vectors) {
+    auto hex = [](const uint8_t d[32]) {
+        static const char kHex[] = "0123456789abcdef";
+        std::string s;
+        s.reserve(64);
+        for (int i = 0; i < 32; ++i) {
+            s.push_back(kHex[d[i] >> 4]);
+            s.push_back(kHex[d[i] & 15]);
+        }
+        return s;
+    };
+    uint8_t d[32]{};
+    sha256_bytes(reinterpret_cast<const uint8_t*>(""), 0, d);
+    REQUIRE_EQ(hex(d), std::string("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+    sha256_bytes(reinterpret_cast<const uint8_t*>("abc"), 3, d);
+    REQUIRE_EQ(hex(d), std::string("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+}
+#endif
 TEST(vision_cache_isolates_connections_and_sessions){
     server::HttpRequest req;
     req.path="/v1/chat/completions"; req.raw_peer=req.peer="127.0.0.1:4567";
