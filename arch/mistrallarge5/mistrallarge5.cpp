@@ -1593,6 +1593,7 @@ static int probe(const RadModelMeta* meta, RadArchProbe* out) {
      * (mtp.n_layers 1) reports its draft depth (mtp.depth, 3 in the release), so `auto` resolves to
      * it; a serial head runs at any depth, so it is not fixed. Without the head, `auto` is 0. */
     out->shape_probe_ok = 1;
+    out->ckpt_snap_ok = 1;
     out->kv_fp8_ok = 1;
     out->ar_slots_bounded = 1;
     if (dflash2_named(meta)) {

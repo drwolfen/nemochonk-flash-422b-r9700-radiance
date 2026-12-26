@@ -401,18 +401,54 @@ inline void GdpQ::step(RadCtx* c, const RadBatch* batch) const {
                         kv_cache(kv_state, layer), idx, cu, accepted, init, brows(w.core, rows),
                         RAD_W(w_conv), kv_cache(kv_conv, layer), cidx);
         } else {
-            const RadOperand a = bcol(w.ab, 0, H, rows), bb = bcol(w.ab, H, H * cfg.householder, rows);
-            RAD_ISSUE_N(c, op_conv, rows, bcol(w.in, 0, conv_dim, rows), RAD_W(w_conv),
-                        kv_cache(kv_conv, layer), cu, RAD_NONE, cidx, init, accepted,
-                        brows(w.qkv, rows));
-            const RadOperand q = bcol(w.qkv, 0, qd, rows), k = bcol(w.qkv, qd, kd, rows),
-                             v = bcol(w.qkv, qd + kd, vd, rows);
-            if (verify)
-                RAD_ISSUE_N(c, op_update, rows, q, k, v, a, bb, RAD_W(w_a_log), RAD_W(w_dt_bias),
-                            kv_cache(kv_state, layer), idx, cu, accepted, init, brows(w.core, rows));
-            else
-                RAD_ISSUE_N(c, op_chunk, rows, q, k, v, a, bb, RAD_W(w_a_log), RAD_W(w_dt_bias),
-                            kv_cache(kv_state, layer), idx, cu, init, brows(w.core, rows));
+            const int64_t ck = batch->ckpt_cut;
+            const bool ck_split = !verify && seqs == 1 && D == 0 && ck > 0 && ck < T &&
+                                  batch->ckpt_cu;
+            if (ck_split) {
+                /* In-step checkpoint split (mirror of GdnQ::step): piece 0 uses ck rows so the
+                 * snapshot matches a standalone chunk of ck tokens and keeps gdp_chunk split
+                 * scratch; piece 1 uses T rows because ckpt_cu[1] = ck indexes into [ck, T). */
+                const RadOperand cu0 = praw(batch->ckpt_cu, RAD_I32, 2);
+                const RadOperand a0 = bcol(w.ab, 0, H, ck),
+                                 bb0 = bcol(w.ab, H, H * cfg.householder, ck);
+                RAD_ISSUE_N(c, op_conv, ck, bcol(w.in, 0, conv_dim, ck), RAD_W(w_conv),
+                            kv_cache(kv_conv, layer), cu0, RAD_NONE, cidx, init, RAD_NONE,
+                            brows(w.qkv, ck));
+                const RadOperand q0 = bcol(w.qkv, 0, qd, ck), k0 = bcol(w.qkv, qd, kd, ck),
+                                 v0 = bcol(w.qkv, qd + kd, vd, ck);
+                RAD_ISSUE_N(c, op_chunk, ck, q0, k0, v0, a0, bb0, RAD_W(w_a_log),
+                            RAD_W(w_dt_bias), kv_cache(kv_state, layer), idx, cu0, init,
+                            brows(w.core, ck));
+                rad_ckpt_snap(c, kv_state, layer);
+                rad_ckpt_snap(c, kv_conv, layer);
+
+                const int64_t n1 = T - ck;
+                const RadOperand cu1 = praw(batch->ckpt_cu + 1, RAD_I32, 2);
+                const RadOperand init1 = praw(batch->positions + ck, RAD_I32, 1);
+                const RadOperand a1 = bcol(w.ab, 0, H, T),
+                                 bb1 = bcol(w.ab, H, H * cfg.householder, T);
+                RAD_ISSUE_N(c, op_conv, n1, bcol(w.in, 0, conv_dim, T), RAD_W(w_conv),
+                            kv_cache(kv_conv, layer), cu1, RAD_NONE, cidx, init1, RAD_NONE,
+                            brows(w.qkv, T));
+                const RadOperand q1 = bcol(w.qkv, 0, qd, T), k1 = bcol(w.qkv, qd, kd, T),
+                                 v1 = bcol(w.qkv, qd + kd, vd, T);
+                RAD_ISSUE_N(c, op_chunk, n1, q1, k1, v1, a1, bb1, RAD_W(w_a_log),
+                            RAD_W(w_dt_bias), kv_cache(kv_state, layer), idx, cu1, init1,
+                            brows(w.core, T));
+            } else {
+                const RadOperand a = bcol(w.ab, 0, H, rows), bb = bcol(w.ab, H, H * cfg.householder, rows);
+                RAD_ISSUE_N(c, op_conv, rows, bcol(w.in, 0, conv_dim, rows), RAD_W(w_conv),
+                            kv_cache(kv_conv, layer), cu, RAD_NONE, cidx, init, accepted,
+                            brows(w.qkv, rows));
+                const RadOperand q = bcol(w.qkv, 0, qd, rows), k = bcol(w.qkv, qd, kd, rows),
+                                 v = bcol(w.qkv, qd + kd, vd, rows);
+                if (verify)
+                    RAD_ISSUE_N(c, op_update, rows, q, k, v, a, bb, RAD_W(w_a_log), RAD_W(w_dt_bias),
+                                kv_cache(kv_state, layer), idx, cu, accepted, init, brows(w.core, rows));
+                else
+                    RAD_ISSUE_N(c, op_chunk, rows, q, k, v, a, bb, RAD_W(w_a_log), RAD_W(w_dt_bias),
+                                kv_cache(kv_state, layer), idx, cu, init, brows(w.core, rows));
+            }
         }
     }
     if (op_gate_fused) {

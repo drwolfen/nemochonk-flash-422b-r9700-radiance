@@ -827,9 +827,9 @@ TEST(a_layer_the_tail_cannot_serve_names_the_limit_and_the_values) {
     CHECK(ct_post_refusal(d, &why) == 7);
     CHECK(why.find("a_group 64") != std::string::npos);
     d = layer(2048, 256, 256, 256);
-    d.rows = 1024; d.top_k = 32;
+    d.rows = 2048; d.top_k = 32;
     CHECK(ct_post_refusal(d, &why) == 3);
-    CHECK(why.find("1024 x top_k 32 = 32768 > kCtMaxPostSlots 20480") != std::string::npos);
+    CHECK(why.find("2048 x top_k 32 = 65536 > kCtMaxPostSlots 40960") != std::string::npos);
     d = layer(2048, 256, 256, 256);
     d.parts = nullptr;
     CHECK(ct_post_refusal(d, nullptr) == 11);
@@ -1067,7 +1067,7 @@ TEST(pass4_mxfp4_i16_vpmaddwd_accuracy_across_shapes) {
         for (int mask_mode = 0; mask_mode < 2; ++mask_mode) {
             const uint8_t amask = mask_mode == 0 ? 0xbfu : 0xffu;
             const double max_rel = is_leg ? 1e-4 : (mask_mode == 0 ? 5e-4 : 5e-3);
-            for (int nr : { 1, 2, 3, 4, 5 }) {
+            for (int nr : { 1, 2, 3, 4, 5, 8, 9, 15, 16, 17, 24, 32 }) {
                 std::vector<uint8_t> aq((size_t)nr * n_embd);
                 std::vector<float> as((size_t)nr * ng_e);
                 for (auto& b : aq) {
@@ -1126,6 +1126,201 @@ TEST(pass4_mxfp4_i16_vpmaddwd_accuracy_across_shapes) {
                 CHECK(std::isfinite(rel) && rel < max_rel);
             }
         }
+    }
+}
+
+TEST(v230_pool_handles_rows_above_2048_up_to_4096) {
+    CHECK_EQ(kCtMaxRows, 4096);
+    CHECK_EQ(kCtMaxSlots, 4096);
+    CHECK_EQ(kCtMaxPostSlots, 40960);
+    const rad_weight parts[4] = { 1, 2, 3, 4 };
+    RadCpuTail d{};
+    d.layer = 0; d.rows = 4096; d.top_k = 10; d.n_reg = 256; d.a_group = 32;
+    d.n_embd = 1536; d.wq[0] = 3584; d.wq[1] = 3584; d.wmax = 3584;
+    d.parts = parts; d.fmt = kCtFmtMxfp4;
+    std::string why;
+    CHECK_EQ(ct_post_refusal(d, &why), 0);
+    d.rows = 4097;
+    CHECK_EQ(ct_post_refusal(d, &why), 2);
+    d.rows = 4096; d.top_k = 11;
+    CHECK_EQ(ct_post_refusal(d, &why), 3);
+    if (!have_tail_isa()) SKIP("the host has no CPU tail level (AVX2 + FMA)");
+    /* Exercise a 3500-token pass (> old 2048 limit) through the real pool (i8 format). */
+    const int64_t E = 256;
+    std::vector<Expert> ex = { make_expert(128, E), make_expert(128, E) };
+    Pool p(2);
+    const int layer = 1;
+    p.x.layers[(size_t)layer].wq[0] = p.x.layers[(size_t)layer].wq[1] = p.x.layers[(size_t)layer].wmax = 128;
+    p.start();
+    Pass ps;
+    ps.rows = 3500; ps.top_k = 10; ps.a_group = 128;
+    ps.aq.assign((size_t)ps.rows * E, 1);
+    ps.as.assign((size_t)ps.rows * (E / ps.a_group), 0.01f);
+    ps.jobs.push_back({ 0, 0, { 0, 10, 3499 * 10 + 3 } });
+    double rel = 1.0;
+    run_pass(p, ps, ex, layer, 1, &rel);
+    p.stop();
+    CHECK(rel < 1e-2);
+}
+
+TEST(v230_avx512_mx_prep_relu2c_and_quant_match_scalar) {
+    auto e4m3_dec = [](uint8_t b) -> float {
+        const uint32_t s = (b >> 7) & 1u, e = (b >> 3) & 15u, m = b & 7u;
+        if (e == 15u && m == 7u) return std::nanf("");
+        const float v = (e == 0u) ? std::ldexp((float)m * (1.0f / 8.0f), -6)
+                                  : std::ldexp(1.0f + (float)m * (1.0f / 8.0f), (int)e - 7);
+        return s ? -v : v;
+    };
+    auto f32_to_e4m3 = [](float x) -> uint8_t {
+        if (std::isnan(x)) return 0x7fu;
+        const uint32_t s = std::signbit(x) ? 0x80u : 0u;
+        float a = std::fabs(x);
+        if (a > 448.0f) a = 448.0f;
+        if (a == 0.0f) return (uint8_t)s;
+        int e = 0;
+        const float m = std::frexp(a, &e);
+        const int eu = e - 1;
+        if (eu < -6) return (uint8_t)(s | (uint32_t)std::min(7, (int)std::nearbyint(a * 512.0f)));
+        int mant = (int)std::nearbyint((m * 2.0f - 1.0f) * 8.0f);
+        int eb = eu + 7;
+        if (mant == 8) { mant = 0; ++eb; }
+        if (eb > 15 || (eb == 15 && mant >= 7)) { eb = 15; mant = 6; }
+        return (uint8_t)(s | ((uint32_t)eb << 3) | (uint32_t)mant);
+    };
+    auto ue8m0_ceil = [](float raw) -> float {
+        if (raw < 1.17549435e-38f) raw = 1.17549435e-38f;
+        uint32_t rb;
+        std::memcpy(&rb, &raw, 4);
+        const uint32_t bits = rb < 0x7f000000u ? rb : 0x7f000000u;
+        const uint32_t out = (bits + 0x7fffffu) & 0x7f800000u;
+        float f;
+        std::memcpy(&f, &out, 4);
+        return f;
+    };
+    auto bfr = [](float f) -> float { return rad_bf16_to_f32(rad_f32_to_bf16(f)); };
+
+    /* 1. All 256 FP8 E4M3FN byte values in prep_row_mxfp4_i16_avx512bw. */
+    bool have512 = false;
+    {
+        uint8_t aq[32];
+        float as = 0.25f;
+        int16_t ev[16], od[16];
+        float sc_out = 0.0f;
+        for (int base = 0; base < 256; base += 32) {
+            for (int i = 0; i < 32; ++i) aq[i] = (uint8_t)(base + i);
+            if (!ct_mx_avx512_prep_e4m3_test(aq, &as, ev, od, &sc_out)) {
+                SKIP("the host lacks AVX-512BW");
+                return;
+            }
+            have512 = true;
+            /* Compare finite values (skip 0x7f and 0xff NaN lanes). */
+            float ref_ev[16], ref_od[16];
+            float am = 0.0f;
+            for (int i = 0; i < 16; ++i) {
+                const uint8_t b0 = aq[2 * i], b1 = aq[2 * i + 1];
+                ref_ev[i] = ((b0 & 0x7fu) == 0x7fu) ? 0.0f : e4m3_dec(b0);
+                ref_od[i] = ((b1 & 0x7fu) == 0x7fu) ? 0.0f : e4m3_dec(b1);
+                am = std::max(am, std::max(std::fabs(ref_ev[i]), std::fabs(ref_od[i])));
+            }
+            /* Re-run with NaNs replaced by 0x00 to check exact bit equality across all 254 finite codes. */
+            uint8_t aq_fin[32];
+            for (int i = 0; i < 32; ++i) aq_fin[i] = ((aq[i] & 0x7fu) == 0x7fu) ? 0u : aq[i];
+            ct_mx_avx512_prep_e4m3_test(aq_fin, &as, ev, od, &sc_out);
+            int ex = 0; std::frexpf(am, &ex);
+            const float inv = std::ldexpf(1.0f, 15 - ex);
+            CHECK_EQ(sc_out, std::ldexpf(1.0f, ex - 16) * as);
+            for (int i = 0; i < 16; ++i) {
+                CHECK_EQ(ev[i], (int16_t)std::nearbyint(ref_ev[i] * inv));
+                CHECK_EQ(od[i], (int16_t)std::nearbyint(ref_od[i] * inv));
+            }
+        }
+    }
+    REQUIRE(have512);
+
+    /* 2. Exhaustive non-negative finite BF16 check for mx_relu2c_32_avx512. */
+    int exact_cnt = 0, total_cnt = 0, max_ulp = 0;
+    for (int rround : { 0, 1 }) {
+        for (uint32_t b = 0; b < 0x7f80u; b += 32) {
+            float in32[32], out32[32];
+            for (uint32_t i = 0; i < 32; ++i) {
+                const uint32_t bb = b + i;
+                in32[i] = (bb < 0x7f80u) ? rad_bf16_to_f32((uint16_t)bb) : 0.0f;
+            }
+            REQUIRE(ct_mx_avx512_relu2c_32_test(in32, 16.0f, rround, out32));
+            for (uint32_t i = 0; i < 32; ++i) {
+                if (b + i >= 0x7f80u) continue;
+                const float v = bfr(std::max(0.0f, in32[i]));
+                float t = (v >= 6.5f * 16.0f) ? 16.0f : (16.0f * std::tanh(v / 16.0f));
+                if (rround) t = bfr(t);
+                const float ref = in32[i] <= 0.0f ? 0.0f : bfr(t * t);
+                const uint16_t gb = rad_f32_to_bf16(out32[i]);
+                const uint16_t rb = rad_f32_to_bf16(ref);
+                const int ulp = std::abs((int)gb - (int)rb);
+                if (ulp == 0) ++exact_cnt;
+                max_ulp = std::max(max_ulp, ulp);
+                ++total_cnt;
+                CHECK(ulp <= 1);
+            }
+        }
+    }
+    std::printf("  mx_relu2c_32_avx512: %d/%d bit-exact BF16, max_ulp=%d\n",
+                exact_cnt, total_cnt, max_ulp);
+
+    /* 3. Boundary + 100,000 random floats for mx_quant_blk32_i16_avx512bw (bit-exact). */
+    std::mt19937 rng(0xC0FFEEu);
+    auto check_quant_blk = [&](const float hg[32], int ue8m0) {
+        int16_t ge[16], go[16], re[16], ro[16];
+        float gsc = 0.0f, rsc = 0.0f;
+        REQUIRE(ct_mx_avx512_quant_blk32_test(hg, ue8m0, ge, go, &gsc));
+        float am = 0.0f;
+        for (int i = 0; i < 32; ++i) am = std::max(am, std::fabs(hg[i]));
+        if (am == 0.0f) {
+            CHECK_EQ(gsc, 0.0f);
+            for (int i = 0; i < 16; ++i) { CHECK_EQ(ge[i], 0); CHECK_EQ(go[i], 0); }
+            return;
+        }
+        const float sc = ue8m0 ? ue8m0_ceil(am * (1.0f / 448.0f)) : am * (1.0f / 448.0f);
+        const float isc = 1.0f / sc;
+        float ev[16], od[16], am2 = 0.0f;
+        for (int i = 0; i < 16; ++i) {
+            ev[i] = hg[2 * i] == 0.0f ? 0.0f : e4m3_dec(f32_to_e4m3(hg[2 * i] * isc));
+            od[i] = hg[2 * i + 1] == 0.0f ? 0.0f : e4m3_dec(f32_to_e4m3(hg[2 * i + 1] * isc));
+            am2 = std::max(am2, std::max(std::fabs(ev[i]), std::fabs(od[i])));
+        }
+        if (!(am2 > 1e-30f) || sc == 0.0f) {
+            rsc = 0.0f;
+            std::memset(re, 0, sizeof(re));
+            std::memset(ro, 0, sizeof(ro));
+        } else {
+            int ex = 0; std::frexpf(am2, &ex);
+            const float inv = std::ldexpf(1.0f, 15 - ex);
+            rsc = std::ldexpf(1.0f, ex - 16) * sc;
+            for (int i = 0; i < 16; ++i) {
+                re[i] = (int16_t)std::nearbyint(ev[i] * inv);
+                ro[i] = (int16_t)std::nearbyint(od[i] * inv);
+            }
+        }
+        CHECK_EQ(gsc, rsc);
+        for (int i = 0; i < 16; ++i) {
+            CHECK_EQ(ge[i], re[i]);
+            CHECK_EQ(go[i], ro[i]);
+        }
+    };
+    const float bounds[32] = {
+        0.0f, -0.0f, 7.5f / 512.0f, -7.5f / 512.0f, 0.015625f, -0.015625f,
+        std::nextafter(0.015625f, 0.0f), 448.0f, -448.0f, 500.0f, -500.0f,
+        1.0f / 512.0f, 3.0f / 512.0f, 1.5f, -1.5f, 256.0f,
+        447.9f, -447.9f, 432.0f, 416.0f, 0.001f, -0.001f, 0.0078125f, 0.013671875f,
+        12.5f, -12.5f, 3.25f, -3.25f, 100.0f, -100.0f, 200.0f, -200.0f
+    };
+    check_quant_blk(bounds, 0);
+    check_quant_blk(bounds, 1);
+    std::uniform_real_distribution<float> dist(-600.0f, 600.0f);
+    for (int blk = 0; blk < 3125; ++blk) {   /* 3125 * 32 = 100,000 floats */
+        float hg[32];
+        const float scale = (blk % 5 == 0) ? 0.02f : (blk % 5 == 1) ? 1.0f : 0.25f;
+        for (int i = 0; i < 32; ++i) hg[i] = dist(rng) * scale;
+        check_quant_blk(hg, blk & 1);
     }
 }
 

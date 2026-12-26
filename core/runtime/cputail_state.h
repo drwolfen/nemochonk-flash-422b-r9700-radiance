@@ -235,6 +235,8 @@ struct CtState {
     int      prefill_max = 256;
     int      fuse_ab_mode = -1;        /* -1 auto, 0 off, 1 on */
     int      pf_dist = 2;
+    int      pf_mode = 0;              /* RADIANCE_CPUTAIL_PF_MODE: 0=wr+8 T0, 1=intra-row T0, 2=wr+8 T1 */
+    int      wide_r = 1;               /* RADIANCE_CPUTAIL_WIDE_R: 1=enable r8_2w/r16_1w, 0=R<=4 */
     bool     mx_legacy = false;        /* RADIANCE_CPU_TAIL_MX_LEGACY=1 keeps FP32 16B kernel */
     int64_t  wq[2] = { 0, 0 }, wmax = 0;
     CtJob    jobs[kCtMaxJobs];
@@ -310,6 +312,13 @@ void ct_mxfp4_expert_test(const uint8_t* w1, const uint8_t* w1s, const uint8_t* 
                           const uint8_t* w2s, int n_embd, int fc, const uint8_t* aq,
                           const float* as, int nr, float limit, int round, int ue8m0,
                           uint16_t* out_bf16);
+/* Test helpers for bit-level AVX-512BW MXFP4 activation/relu2c/quant kernels. Returns false
+ * if the host lacks AVX-512BW. */
+bool ct_mx_avx512_prep_e4m3_test(const uint8_t* aq32, const float* as, int16_t* ev, int16_t* od,
+                                 float* sc_out);
+bool ct_mx_avx512_relu2c_32_test(const float* in32, float limit, int rround, float* out32);
+bool ct_mx_avx512_quant_blk32_test(const float* hg32, int ue8m0, int16_t* ev, int16_t* od,
+                                   float* sc_out);
 void ct_dot_test(int isa, const int8_t* w, const uint16_t* ws, int nb, const int8_t* const* a,
                  const float* const* asc, int nr, float* out);
 

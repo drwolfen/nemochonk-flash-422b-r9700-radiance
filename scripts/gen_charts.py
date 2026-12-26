@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate publication-quality dark-theme SVG charts for NemoChonk-Flash-422B Radiance v2.2.0."""
+"""Generate publication-quality dark-theme SVG charts for NemoChonk-Flash-422B Radiance v2.3.0."""
 
 import html
 from pathlib import Path
@@ -48,7 +48,7 @@ def chart_decode_progression() -> Path:
         w,
         h,
         "NemoChonk-Flash-422B Decode Throughput Progression (Dual R9700 gfx1201)",
-        "Stock v2.13.0 -> Pass 1 -> Pass 2 -> v1.0.0 -> v1.1.0 (s4097*) -> v2.0.0 -> v2.1.0 -> v2.2.0 | Higher is better ↑",
+        "Stock v2.13.0 -> Pass 1 -> Pass 2 -> v1.0.0 -> v1.1.0 -> v2.0.0 -> v2.1.0 -> v2.2.0 -> v2.3.0 | Higher is better ↑",
     )
 
     stages = [
@@ -60,12 +60,13 @@ def chart_decode_progression() -> Path:
         ("v2.0.0", "(32K)"),
         ("v2.1.0", "(32K)"),
         ("v2.2.0", "(32K)"),
+        ("v2.3.0", "(32K)"),
     ]
     series = [
-        ("c=1 Warm Med", [11.75, 18.57, 40.78, 47.70, 50.15, 46.47, 48.56, 54.81], BLUE),
-        ("c=1 Peak", [14.30, 18.98, 46.05, 49.25, 50.56, 47.93, 49.04, 56.40], TEAL),
-        ("c=2 Aggregate", [12.84, 17.30, 44.55, 45.62, 52.25, 52.76, 61.19, 68.05], GREEN),
-        ("114.5K Warm", [8.16, 12.10, 32.35, 32.67, 34.17, 35.30, 39.44, 44.34], PURPLE),
+        ("c=1 Warm Med", [11.75, 18.57, 40.78, 47.70, 50.15, 46.47, 48.56, 54.81, 58.03], BLUE),
+        ("c=1 Peak", [14.30, 18.98, 46.05, 49.25, 50.56, 47.93, 49.04, 56.40, 62.20], TEAL),
+        ("c=2 Aggregate", [12.84, 17.30, 44.55, 45.62, 52.25, 52.76, 61.19, 68.05, 66.51], GREEN),
+        ("114.5K Warm", [8.16, 12.10, 32.35, 32.67, 34.17, 35.30, 39.44, 44.34, 45.68], PURPLE),
     ]
 
     x0, y0, pw, ph = 86, 134, 862, 285
@@ -91,7 +92,7 @@ def chart_decode_progression() -> Path:
 
     for gi, (l1, l2) in enumerate(stages):
         gx = x0 + gi * group_w + (group_w - total_bars_w) / 2
-        if l1 == "v2.2.0":
+        if l1 == "v2.3.0":
             s.append(f'  <rect x="{x0+gi*group_w+4:.1f}" y="{y0-6}" width="{group_w-8:.1f}" height="{ph+10}" rx="6" fill="#172b20" opacity="0.45"/>')
         for si, (_, vals, color) in enumerate(series):
             val = vals[gi]
@@ -101,12 +102,12 @@ def chart_decode_progression() -> Path:
             s.append(f'  <rect x="{bx:.1f}" y="{by:.1f}" width="{bar_w}" height="{bh:.1f}" rx="3.5" fill="{color}" opacity="0.93"/>')
             s.append(f'  <text x="{bx+bar_w/2:.1f}" y="{by-4:.1f}" fill="{TEXT}" font-size="8.2" font-weight="600" text-anchor="middle">{val:.1f}</text>')
         cx = x0 + gi * group_w + group_w / 2
-        s.append(f'  <text x="{cx:.1f}" y="{y0+ph+24}" fill="{GREEN if l1 == "v2.2.0" else TEXT}" font-size="12" font-weight="700" text-anchor="middle">{html.escape(l1)}</text>')
+        s.append(f'  <text x="{cx:.1f}" y="{y0+ph+24}" fill="{GREEN if l1 == "v2.3.0" else TEXT}" font-size="12" font-weight="700" text-anchor="middle">{html.escape(l1)}</text>')
         s.append(f'  <text x="{cx:.1f}" y="{y0+ph+41}" fill="{MUTED}" font-size="10.5" text-anchor="middle">{html.escape(l2)}</text>')
 
     # Callout badge
     s.append(f'  <rect x="494" y="96" width="454" height="24" rx="6" fill="#172b20" stroke="{GREEN}" stroke-width="1"/>')
-    s.append(f'  <text x="721" y="112" fill="{GREEN}" font-size="11.5" font-weight="700" text-anchor="middle">v2.2.0: 4.66x c=1 | 5.30x c=2 | 5.43x 114.5K (11B-warm 57.58/62.66)</text>')
+    s.append(f'  <text x="721" y="112" fill="{GREEN}" font-size="11.5" font-weight="700" text-anchor="middle">v2.3.0: 4.94x c=1 (62.2 pk) | 5.18x c=2 | 5.60x 114.5K</text>')
 
     # Legend
     lx = 86
@@ -124,8 +125,8 @@ def chart_prefill_progression() -> Path:
     s = svg_header(
         w,
         h,
-        "Cold Prefill Throughput by Context Length: v1.1.0 -> v2.2.0",
-        "Dual R9700 gfx1201 TP=2 | v2.2.0 (PM=16, lag=0, suf=on): 1.1K 2.95x & 33.9K +14.7% vs v2.1.0 | Higher is better ↑",
+        "Cold Prefill Throughput by Context Length: v1.1.0 -> v2.3.0",
+        "Dual R9700 gfx1201 TP=2 | v2.3.0 (PM=24, wide-R, in-step ckpt): 19.6K +35.5%, 67.7K +7.6%, 130K 1,918 | Higher is better ↑",
     )
 
     ctxs = ["1.1K", "8.4K", "19.6K", "33.9K", "67.7K", "130.1K"]
@@ -133,7 +134,8 @@ def chart_prefill_progression() -> Path:
         ("v1.1.0 (16K, p2048)", [209.5, 798.3, 1084.3, 1347.7, 1364.7, 1510.6], BLUE),
         ("v2.0.0 (32K, p4096, s85)", [218.7, 969.4, 1288.3, 1585.6, 1751.1, 1873.4], PURPLE),
         ("v2.1.0 (32K, share1, dn32)", [223.1, 991.1, 1333.9, 1613.0, 1782.2, 1881.3], TEAL),
-        ("v2.2.0 (32K, PM=16, lag0+suf)", [656.6, 1005.9, 1349.7, 1849.4, 1789.4, 1883.5], GREEN),
+        ("v2.2.0 (32K, PM=16, T=2048)", [656.6, 1005.9, 1349.7, 1849.4, 1789.4, 1883.5], AMBER),
+        ("v2.3.0 (32K, PM=24, T=4096)", [552.2, 1001.5, 1829.2, 1876.0, 1925.3, 1917.8], GREEN),
     ]
 
     x0, y0, pw, ph = 86, 130, 862, 260
@@ -145,8 +147,8 @@ def chart_prefill_progression() -> Path:
     s.append(f'  <text x="34" y="{y0+ph/2:.1f}" fill="{MUTED}" font-size="12" text-anchor="middle" transform="rotate(-90 34 {y0+ph/2:.1f})">tok/s</text>')
 
     gw = pw / len(ctxs)
-    bw = 25
-    gap = 4
+    bw = 21
+    gap = 3
     tbw = len(series) * bw + (len(series) - 1) * gap
     for gi, ctx in enumerate(ctxs):
         gx = x0 + gi * gw + (gw - tbw) / 2
@@ -161,13 +163,13 @@ def chart_prefill_progression() -> Path:
         s.append(f'  <text x="{cx:.1f}" y="{y0+ph+24}" fill="{TEXT}" font-size="13" font-weight="600" text-anchor="middle">{ctx}</text>')
 
     s.append(f'  <rect x="502" y="95" width="446" height="24" rx="6" fill="#172b20" stroke="{GREEN}" stroke-width="1"/>')
-    s.append(f'  <text x="725" y="111" fill="{GREEN}" font-size="11.2" font-weight="700" text-anchor="middle">1.1K: 2.95x (223 -&gt; 657) | 33.9K: +14.7% | 130K Warm: 0.16s (433.9x)</text>')
+    s.append(f'  <text x="725" y="111" fill="{GREEN}" font-size="11.0" font-weight="700" text-anchor="middle">19.6K Warm: 0.10s (44x) | 67.7K Warm: 0.13s (28x) | 130K: 0.16s</text>')
 
-    lx = 62
+    lx = 36
     for label, _, color in series:
         s.append(f'  <rect x="{lx}" y="432" width="12" height="12" rx="3" fill="{color}"/>')
-        s.append(f'  <text x="{lx+18}" y="442" fill="{TEXT}" font-size="11.2">{html.escape(label)}</text>')
-        lx += 225
+        s.append(f'  <text x="{lx+16}" y="442" fill="{TEXT}" font-size="10.2">{html.escape(label)}</text>')
+        lx += 188
 
     return write_svg("prefill_progression.svg", s)
 
@@ -181,10 +183,10 @@ def chart_agentic_progression() -> Path:
         "Wall time (left, lower is better ↓) and warm T1-T7 decode throughput (right, higher is better ↑)",
     )
 
-    stages = [("Stock", ""), ("Pass 2", ""), ("v1.0.0", ""), ("v1.1.0", "(s4097*)"), ("v2.0.0", ""), ("v2.1.0", ""), ("v2.2.0", "")]
-    wall_s = [298.72, 144.48, 141.73, 135.52, 123.86, 123.52, 97.06]
-    warm_med = [11.55, 42.73, 41.36, 46.70, 43.93, 46.16, 50.34]
-    warm_pk = [13.37, 53.00, 47.51, 48.25, 52.55, 55.68, 57.75]
+    stages = [("Stock", ""), ("Pass 2", ""), ("v1.0.0", ""), ("v1.1.0", "(s4097*)"), ("v2.0.0", ""), ("v2.1.0", ""), ("v2.2.0", ""), ("v2.3.0", "")]
+    wall_s = [298.72, 144.48, 141.73, 135.52, 123.86, 123.52, 97.06, 81.30]
+    warm_med = [11.55, 42.73, 41.36, 46.70, 43.93, 46.16, 50.34, 52.41]
+    warm_pk = [13.37, 53.00, 47.51, 48.25, 52.55, 55.68, 57.75, 58.11]
 
     # Left panel: Wall time
     lx0, ly0, pw, ph = 80, 132, 385, 232
@@ -196,8 +198,8 @@ def chart_agentic_progression() -> Path:
         s.append(f'  <text x="{lx0-10}" y="{ty+4:.1f}" fill="{MUTED}" font-size="11" text-anchor="end">{tick}s</text>')
 
     gw = pw / len(stages)
-    bw = 34
-    wall_colors = [RED, AMBER, TEAL, BLUE, PURPLE, "#2ea043", GREEN]
+    bw = 30
+    wall_colors = [RED, AMBER, TEAL, BLUE, PURPLE, "#2ea043", "#56d364", GREEN]
     for i, val in enumerate(wall_s):
         bh = (val / ymax_w) * ph
         bx = lx0 + i * gw + (gw - bw) / 2
@@ -206,10 +208,10 @@ def chart_agentic_progression() -> Path:
         s.append(f'  <text x="{bx+bw/2:.1f}" y="{by-6:.1f}" fill="{TEXT}" font-size="9.8" font-weight="700" text-anchor="middle">{val:.1f}s</text>')
         cx = lx0 + i * gw + gw / 2
         l1, l2 = stages[i]
-        s.append(f'  <text x="{cx:.1f}" y="{ly0+ph+22}" fill="{GREEN if l1 == "v2.2.0" else TEXT}" font-size="11" font-weight="600" text-anchor="middle">{l1}</text>')
+        s.append(f'  <text x="{cx:.1f}" y="{ly0+ph+22}" fill="{GREEN if l1 == "v2.3.0" else TEXT}" font-size="10.2" font-weight="600" text-anchor="middle">{l1}</text>')
         if l2:
             s.append(f'  <text x="{cx:.1f}" y="{ly0+ph+37}" fill="{MUTED}" font-size="9" text-anchor="middle">{l2}</text>')
-    s.append(f'  <text x="{lx0+pw/2}" y="422" fill="{GREEN}" font-size="11.2" font-weight="600" text-anchor="middle">-67.5% wall vs stock (3.08x) | Warm TTFT 2.78s (2.03x vs v2.1)</text>')
+    s.append(f'  <text x="{lx0+pw/2}" y="422" fill="{GREEN}" font-size="11.0" font-weight="600" text-anchor="middle">-72.8% wall vs stock (3.67x) | Warm TTFT 2.50s (96.6% hit)</text>')
 
     # Right panel: Warm decode median & peak
     rx0, ry0 = 562, 132
@@ -232,7 +234,7 @@ def chart_agentic_progression() -> Path:
             s.append(f'  <text x="{bx+bw2/2:.1f}" y="{by-5:.1f}" fill="{TEXT}" font-size="8.6" font-weight="600" text-anchor="middle">{val:.1f}</text>')
         cx = rx0 + i * gw + gw / 2
         l1, l2 = stages[i]
-        s.append(f'  <text x="{cx:.1f}" y="{ry0+ph+22}" fill="{GREEN if l1 == "v2.2.0" else TEXT}" font-size="11" font-weight="600" text-anchor="middle">{l1}</text>')
+        s.append(f'  <text x="{cx:.1f}" y="{ry0+ph+22}" fill="{GREEN if l1 == "v2.3.0" else TEXT}" font-size="10.2" font-weight="600" text-anchor="middle">{l1}</text>')
         if l2:
             s.append(f'  <text x="{cx:.1f}" y="{ry0+ph+37}" fill="{MUTED}" font-size="9" text-anchor="middle">{l2}</text>')
 
@@ -254,10 +256,10 @@ def chart_vram_recovery() -> Path:
         "Per-card 31.86 GiB R9700 footprint (left, scratch ↓ / experts ↑) and CPU-TAIL latency (right, lower ↓)",
     )
 
-    stages = [("v1.0.0", "(8K)"), ("v1.1.0", "(16K)"), ("v2.0.0", "(32K)"), ("v2.1-p1", "(32K)"), ("v2.1.0", "(32K)"), ("v2.2.0", "(32K)")]
-    perm_exp = [9.46, 7.19, 0.58, 3.09, 3.69, 4.98]
-    arena_scr = [8.85, 10.81, 11.40, 9.41, 8.27, 7.92]
-    scratch_mib = ["176 MiB", "352 MiB", "657.5 MiB", "657.5 MiB", "82.2 MiB", "82.2 MiB"]
+    stages = [("v1.0.0", "(8K)"), ("v1.1.0", "(16K)"), ("v2.0.0", "(32K)"), ("v2.1.0", "(32K)"), ("v2.2.0", "(32K)"), ("v2.3.0", "(32K)")]
+    perm_exp = [9.46, 7.19, 0.58, 3.69, 4.98, 4.86]
+    arena_scr = [8.85, 10.81, 11.40, 8.27, 7.92, 7.92]
+    scratch_mib = ["176 MiB", "352 MiB", "657.5 MiB", "82.2 MiB", "82.2 MiB", "82.2 MiB"]
 
     # Left panel: Perm experts vs Arena+Scratch
     lx0, ly0, pw, ph = 78, 134, 400, 232
@@ -273,7 +275,7 @@ def chart_vram_recovery() -> Path:
     gap = 3
     for i, (l1, l2) in enumerate(stages):
         gx = lx0 + i * gw + (gw - (2 * bw + gap)) / 2
-        if l1 == "v2.2.0":
+        if l1 == "v2.3.0":
             s.append(f'  <rect x="{lx0+i*gw+3:.1f}" y="{ly0-4}" width="{gw-6:.1f}" height="{ph+8}" rx="6" fill="#172b20" opacity="0.45"/>')
         for j, (val, col) in enumerate([(perm_exp[i], GREEN), (arena_scr[i], BLUE)]):
             bh = (val / ymax_v) * ph
@@ -282,7 +284,7 @@ def chart_vram_recovery() -> Path:
             s.append(f'  <rect x="{bx:.1f}" y="{by:.1f}" width="{bw}" height="{bh:.1f}" rx="3.5" fill="{col}" opacity="0.93"/>')
             s.append(f'  <text x="{bx+bw/2:.1f}" y="{by-5:.1f}" fill="{TEXT}" font-size="8.6" font-weight="600" text-anchor="middle">{val:.2f}</text>')
         cx = lx0 + i * gw + gw / 2
-        s.append(f'  <text x="{cx:.1f}" y="{ly0+ph+20}" fill="{GREEN if l1 == "v2.2.0" else TEXT}" font-size="10.8" font-weight="700" text-anchor="middle">{l1}</text>')
+        s.append(f'  <text x="{cx:.1f}" y="{ly0+ph+20}" fill="{GREEN if l1 == "v2.3.0" else TEXT}" font-size="10.8" font-weight="700" text-anchor="middle">{l1}</text>')
         s.append(f'  <text x="{cx:.1f}" y="{ly0+ph+34}" fill="{MUTED}" font-size="9" text-anchor="middle">{l2}</text>')
         s.append(f'  <text x="{cx:.1f}" y="{ly0+ph+48}" fill="{AMBER if i in (2,3) else TEAL}" font-size="8.4" text-anchor="middle">scr {scratch_mib[i]}</text>')
 
@@ -293,8 +295,8 @@ def chart_vram_recovery() -> Path:
     s.append(f'  <text x="478" y="438" fill="{TEAL}" font-size="10" font-weight="600" text-anchor="end">decode_pool: 15.54 -&gt; 21.73 GiB (+1.22 vs v2.1)</text>')
 
     # Right panel: CPU-TAIL latency (us/layer)
-    ct_us = [1062.0, 929.0, 975.0, 954.2, 716.3, 628.9]
-    ct_lbl = ["41 GB/s", "51.5 GB/s", "WRows=4", "P1 base", "59.1 GB/s", "57.6 GB/s"]
+    ct_us = [1062.0, 929.0, 975.0, 716.3, 628.9, 572.4]
+    ct_lbl = ["41 GB/s", "51.5 GB/s", "WRows=4", "59.1 GB/s", "57.6 GB/s", "63.3 GB/s"]
     rx0, ry0 = 550, 134
     ymax_c = 1250.0
     s.append(f'  <text x="{rx0+pw/2}" y="112" fill="{TEXT}" font-size="13.5" font-weight="700" text-anchor="middle">CPU-TAIL MXFP4 Latency (us/layer, lower ↓)</text>')
@@ -313,12 +315,12 @@ def chart_vram_recovery() -> Path:
         s.append(f'  <rect x="{bx:.1f}" y="{by:.1f}" width="{bwc}" height="{bh:.1f}" rx="5" fill="{ct_cols[i]}" opacity="0.93"/>')
         s.append(f'  <text x="{bx+bwc/2:.1f}" y="{by-6:.1f}" fill="{TEXT}" font-size="9.8" font-weight="700" text-anchor="middle">{val:.0f}</text>')
         cx = rx0 + i * gw + gw / 2
-        s.append(f'  <text x="{cx:.1f}" y="{ry0+ph+20}" fill="{GREEN if l1 == "v2.2.0" else TEXT}" font-size="10.8" font-weight="700" text-anchor="middle">{l1}</text>')
+        s.append(f'  <text x="{cx:.1f}" y="{ry0+ph+20}" fill="{GREEN if l1 == "v2.3.0" else TEXT}" font-size="10.8" font-weight="700" text-anchor="middle">{l1}</text>')
         s.append(f'  <text x="{cx:.1f}" y="{ry0+ph+34}" fill="{MUTED}" font-size="9" text-anchor="middle">{l2}</text>')
         s.append(f'  <text x="{cx:.1f}" y="{ry0+ph+48}" fill="{GREEN if i == 5 else MUTED}" font-size="8.6" font-weight="600" text-anchor="middle">{ct_lbl[i]}</text>')
 
     s.append(f'  <rect x="546" y="422" width="406" height="24" rx="6" fill="#172b20" stroke="{GREEN}" stroke-width="1"/>')
-    s.append(f'  <text x="749" y="438" fill="{GREEN}" font-size="10.8" font-weight="700" text-anchor="middle">v2.2.0: 628.9/638.2 us/L | R0 beats R1 | 0 timeouts (366K layers)</text>')
+    s.append(f'  <text x="749" y="438" fill="{GREEN}" font-size="10.5" font-weight="700" text-anchor="middle">v2.3.0: 572.4/567.6 us/L | 63.3 GB/s | 0 timeouts (444K layers)</text>')
     return write_svg("vram_recovery_progression.svg", s)
 
 
@@ -385,9 +387,9 @@ def chart_gpu_profile_skew() -> Path:
     step_rows = [
         ("v1.1.0 (s2049)", "ar_gather 2.02 ms | prof 43.0 tok/s", 37.120, 80.800, False),
         ("v2.0.0 (32K)", "ar_gather 3.27 ms | prof 40.5 tok/s", 39.311, 84.339, False),
-        ("v2.1.0-p1 (32K)", "ar_gather 2.41 ms | prof 39.4 tok/s", 37.054, 84.621, False),
         ("v2.1.0 (352 steps)", "ar_gather 1.87 ms | prof 45.0/47.6", 48.718, 63.250, False),
-        ("v2.2.0 (358 steps) ★", "ar_gather 1.09 ms (-41.6%) | prof 47.7/50.0", 43.977, 56.475, True),
+        ("v2.2.0 (358 steps)", "ar_gather 1.09 ms | prof 47.7/50.0", 43.977, 56.475, False),
+        ("v2.3.0 (351 steps) ★", "ar_gather 2.29 ms | prof 50.65/50.69", 45.805, 53.471, True),
     ]
     max_ms = 140.0
     sbw = 570
@@ -411,8 +413,8 @@ def chart_gpu_profile_skew() -> Path:
     s.append(f'  <rect x="275" y="566" width="11" height="11" rx="2" fill="{AMBER}"/>')
     s.append(f'  <text x="291" y="576" fill="{TEXT}" font-size="11">Host / CPU-TAIL / AR Wait (v1.1–v2.1)</text>')
     s.append(f'  <rect x="545" y="566" width="11" height="11" rx="2" fill="{TEAL}"/>')
-    s.append(f'  <text x="561" y="576" fill="{TEXT}" font-size="11">Wait (v2.2.0, -10.7% vs v2.1)</text>')
-    s.append(f'  <text x="948" y="576" fill="{GREEN}" font-size="11" font-weight="700" text-anchor="end">v2.2 Step: -10.3% vs v2.1</text>')
+    s.append(f'  <text x="561" y="576" fill="{TEXT}" font-size="11">Wait (v2.3.0, -5.3% vs v2.2)</text>')
+    s.append(f'  <text x="948" y="576" fill="{GREEN}" font-size="11" font-weight="700" text-anchor="end">v2.3 Step: 99.28 ms (-11.3% vs v2.1)</text>')
     return write_svg("gpu_profile_skew.svg", s)
 
 
