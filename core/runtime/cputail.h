@@ -52,8 +52,9 @@ constexpr int kCtFmtI8     = 0;
 constexpr int kCtFmtW4nl64 = 1;
 constexpr int kCtFmtMxfp4  = 2;
 
-constexpr int kCtMaxRows   = 256;    /* tokens a pass (prefill/decode) */
-constexpr int kCtMaxSlots  = 2560;   /* rows * top_k (256 * 10) */
+constexpr int kCtMaxRows      = 2048;   /* tokens a pass (supports T <= 2048 heterogeneous prefill) */
+constexpr int kCtMaxSlots     = 2560;   /* max offloaded tail rows (compact x.plane/gbuf cap) */
+constexpr int kCtMaxPostSlots = 20480;  /* max pass routing slots accepted by ct_post_k (2048 * 10) */
 constexpr int kCtMaxNe     = 512;    /* experts a rank's layer */
 constexpr int kCtMaxJobs   = 512;
 constexpr int kCtMaxEmbd   = 5632;
@@ -162,10 +163,11 @@ extern "C" int rad_ct_pci_bus_id(int device, char* buf, int n);
 extern "C" int rad_ct_post_launch(int32_t* eoff, int32_t* sorted, int32_t* inv, int T,
                                   int ne, void* const* map, rad::CtPools pools, const int8_t* aq,
                                   const float* as, int rows, int n_embd, int n_as, int top_k,
-                                  int cap, int gpu_share, int gpu_min_host, int check,
-                                  rad::CtBox* box, const uint32_t* done, rad::CtCtl* ctl, int layer,
-                                  int wq0, int wq1, int wmax, int fmt, float relu2_limit,
-                                  int relu2_round, int ue8m0, void* stream);
+                                  int cap, int gpu_share, int gpu_min_host,
+                                  int prefill_max_exp_rows, int check, rad::CtBox* box,
+                                  const uint32_t* done, rad::CtCtl* ctl, int layer, int wq0,
+                                  int wq1, int wmax, int fmt, float relu2_limit, int relu2_round,
+                                  int ue8m0, void* stream);
 extern "C" int rad_ct_merge_launch(rad::CtCtl* ctl, const uint32_t* done, const uint16_t* plane,
                                    uint16_t* edn, int n_embd, int check, rad::CtStats* host_st,
                                    const rad::CtBox* box, float* fb, unsigned long long limit,

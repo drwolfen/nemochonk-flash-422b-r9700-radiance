@@ -2,100 +2,112 @@
   <rect width="1000" height="520" rx="12" fill="#0d1117"/>
   <rect x="16" y="16" width="968" height="488" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
   <text x="42" y="54" fill="#e6edf3" font-size="21" font-weight="700">NemoChonk-Flash-422B Decode Throughput Progression (Dual R9700 gfx1201)</text>
-  <text x="42" y="77" fill="#8b949e" font-size="12.5">Stock v2.13.0 -&gt; Pass 1 -&gt; Pass 2 -&gt; v1.0.0 -&gt; v1.1.0 (s4097*) -&gt; v2.0.0 (32K) -&gt; v2.1.0 (32K) | Higher is better ↑</text>
+  <text x="42" y="77" fill="#8b949e" font-size="12.5">Stock v2.13.0 -&gt; Pass 1 -&gt; Pass 2 -&gt; v1.0.0 -&gt; v1.1.0 (s4097*) -&gt; v2.0.0 -&gt; v2.1.0 -&gt; v2.2.0 | Higher is better ↑</text>
   <line x1="86" y1="419.0" x2="948" y2="419.0" stroke="#30363d" stroke-width="1"/>
   <text x="74" y="423.0" fill="#8b949e" font-size="12" text-anchor="end">0</text>
-  <line x1="86" y1="378.3" x2="948" y2="378.3" stroke="#30363d" stroke-width="1"/>
-  <text x="74" y="382.3" fill="#8b949e" font-size="12" text-anchor="end">10</text>
-  <line x1="86" y1="337.6" x2="948" y2="337.6" stroke="#30363d" stroke-width="1"/>
-  <text x="74" y="341.6" fill="#8b949e" font-size="12" text-anchor="end">20</text>
-  <line x1="86" y1="296.9" x2="948" y2="296.9" stroke="#30363d" stroke-width="1"/>
-  <text x="74" y="300.9" fill="#8b949e" font-size="12" text-anchor="end">30</text>
-  <line x1="86" y1="256.1" x2="948" y2="256.1" stroke="#30363d" stroke-width="1"/>
-  <text x="74" y="260.1" fill="#8b949e" font-size="12" text-anchor="end">40</text>
-  <line x1="86" y1="215.4" x2="948" y2="215.4" stroke="#30363d" stroke-width="1"/>
-  <text x="74" y="219.4" fill="#8b949e" font-size="12" text-anchor="end">50</text>
-  <line x1="86" y1="174.7" x2="948" y2="174.7" stroke="#30363d" stroke-width="1"/>
-  <text x="74" y="178.7" fill="#8b949e" font-size="12" text-anchor="end">60</text>
+  <line x1="86" y1="383.4" x2="948" y2="383.4" stroke="#30363d" stroke-width="1"/>
+  <text x="74" y="387.4" fill="#8b949e" font-size="12" text-anchor="end">10</text>
+  <line x1="86" y1="347.8" x2="948" y2="347.8" stroke="#30363d" stroke-width="1"/>
+  <text x="74" y="351.8" fill="#8b949e" font-size="12" text-anchor="end">20</text>
+  <line x1="86" y1="312.1" x2="948" y2="312.1" stroke="#30363d" stroke-width="1"/>
+  <text x="74" y="316.1" fill="#8b949e" font-size="12" text-anchor="end">30</text>
+  <line x1="86" y1="276.5" x2="948" y2="276.5" stroke="#30363d" stroke-width="1"/>
+  <text x="74" y="280.5" fill="#8b949e" font-size="12" text-anchor="end">40</text>
+  <line x1="86" y1="240.9" x2="948" y2="240.9" stroke="#30363d" stroke-width="1"/>
+  <text x="74" y="244.9" fill="#8b949e" font-size="12" text-anchor="end">50</text>
+  <line x1="86" y1="205.2" x2="948" y2="205.2" stroke="#30363d" stroke-width="1"/>
+  <text x="74" y="209.2" fill="#8b949e" font-size="12" text-anchor="end">60</text>
+  <line x1="86" y1="169.6" x2="948" y2="169.6" stroke="#30363d" stroke-width="1"/>
+  <text x="74" y="173.6" fill="#8b949e" font-size="12" text-anchor="end">70</text>
   <line x1="86" y1="134.0" x2="948" y2="134.0" stroke="#30363d" stroke-width="1"/>
-  <text x="74" y="138.0" fill="#8b949e" font-size="12" text-anchor="end">70</text>
+  <text x="74" y="138.0" fill="#8b949e" font-size="12" text-anchor="end">80</text>
   <text x="34" y="276.5" fill="#8b949e" font-size="12" text-anchor="middle" transform="rotate(-90 34 276.5)">tok/s</text>
-  <line x1="86" y1="323.3" x2="948" y2="323.3" stroke="#d29922" stroke-width="1.8" stroke-dasharray="7,5"/>
-  <rect x="94" y="299.3" width="204" height="19" rx="4" fill="#0d1117" stroke="#d29922" stroke-width="0.9"/>
-  <text x="102" y="312.3" fill="#d29922" font-size="11" font-weight="600">2.0x Target: 23.50 tok/s (+100%)</text>
-  <rect x="99.1" y="371.2" width="22" height="47.8" rx="4" fill="#58a6ff" opacity="0.93"/>
-  <text x="110.1" y="366.2" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">11.8</text>
-  <rect x="124.1" y="360.8" width="22" height="58.2" rx="4" fill="#39c5cf" opacity="0.93"/>
-  <text x="135.1" y="355.8" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">14.3</text>
-  <rect x="149.1" y="366.7" width="22" height="52.3" rx="4" fill="#3fb950" opacity="0.93"/>
-  <text x="160.1" y="361.7" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">12.8</text>
-  <rect x="174.1" y="385.8" width="22" height="33.2" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <text x="185.1" y="380.8" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">8.2</text>
-  <text x="147.6" y="443" fill="#e6edf3" font-size="12" font-weight="700" text-anchor="middle">Stock</text>
-  <text x="147.6" y="460" fill="#8b949e" font-size="10.5" text-anchor="middle">(v2.13.0)</text>
-  <rect x="222.2" y="343.4" width="22" height="75.6" rx="4" fill="#58a6ff" opacity="0.93"/>
-  <text x="233.2" y="338.4" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">18.6</text>
-  <rect x="247.2" y="341.7" width="22" height="77.3" rx="4" fill="#39c5cf" opacity="0.93"/>
-  <text x="258.2" y="336.7" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">19.0</text>
-  <rect x="272.2" y="348.6" width="22" height="70.4" rx="4" fill="#3fb950" opacity="0.93"/>
-  <text x="283.2" y="343.6" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">17.3</text>
-  <rect x="297.2" y="369.7" width="22" height="49.3" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <text x="308.2" y="364.7" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">12.1</text>
-  <text x="270.7" y="443" fill="#e6edf3" font-size="12" font-weight="700" text-anchor="middle">Pass 1</text>
-  <text x="270.7" y="460" fill="#8b949e" font-size="10.5" text-anchor="middle">(p1)</text>
-  <rect x="345.4" y="253.0" width="22" height="166.0" rx="4" fill="#58a6ff" opacity="0.93"/>
-  <text x="356.4" y="248.0" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">40.8</text>
-  <rect x="370.4" y="231.5" width="22" height="187.5" rx="4" fill="#39c5cf" opacity="0.93"/>
-  <text x="381.4" y="226.5" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">46.0</text>
-  <rect x="395.4" y="237.6" width="22" height="181.4" rx="4" fill="#3fb950" opacity="0.93"/>
-  <text x="406.4" y="232.6" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">44.5</text>
-  <rect x="420.4" y="287.3" width="22" height="131.7" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <text x="431.4" y="282.3" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">32.4</text>
-  <text x="393.9" y="443" fill="#e6edf3" font-size="12" font-weight="700" text-anchor="middle">Pass 2</text>
-  <text x="393.9" y="460" fill="#8b949e" font-size="10.5" text-anchor="middle">(p2)</text>
-  <rect x="468.5" y="224.8" width="22" height="194.2" rx="4" fill="#58a6ff" opacity="0.93"/>
-  <text x="479.5" y="219.8" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">47.7</text>
-  <rect x="493.5" y="218.5" width="22" height="200.5" rx="4" fill="#39c5cf" opacity="0.93"/>
-  <text x="504.5" y="213.5" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">49.2</text>
-  <rect x="518.5" y="233.3" width="22" height="185.7" rx="4" fill="#3fb950" opacity="0.93"/>
-  <text x="529.5" y="228.3" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">45.6</text>
-  <rect x="543.5" y="286.0" width="22" height="133.0" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <text x="554.5" y="281.0" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">32.7</text>
-  <text x="517.0" y="443" fill="#e6edf3" font-size="12" font-weight="700" text-anchor="middle">v1.0.0</text>
-  <text x="517.0" y="460" fill="#8b949e" font-size="10.5" text-anchor="middle">(Pass 3)</text>
-  <rect x="591.6" y="214.8" width="22" height="204.2" rx="4" fill="#58a6ff" opacity="0.93"/>
-  <text x="602.6" y="209.8" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">50.1</text>
-  <rect x="616.6" y="213.1" width="22" height="205.9" rx="4" fill="#39c5cf" opacity="0.93"/>
-  <text x="627.6" y="208.1" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">50.6</text>
-  <rect x="641.6" y="206.3" width="22" height="212.7" rx="4" fill="#3fb950" opacity="0.93"/>
-  <text x="652.6" y="201.3" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">52.2</text>
-  <rect x="666.6" y="279.9" width="22" height="139.1" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <text x="677.6" y="274.9" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">34.2</text>
-  <text x="640.1" y="443" fill="#e6edf3" font-size="12" font-weight="700" text-anchor="middle">v1.1.0</text>
-  <text x="640.1" y="460" fill="#8b949e" font-size="10.5" text-anchor="middle">(s4097*)</text>
-  <rect x="714.8" y="229.8" width="22" height="189.2" rx="4" fill="#58a6ff" opacity="0.93"/>
-  <text x="725.8" y="224.8" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">46.5</text>
-  <rect x="739.8" y="223.9" width="22" height="195.1" rx="4" fill="#39c5cf" opacity="0.93"/>
-  <text x="750.8" y="218.9" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">47.9</text>
-  <rect x="764.8" y="204.2" width="22" height="214.8" rx="4" fill="#3fb950" opacity="0.93"/>
-  <text x="775.8" y="199.2" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">52.8</text>
-  <rect x="789.8" y="275.3" width="22" height="143.7" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <text x="800.8" y="270.3" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">35.3</text>
-  <text x="763.3" y="443" fill="#e6edf3" font-size="12" font-weight="700" text-anchor="middle">v2.0.0</text>
-  <text x="763.3" y="460" fill="#8b949e" font-size="10.5" text-anchor="middle">(32K)</text>
-  <rect x="828.9" y="128" width="115.1" height="295" rx="6" fill="#172b20" opacity="0.45"/>
-  <rect x="837.9" y="221.3" width="22" height="197.7" rx="4" fill="#58a6ff" opacity="0.93"/>
-  <text x="848.9" y="216.3" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">48.6</text>
-  <rect x="862.9" y="219.3" width="22" height="199.7" rx="4" fill="#39c5cf" opacity="0.93"/>
-  <text x="873.9" y="214.3" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">49.0</text>
-  <rect x="887.9" y="169.9" width="22" height="249.1" rx="4" fill="#3fb950" opacity="0.93"/>
-  <text x="898.9" y="164.9" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">61.2</text>
-  <rect x="912.9" y="258.4" width="22" height="160.6" rx="4" fill="#bc8cff" opacity="0.93"/>
-  <text x="923.9" y="253.4" fill="#e6edf3" font-size="9.2" font-weight="600" text-anchor="middle">39.4</text>
-  <text x="886.4" y="443" fill="#3fb950" font-size="12" font-weight="700" text-anchor="middle">v2.1.0</text>
-  <text x="886.4" y="460" fill="#8b949e" font-size="10.5" text-anchor="middle">(32K)</text>
-  <rect x="520" y="96" width="428" height="24" rx="6" fill="#172b20" stroke="#3fb950" stroke-width="1"/>
-  <text x="734" y="112" fill="#3fb950" font-size="11.5" font-weight="700" text-anchor="middle">v2.1.0: 4.13x c=1 | 4.77x c=2 | 4.83x 114.5K (10B peak 55.91)</text>
+  <line x1="86" y1="335.3" x2="948" y2="335.3" stroke="#d29922" stroke-width="1.8" stroke-dasharray="7,5"/>
+  <rect x="94" y="311.3" width="204" height="19" rx="4" fill="#0d1117" stroke="#d29922" stroke-width="0.9"/>
+  <text x="102" y="324.3" fill="#d29922" font-size="11" font-weight="600">2.0x Target: 23.50 tok/s (+100%)</text>
+  <rect x="97.4" y="377.1" width="19" height="41.9" rx="3.5" fill="#58a6ff" opacity="0.93"/>
+  <text x="106.9" y="373.1" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">11.8</text>
+  <rect x="119.4" y="368.1" width="19" height="50.9" rx="3.5" fill="#39c5cf" opacity="0.93"/>
+  <text x="128.9" y="364.1" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">14.3</text>
+  <rect x="141.4" y="373.3" width="19" height="45.7" rx="3.5" fill="#3fb950" opacity="0.93"/>
+  <text x="150.9" y="369.3" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">12.8</text>
+  <rect x="163.4" y="389.9" width="19" height="29.1" rx="3.5" fill="#bc8cff" opacity="0.93"/>
+  <text x="172.9" y="385.9" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">8.2</text>
+  <text x="139.9" y="443" fill="#e6edf3" font-size="12" font-weight="700" text-anchor="middle">Stock</text>
+  <text x="139.9" y="460" fill="#8b949e" font-size="10.5" text-anchor="middle">(v2.13.0)</text>
+  <rect x="205.1" y="352.8" width="19" height="66.2" rx="3.5" fill="#58a6ff" opacity="0.93"/>
+  <text x="214.6" y="348.8" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">18.6</text>
+  <rect x="227.1" y="351.4" width="19" height="67.6" rx="3.5" fill="#39c5cf" opacity="0.93"/>
+  <text x="236.6" y="347.4" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">19.0</text>
+  <rect x="249.1" y="357.4" width="19" height="61.6" rx="3.5" fill="#3fb950" opacity="0.93"/>
+  <text x="258.6" y="353.4" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">17.3</text>
+  <rect x="271.1" y="375.9" width="19" height="43.1" rx="3.5" fill="#bc8cff" opacity="0.93"/>
+  <text x="280.6" y="371.9" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">12.1</text>
+  <text x="247.6" y="443" fill="#e6edf3" font-size="12" font-weight="700" text-anchor="middle">Pass 1</text>
+  <text x="247.6" y="460" fill="#8b949e" font-size="10.5" text-anchor="middle">(p1)</text>
+  <rect x="312.9" y="273.7" width="19" height="145.3" rx="3.5" fill="#58a6ff" opacity="0.93"/>
+  <text x="322.4" y="269.7" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">40.8</text>
+  <rect x="334.9" y="254.9" width="19" height="164.1" rx="3.5" fill="#39c5cf" opacity="0.93"/>
+  <text x="344.4" y="250.9" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">46.0</text>
+  <rect x="356.9" y="260.3" width="19" height="158.7" rx="3.5" fill="#3fb950" opacity="0.93"/>
+  <text x="366.4" y="256.3" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">44.5</text>
+  <rect x="378.9" y="303.8" width="19" height="115.2" rx="3.5" fill="#bc8cff" opacity="0.93"/>
+  <text x="388.4" y="299.8" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">32.4</text>
+  <text x="355.4" y="443" fill="#e6edf3" font-size="12" font-weight="700" text-anchor="middle">Pass 2</text>
+  <text x="355.4" y="460" fill="#8b949e" font-size="10.5" text-anchor="middle">(p2)</text>
+  <rect x="420.6" y="249.1" width="19" height="169.9" rx="3.5" fill="#58a6ff" opacity="0.93"/>
+  <text x="430.1" y="245.1" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">47.7</text>
+  <rect x="442.6" y="243.5" width="19" height="175.5" rx="3.5" fill="#39c5cf" opacity="0.93"/>
+  <text x="452.1" y="239.5" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">49.2</text>
+  <rect x="464.6" y="256.5" width="19" height="162.5" rx="3.5" fill="#3fb950" opacity="0.93"/>
+  <text x="474.1" y="252.5" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">45.6</text>
+  <rect x="486.6" y="302.6" width="19" height="116.4" rx="3.5" fill="#bc8cff" opacity="0.93"/>
+  <text x="496.1" y="298.6" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">32.7</text>
+  <text x="463.1" y="443" fill="#e6edf3" font-size="12" font-weight="700" text-anchor="middle">v1.0.0</text>
+  <text x="463.1" y="460" fill="#8b949e" font-size="10.5" text-anchor="middle">(Pass 3)</text>
+  <rect x="528.4" y="240.3" width="19" height="178.7" rx="3.5" fill="#58a6ff" opacity="0.93"/>
+  <text x="537.9" y="236.3" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">50.1</text>
+  <rect x="550.4" y="238.9" width="19" height="180.1" rx="3.5" fill="#39c5cf" opacity="0.93"/>
+  <text x="559.9" y="234.9" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">50.6</text>
+  <rect x="572.4" y="232.9" width="19" height="186.1" rx="3.5" fill="#3fb950" opacity="0.93"/>
+  <text x="581.9" y="228.9" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">52.2</text>
+  <rect x="594.4" y="297.3" width="19" height="121.7" rx="3.5" fill="#bc8cff" opacity="0.93"/>
+  <text x="603.9" y="293.3" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">34.2</text>
+  <text x="570.9" y="443" fill="#e6edf3" font-size="12" font-weight="700" text-anchor="middle">v1.1.0</text>
+  <text x="570.9" y="460" fill="#8b949e" font-size="10.5" text-anchor="middle">(s4097*)</text>
+  <rect x="636.1" y="253.5" width="19" height="165.5" rx="3.5" fill="#58a6ff" opacity="0.93"/>
+  <text x="645.6" y="249.5" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">46.5</text>
+  <rect x="658.1" y="248.2" width="19" height="170.8" rx="3.5" fill="#39c5cf" opacity="0.93"/>
+  <text x="667.6" y="244.2" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">47.9</text>
+  <rect x="680.1" y="231.0" width="19" height="188.0" rx="3.5" fill="#3fb950" opacity="0.93"/>
+  <text x="689.6" y="227.0" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">52.8</text>
+  <rect x="702.1" y="293.2" width="19" height="125.8" rx="3.5" fill="#bc8cff" opacity="0.93"/>
+  <text x="711.6" y="289.2" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">35.3</text>
+  <text x="678.6" y="443" fill="#e6edf3" font-size="12" font-weight="700" text-anchor="middle">v2.0.0</text>
+  <text x="678.6" y="460" fill="#8b949e" font-size="10.5" text-anchor="middle">(32K)</text>
+  <rect x="743.9" y="246.0" width="19" height="173.0" rx="3.5" fill="#58a6ff" opacity="0.93"/>
+  <text x="753.4" y="242.0" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">48.6</text>
+  <rect x="765.9" y="244.3" width="19" height="174.7" rx="3.5" fill="#39c5cf" opacity="0.93"/>
+  <text x="775.4" y="240.3" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">49.0</text>
+  <rect x="787.9" y="201.0" width="19" height="218.0" rx="3.5" fill="#3fb950" opacity="0.93"/>
+  <text x="797.4" y="197.0" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">61.2</text>
+  <rect x="809.9" y="278.5" width="19" height="140.5" rx="3.5" fill="#bc8cff" opacity="0.93"/>
+  <text x="819.4" y="274.5" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">39.4</text>
+  <text x="786.4" y="443" fill="#e6edf3" font-size="12" font-weight="700" text-anchor="middle">v2.1.0</text>
+  <text x="786.4" y="460" fill="#8b949e" font-size="10.5" text-anchor="middle">(32K)</text>
+  <rect x="844.2" y="128" width="99.8" height="295" rx="6" fill="#172b20" opacity="0.45"/>
+  <rect x="851.6" y="223.7" width="19" height="195.3" rx="3.5" fill="#58a6ff" opacity="0.93"/>
+  <text x="861.1" y="219.7" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">54.8</text>
+  <rect x="873.6" y="218.1" width="19" height="200.9" rx="3.5" fill="#39c5cf" opacity="0.93"/>
+  <text x="883.1" y="214.1" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">56.4</text>
+  <rect x="895.6" y="176.6" width="19" height="242.4" rx="3.5" fill="#3fb950" opacity="0.93"/>
+  <text x="905.1" y="172.6" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">68.0</text>
+  <rect x="917.6" y="261.0" width="19" height="158.0" rx="3.5" fill="#bc8cff" opacity="0.93"/>
+  <text x="927.1" y="257.0" fill="#e6edf3" font-size="8.2" font-weight="600" text-anchor="middle">44.3</text>
+  <text x="894.1" y="443" fill="#3fb950" font-size="12" font-weight="700" text-anchor="middle">v2.2.0</text>
+  <text x="894.1" y="460" fill="#8b949e" font-size="10.5" text-anchor="middle">(32K)</text>
+  <rect x="494" y="96" width="454" height="24" rx="6" fill="#172b20" stroke="#3fb950" stroke-width="1"/>
+  <text x="721" y="112" fill="#3fb950" font-size="11.5" font-weight="700" text-anchor="middle">v2.2.0: 4.66x c=1 | 5.30x c=2 | 5.43x 114.5K (11B-warm 57.58/62.66)</text>
   <rect x="86" y="468" width="12" height="12" rx="3" fill="#58a6ff"/>
   <text x="104" y="478" fill="#e6edf3" font-size="12">c=1 Warm Med</text>
   <rect x="251" y="468" width="12" height="12" rx="3" fill="#39c5cf"/>

@@ -2696,7 +2696,6 @@ extern "C" int RAD_AR_FN(rad_ar_rmsnorm)(const RadArgs* a, RadStream s) {
     if (x->rank != 2 || y->rank != 2) return RAD_E_SHAPE;
     const long long M = x->shape[0], K = x->shape[1];
     if (M < 1 || K < 1) return RAD_E_SHAPE;
-    if (M * K > in->max_numel) return RAD_E_SHAPE;
     if (K % 8) return RAD_E_SHAPE;
     if (RAD_AR_FN(numel)(w) != K) return RAD_E_SHAPE;
     if (w->dtype != RAD_F32 && w->dtype != RAD_BF16) return RAD_E_DTYPE;
@@ -2710,28 +2709,46 @@ extern "C" int RAD_AR_FN(rad_ar_rmsnorm)(const RadArgs* a, RadStream s) {
 
     RAD_AR_CFG_T cfgv;
     RAD_AR_FN(cfg_ar)(a, &cfgv);
-    int nblocks = cfgv.nblocks > 0 ? cfgv.nblocks : (int)M;
-    if (nblocks > (int)M) nblocks = (int)M;
+    const long wcap = ar_window_elems(in);
+    if (wcap <= 0) return RAD_E_SHAPE;
+    long rows_w = M;
+    if (M * K > wcap) { rows_w = wcap / K; if (rows_w < 1) return RAD_E_SHAPE; }
+    const float eps = (float)RAD_AR_FN(getf)(a, "eps", 1e-6);
+    const float wadd = (float)RAD_AR_FN(getf)(a, "wadd", 0.0);
+    const int w_f32 = w->dtype == RAD_F32;
+    const int chain = RAD_AR_FN(geti_or)(a, "chain", 0) != 0 ? 1 : 0;
+    const int64_t x_eb = rad_dtype_bytes(x->dtype, 1);
+    const int64_t r_eb = rs ? rad_dtype_bytes(rs->dtype, 1) : 0;
+    const int64_t y_eb = rad_dtype_bytes(y->dtype, 1);
+    for (long r0 = 0; r0 < M; r0 += rows_w) {
+        const long long mm = M - r0 < rows_w ? M - r0 : rows_w;
+        int nblocks = cfgv.nblocks > 0 ? cfgv.nblocks : (int)mm;
+        if (nblocks > (int)mm) nblocks = (int)mm;
 #if RAD_AR_EXTENDED
-    if (cfgv.nblocks <= 0 && !in->host && M <= 64) {
-        const int ch_dec = RAD_AR_FN(geti_or)(a, "chain", 0) != 0 ? 1 : 0;
-        const int nb_dec_cap = (ch_dec && M <= 32 && K > 2048 && K <= 4096 && (K % 256) == 0) ? 16 : 32;
-        if (nblocks > nb_dec_cap && (K <= 1024 || (K <= 4096 && (K % 256) == 0)))
-            nblocks = nb_dec_cap;
-    }
+        if (cfgv.nblocks <= 0 && !in->host && mm <= 64) {
+            const int nb_dec_cap = (chain && mm <= 32 && K > 2048 && K <= 4096 && (K % 256) == 0) ? 16 : 32;
+            if (nblocks > nb_dec_cap && (K <= 1024 || (K <= 4096 && (K % 256) == 0)))
+                nblocks = nb_dec_cap;
+        }
 #endif
-    constexpr int kNbCap = 256;
-    if (nblocks > kNbCap) nblocks = kNbCap;
-    if (nblocks > in->max_blocks) nblocks = in->max_blocks;
-    if (nblocks < 1) nblocks = 1;
+        constexpr int kNbCap = 256;
+        if (nblocks > kNbCap) nblocks = kNbCap;
+        if (nblocks > in->max_blocks) nblocks = in->max_blocks;
+        if (nblocks < 1) nblocks = 1;
 
-    const int e = RAD_AR_FN(ar_rmsnorm_bf16)(
-        in->peer_scratch[0], in->my_scratch, in->peer_flags[0], in->my_flags, in->my_seq,
-        in->slot16, RAD_AR_FN(addr)(x), rs ? RAD_AR_FN(addr)(rs) : 0, RAD_AR_FN(addr)(w), RAD_AR_FN(addr)(y), (int)M, (int)K,
-        (float)RAD_AR_FN(getf)(a, "eps", 1e-6), (float)RAD_AR_FN(getf)(a, "wadd", 0.0), w->dtype == RAD_F32,
-        (int)rp, (int)yp, (long)(uintptr_t)s, nblocks, 0, cfgv.drain, cfgv.acq, in->my_stage,
-        RAD_AR_FN(geti_or)(a, "chain", 0) != 0 ? 1 : 0);
-    return e == 0 ? RAD_OK : RAD_E_SHAPE;
+        const int e = RAD_AR_FN(ar_rmsnorm_bf16)(
+            in->peer_scratch[0], in->my_scratch, in->peer_flags[0], in->my_flags, in->my_seq,
+            in->slot16,
+            RAD_AR_FN(addr)(x) + r0 * K * x_eb,
+            rs ? RAD_AR_FN(addr)(rs) + r0 * rp * r_eb : 0,
+            RAD_AR_FN(addr)(w),
+            RAD_AR_FN(addr)(y) + r0 * yp * y_eb,
+            (int)mm, (int)K, eps, wadd, w_f32,
+            (int)rp, (int)yp, (long)(uintptr_t)s, nblocks, 0, cfgv.drain, cfgv.acq, in->my_stage,
+            chain);
+        if (e != 0) return RAD_E_SHAPE;
+    }
+    return RAD_OK;
 #endif
 }
 
@@ -3625,6 +3642,7 @@ extern "C" int RAD_AR_FN(ar_row_decl_ok)(RadInitFn init, RadLaunchFn launch) {
            launch == RAD_AR_FN(rad_ar_wres_write_4rank) ||
            launch == RAD_AR_FN(rad_ar_wres_write_read_had_quant_i8g) ||
            launch == RAD_AR_FN(rad_ar_rmsnorm_quant_fp8) ||
+           launch == RAD_AR_FN(rad_ar_rmsnorm) ||
            launch == RAD_AR_FN(rad_ar_rmsnorm_had_quant_i8g) ||
            launch == RAD_AR_FN(rad_ar_rmsnorm_had_quant_i8g_4rank) ||
            launch == RAD_AR_FN(rad_ar_rmsnorm_post_had_quant_i8g_2rank) ||

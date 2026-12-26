@@ -5974,7 +5974,7 @@ ROW_DEV("ar_rmsnorm_bf16", "ar_rmsnorm", "norm",
     "the two-rank all-reduce and the residual add and RMS norm that always follow it, in one kernel, into a bf16 output: ar_rmsnorm_quant_fp8 without the quantiser, for a block whose linears read the bf16 norm output",
     "exactly 2 ranks; n a multiple of 8 and x unpitched, because x is the message and a block pushes its rows as 16B words; the exact wire only; a block owns whole ROWS, so the block count is clamped to M; the residual may be null, y may not",
     "bf16 in and out; the reduced sum rounded to bf16 as the standalone exact all-reduce stores it, the residual add rounded and stored as `add` does, and the norm taken of the stored row at rmsnorm_bf16's width -- byte-identical to all_reduce + add + rmsnorm",
-    R4D_PRIO_ONLY, cArRmsNorm, ROW(tAr), nullptr, r4d_rad_ar_ln_init, r4d_rad_ar_fini, r4d_rad_ar_rmsnorm, nullptr, nullptr, nullptr, r4d_shape_ar_rmsnorm, nullptr, r4d_fuse_ar_rmsnorm),
+    R4D_PRIO_ONLY, cArRmsNorm, ROW(tAr), nullptr, r4d_rad_ar_ln_win_init, r4d_rad_ar_fini, r4d_rad_ar_rmsnorm, nullptr, nullptr, nullptr, r4d_shape_ar_rmsnorm, nullptr, r4d_fuse_ar_rmsnorm),
 
 ROW_DEV("ar_rmsnorm_had_quant_i8g", "ar_rmsnorm_had_quant_i8g", "quant",
     "the two-rank all-reduce and the residual add, RMS norm, 128-wide Hadamard and per-(row, 128) int8 quantisation that always follow it, in one kernel; the all-reduce's output is never read back",

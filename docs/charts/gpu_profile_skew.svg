@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" width="1000" height="560" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
-  <rect width="1000" height="560" rx="12" fill="#0d1117"/>
-  <rect x="16" y="16" width="968" height="528" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
-  <text x="42" y="54" fill="#e6edf3" font-size="21" font-weight="700">Dual-Rank GPU Profile Balance &amp; Per-Step Wall Time (Pass 1 -&gt; v2.1.0)</text>
-  <text x="42" y="77" fill="#8b949e" font-size="12.5">Top: kCtMaxPools=16 collapsed ar_gather stall 58% -&gt; 7.2% (0.67% skew) | Bottom: v2.1.0 step time -14.1% ↓</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 608" width="1000" height="608" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <rect width="1000" height="608" rx="12" fill="#0d1117"/>
+  <rect x="16" y="16" width="968" height="576" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="42" y="54" fill="#e6edf3" font-size="21" font-weight="700">Dual-Rank GPU Profile Balance &amp; Per-Step Wall Time (Pass 1 -&gt; v2.2.0)</text>
+  <text x="42" y="77" fill="#8b949e" font-size="12.5">Top: kCtMaxPools=16 collapsed ar_gather stall 58% -&gt; 7.2% (0.67% skew) | Bottom: v2.2.0 step 100.45 ms (-10.3% vs v2.1) ↓</text>
   <text x="42" y="127" fill="#e6edf3" font-size="12.5" font-weight="700">Pass 1 (Rank 0, broken)</text>
   <text x="42" y="142" fill="#8b949e" font-size="10.5">kCtMaxPools=4 truncated Rank 0</text>
   <rect x="278.0" y="114" width="386.4" height="32" rx="4" fill="#f85149" opacity="0.93"/>
@@ -50,7 +50,7 @@
   <rect x="646" y="274" width="10" height="10" rx="2" fill="#484f58"/>
   <text x="660" y="283" fill="#8b949e" font-size="10.2">other</text>
   <line x1="42" y1="296" x2="948" y2="296" stroke="#30363d" stroke-width="1"/>
-  <text x="42" y="320" fill="#e6edf3" font-size="14" font-weight="700">profile-ops Step Wall Time (Rank 0, 36 Routed Layers, ms/step — lower ↓)</text>
+  <text x="42" y="320" fill="#e6edf3" font-size="14" font-weight="700">profile-ops Step Wall Time (Rank 0, blk.0 Calls Denominator, ms/step — lower ↓)</text>
   <text x="42" y="350" fill="#e6edf3" font-size="12" font-weight="700">v1.1.0 (s2049)</text>
   <text x="42" y="364" fill="#8b949e" font-size="10">ar_gather 2.02 ms | prof 43.0 tok/s</text>
   <rect x="278" y="340" width="151.1" height="26" rx="4" fill="#58a6ff"/>
@@ -72,19 +72,26 @@
   <rect x="430.9" y="428" width="344.5" height="26" rx="4" fill="#d29922"/>
   <text x="603.1" y="445" fill="#0d1117" font-size="10.5" font-weight="700" text-anchor="middle">84.6</text>
   <text x="783.4" y="445" fill="#e6edf3" font-size="11.5" font-weight="700">121.67 ms</text>
-  <rect x="30" y="466" width="940" height="38" rx="6" fill="#172b20" stroke="#3fb950" stroke-width="1.1"/>
-  <text x="42" y="482" fill="#3fb950" font-size="12" font-weight="700">v2.1.0 (p2_share1) ★</text>
-  <text x="42" y="496" fill="#8b949e" font-size="10">ar_gather 1.78 ms (-45.6%) | prof 45.0</text>
-  <rect x="278" y="472" width="188.2" height="26" rx="4" fill="#58a6ff"/>
-  <text x="372.1" y="489" fill="#0d1117" font-size="10.5" font-weight="700" text-anchor="middle">46.2</text>
-  <rect x="468.2" y="472" width="244.3" height="26" rx="4" fill="#39c5cf"/>
-  <text x="590.3" y="489" fill="#0d1117" font-size="10.5" font-weight="700" text-anchor="middle">60.0</text>
-  <text x="720.4" y="489" fill="#3fb950" font-size="11.5" font-weight="700">106.21 ms</text>
-  <rect x="42" y="520" width="11" height="11" rx="2" fill="#58a6ff"/>
-  <text x="58" y="530" fill="#e6edf3" font-size="11">GPU Compute (gemm_nt_q / moe*)</text>
-  <rect x="275" y="520" width="11" height="11" rx="2" fill="#d29922"/>
-  <text x="291" y="530" fill="#e6edf3" font-size="11">Host / CPU-TAIL / AR Wait (v1.1–v2.1-p1)</text>
-  <rect x="545" y="520" width="11" height="11" rx="2" fill="#39c5cf"/>
-  <text x="561" y="530" fill="#e6edf3" font-size="11">Wait (v2.1.0, -28.9%)</text>
-  <text x="948" y="530" fill="#3fb950" font-size="11" font-weight="700" text-anchor="end">Rank Skew: 0.67% | Step: -14.1%</text>
+  <text x="42" y="482" fill="#e6edf3" font-size="12" font-weight="700">v2.1.0 (352 steps)</text>
+  <text x="42" y="496" fill="#8b949e" font-size="10">ar_gather 1.87 ms | prof 45.0/47.6</text>
+  <rect x="278" y="472" width="198.4" height="26" rx="4" fill="#58a6ff"/>
+  <text x="377.2" y="489" fill="#0d1117" font-size="10.5" font-weight="700" text-anchor="middle">48.7</text>
+  <rect x="478.4" y="472" width="257.5" height="26" rx="4" fill="#d29922"/>
+  <text x="607.1" y="489" fill="#0d1117" font-size="10.5" font-weight="700" text-anchor="middle">63.2</text>
+  <text x="743.9" y="489" fill="#e6edf3" font-size="11.5" font-weight="700">111.97 ms</text>
+  <rect x="30" y="510" width="940" height="38" rx="6" fill="#172b20" stroke="#3fb950" stroke-width="1.1"/>
+  <text x="42" y="526" fill="#3fb950" font-size="12" font-weight="700">v2.2.0 (358 steps) ★</text>
+  <text x="42" y="540" fill="#8b949e" font-size="10">ar_gather 1.09 ms (-41.6%) | prof 47.7/50.0</text>
+  <rect x="278" y="516" width="179.0" height="26" rx="4" fill="#58a6ff"/>
+  <text x="367.5" y="533" fill="#0d1117" font-size="10.5" font-weight="700" text-anchor="middle">44.0</text>
+  <rect x="459.0" y="516" width="229.9" height="26" rx="4" fill="#39c5cf"/>
+  <text x="574.0" y="533" fill="#0d1117" font-size="10.5" font-weight="700" text-anchor="middle">56.5</text>
+  <text x="697.0" y="533" fill="#3fb950" font-size="11.5" font-weight="700">100.45 ms</text>
+  <rect x="42" y="566" width="11" height="11" rx="2" fill="#58a6ff"/>
+  <text x="58" y="576" fill="#e6edf3" font-size="11">GPU Compute (gemm_nt_q / moe*)</text>
+  <rect x="275" y="566" width="11" height="11" rx="2" fill="#d29922"/>
+  <text x="291" y="576" fill="#e6edf3" font-size="11">Host / CPU-TAIL / AR Wait (v1.1–v2.1)</text>
+  <rect x="545" y="566" width="11" height="11" rx="2" fill="#39c5cf"/>
+  <text x="561" y="576" fill="#e6edf3" font-size="11">Wait (v2.2.0, -10.7% vs v2.1)</text>
+  <text x="948" y="576" fill="#3fb950" font-size="11" font-weight="700" text-anchor="end">v2.2 Step: -10.3% vs v2.1</text>
 </svg>

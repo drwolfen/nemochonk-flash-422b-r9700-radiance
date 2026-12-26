@@ -11,6 +11,11 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifdef __linux__
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 
 struct RadCpuTail;   /* abi/rad_runtime.h */
 
@@ -21,25 +26,24 @@ template <typename T>
 class CtAlignedBuf {
 public:
     CtAlignedBuf() = default;
-    ~CtAlignedBuf() { std::free(ptr_); }
+    ~CtAlignedBuf() { release(); }
     CtAlignedBuf(const CtAlignedBuf&) = delete;
     CtAlignedBuf& operator=(const CtAlignedBuf&) = delete;
-    CtAlignedBuf(CtAlignedBuf&& o) noexcept : ptr_(o.ptr_), len_(o.len_), cap_(o.cap_) {
-        o.ptr_ = nullptr; o.len_ = 0; o.cap_ = 0;
+    CtAlignedBuf(CtAlignedBuf&& o) noexcept
+        : ptr_(o.ptr_), len_(o.len_), cap_(o.cap_), mmap_bytes_(o.mmap_bytes_) {
+        o.ptr_ = nullptr; o.len_ = 0; o.cap_ = 0; o.mmap_bytes_ = 0;
     }
     CtAlignedBuf& operator=(CtAlignedBuf&& o) noexcept {
         if (this != &o) {
-            std::free(ptr_);
-            ptr_ = o.ptr_; len_ = o.len_; cap_ = o.cap_;
-            o.ptr_ = nullptr; o.len_ = 0; o.cap_ = 0;
+            release();
+            ptr_ = o.ptr_; len_ = o.len_; cap_ = o.cap_; mmap_bytes_ = o.mmap_bytes_;
+            o.ptr_ = nullptr; o.len_ = 0; o.cap_ = 0; o.mmap_bytes_ = 0;
         }
         return *this;
     }
     void assign(size_t n, T val = T{}) {
         if (n > cap_) {
-            std::free(ptr_);
-            ptr_ = nullptr;
-            cap_ = 0;
+            release();
             if (n > 0) {
                 const size_t bytes = (n * sizeof(T) + 63u) & ~size_t(63u);
                 ptr_ = static_cast<T*>(std::aligned_alloc(64u, bytes));
@@ -54,15 +58,77 @@ public:
             for (size_t i = 0; i < len_; ++i) ptr_[i] = val;
         }
     }
+    /* Allocate page-aligned anonymous memory bound to `numa_node` via SYS_mbind (MPOL_BIND,
+     * falling back to MPOL_PREFERRED). Call zero() inside a pinned worker to first-touch. */
+    void alloc_numa(size_t n, int numa_node = -1) {
+        release();
+        if (n == 0) return;
+#ifdef __linux__
+        const size_t raw_bytes = n * sizeof(T);
+        const size_t page_bytes = (raw_bytes + 4095u) & ~size_t(4095u);
+        void* p = ::mmap(nullptr, page_bytes, PROT_READ | PROT_WRITE,
+                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED) std::abort();
+        ptr_ = static_cast<T*>(p);
+        mmap_bytes_ = page_bytes;
+        len_ = n;
+        cap_ = n;
+#ifdef SYS_mbind
+        if (numa_node >= 0 && numa_node < 1024) {
+            constexpr int kMaxNodes = 1024;
+            constexpr int kBits = 8 * (int)sizeof(unsigned long);
+            constexpr int kMpolPreferred = 1;
+            constexpr int kMpolBind = 2;
+            constexpr int kMpolStaticNodes = 1 << 15;
+            unsigned long mask[kMaxNodes / kBits] = {};
+            mask[numa_node / kBits] |= 1ul << (numa_node % kBits);
+            if (::syscall(SYS_mbind, ptr_, (unsigned long)page_bytes,
+                          kMpolBind | kMpolStaticNodes, mask,
+                          (unsigned long)kMaxNodes + 1, 0u) != 0) {
+                (void)::syscall(SYS_mbind, ptr_, (unsigned long)page_bytes,
+                                kMpolPreferred | kMpolStaticNodes, mask,
+                                (unsigned long)kMaxNodes + 1, 0u);
+            }
+        }
+#else
+        (void)numa_node;
+#endif
+#else
+        (void)numa_node;
+        const size_t bytes = (n * sizeof(T) + 63u) & ~size_t(63u);
+        ptr_ = static_cast<T*>(std::aligned_alloc(64u, bytes));
+        if (!ptr_) std::abort();
+        len_ = n;
+        cap_ = n;
+#endif
+    }
+    void zero() noexcept {
+        if (len_ > 0 && ptr_) std::memset(ptr_, 0, len_ * sizeof(T));
+    }
     T* data() noexcept { return ptr_; }
     const T* data() const noexcept { return ptr_; }
     size_t size() const noexcept { return len_; }
     T& operator[](size_t i) noexcept { return ptr_[i]; }
     const T& operator[](size_t i) const noexcept { return ptr_[i]; }
 private:
+    void release() noexcept {
+        if (ptr_) {
+#ifdef __linux__
+            if (mmap_bytes_ > 0) ::munmap(ptr_, mmap_bytes_);
+            else std::free(ptr_);
+#else
+            std::free(ptr_);
+#endif
+        }
+        ptr_ = nullptr;
+        len_ = 0;
+        cap_ = 0;
+        mmap_bytes_ = 0;
+    }
     T*     ptr_ = nullptr;
     size_t len_ = 0;
     size_t cap_ = 0;
+    size_t mmap_bytes_ = 0;
 };
 
 /* A routed layer as the tail knows it: its class widths and whether its map is bound. */
@@ -95,7 +161,11 @@ struct CtState {
     int      cap = kCtMaxJobs;
     int      gpu_share = 0;            /* RADIANCE_CPU_TAIL_GPU_SHARE (0..4) */
     int      gpu_min_host = 5;         /* RADIANCE_CPU_TAIL_GPU_MIN_HOST */
+    int      prefill_max_exp_rows = 0; /* RADIANCE_CPU_TAIL_PREFILL_MAX_EXPERT_ROWS (>= 0) */
     int      dn_chunk = 32;            /* RADIANCE_CPUTAIL_DN_CHUNK (16/32/64/128) */
+    bool     par_prep = false;         /* parallelize activation prep across workers when rows > 8 */
+    bool     defer_scratch_zero = false; /* first-touch CtAlignedBufs in pinned worker 0 */
+    std::atomic<bool> scratch_ready{ false };
     int      check = 0;
     /* The reasons a layer or an expert stayed on the card that this rank has logged, a bit
      * each (ct_post_refusal's numbers, then Ctx::ct_post's and Ctx::ct_bind's own): each is

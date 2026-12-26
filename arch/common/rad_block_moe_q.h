@@ -2957,7 +2957,7 @@ inline void MoeQ::pass(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool own
     /* The CPU tail: host-pool experts leave the GEMMs' runs and are computed on the CPU. */
     bool ct_posted = false;
     const int ct_max_r = rad_cpu_tail_on(c_) ? rad_cpu_tail_max_rows(c_) : 0;
-    if (ct_ok && rows <= ct_max_r && rows * k <= 2560 && !op_pgu && ct_max_r > 0) {
+    if (ct_ok && rows <= ct_max_r && rows * k <= 20480 && !op_pgu && ct_max_r > 0) {
         RadCpuTail d{};
         d.layer = layer;
         d.r0 = r0; d.rows = rows; d.top_k = k; d.n_reg = n_reg;

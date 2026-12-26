@@ -31,8 +31,8 @@ extern "C" int rad_ct_wall_clock_khz(int) { return 100000; }
 extern "C" int rad_ct_pci_bus_id(int, char*, int) { return -1; }
 extern "C" int rad_ct_post_launch(int32_t*, int32_t*, int32_t*, int, int, void* const*,
                                   rad::CtPools, const int8_t*, const float*, int, int, int, int,
-                                  int, int, int, int, rad::CtBox*, const uint32_t*, rad::CtCtl*,
-                                  int, int, int, int, int, float, int, int, void*) {
+                                  int, int, int, int, int, rad::CtBox*, const uint32_t*,
+                                  rad::CtCtl*, int, int, int, int, int, float, int, int, void*) {
     return -1;
 }
 extern "C" int rad_ct_merge_launch(rad::CtCtl*, const uint32_t*, const uint16_t*, uint16_t*, int,
@@ -42,9 +42,25 @@ extern "C" int rad_ct_merge_launch(rad::CtCtl*, const uint32_t*, const uint16_t*
 }
 #endif
 
+extern "C" void rad_dev_set_pinned_numa_override(int node);
+
 namespace rad {
 
 namespace {
+
+int ct_online_numa_nodes() {
+    static const int n_nodes = [] {
+        int n = 0;
+        for (int i = 0; i < 64; ++i) {
+            std::ifstream nf("/sys/devices/system/node/node" + std::to_string(i) + "/cpulist");
+            std::string ns;
+            if (!std::getline(nf, ns) || ns.empty()) break;
+            ++n;
+        }
+        return n > 0 ? n : 1;
+    }();
+    return n_nodes;
+}
 
 constexpr int kGuChunk = 32;     /* gate_up weight rows an item */
 constexpr int kDnChunk = 64;     /* down weight rows an item */
@@ -1376,6 +1392,30 @@ void ct_worker(CtState& x, int id) {
                          "wherever the process may", x.rank, id, cpu, std::strerror(rc));
         }
     }
+    /* First-touch scratch buffers on this rank's NUMA node AFTER thread pinning (never on the
+     * bring-up thread in ct_open()). Thread 0 executes before reading box->seq so helpers never
+     * race with zeroing. */
+    if (id == 0 && x.defer_scratch_zero) {
+        x.a_q.zero();
+        x.a_bias.zero();
+        x.a_sc.zero();
+        x.gbuf.zero();
+        x.q_q.zero();
+        x.q_bias.zero();
+        x.q_sc.zero();
+        x.mx_a_even.zero();
+        x.mx_a_odd.zero();
+        x.mx_q_even.zero();
+        x.mx_q_odd.zero();
+        x.mx_a16_even.zero();
+        x.mx_a16_odd.zero();
+        x.mx_a16_sc.zero();
+        x.mx_q16_even.zero();
+        x.mx_q16_odd.zero();
+        x.mx_q16_sc.zero();
+        x.defer_scratch_zero = false;
+        x.scratch_ready.store(true, std::memory_order_release);
+    }
     uint32_t last = 0;
     uint64_t epoch = 0;
     const int n_thr = x.nthr;
@@ -1460,32 +1500,35 @@ void ct_worker(CtState& x, int id) {
             x.item0[0][x.n_jobs] = ia;
             x.item0[2][x.n_jobs] = ic;
             x.n_tail = ti;
-            /* The activation rows, once. */
-            const int nas = x.n_embd / x.a_group;
-            if (x.fmt == kCtFmtMxfp4) {
-                const bool use_i16 = (isa == 2 || isa == 4) && !x.mx_legacy;
-                for (int r = 0; r < x.rows; ++r) {
-                    if (use_i16) {
-                        prep_row_mxfp4_i16_avx512bw(
-                            (const uint8_t*)(b->aq + (size_t)r * x.n_embd),
-                            b->as + (size_t)r * nas, x.n_embd,
-                            x.mx_a16_even.data() + (size_t)r * (kCtMaxEmbd / 2),
-                            x.mx_a16_odd.data() + (size_t)r * (kCtMaxEmbd / 2),
-                            x.mx_a16_sc.data() + (size_t)r * (kCtMaxEmbd / 32));
-                    } else {
-                        prep_row_mxfp4((const uint8_t*)(b->aq + (size_t)r * x.n_embd),
-                                       b->as + (size_t)r * nas, x.n_embd,
-                                       x.mx_a_even.data() + (size_t)r * (kCtMaxEmbd / 2),
-                                       x.mx_a_odd.data() + (size_t)r * (kCtMaxEmbd / 2));
+            /* The activation rows, once (parallelized across workers when rows > 8). */
+            x.par_prep = (x.rows > 8 && n_thr > 1);
+            if (!x.par_prep) {
+                const int nas = x.n_embd / x.a_group;
+                if (x.fmt == kCtFmtMxfp4) {
+                    const bool use_i16 = (isa == 2 || isa == 4) && !x.mx_legacy;
+                    for (int r = 0; r < x.rows; ++r) {
+                        if (use_i16) {
+                            prep_row_mxfp4_i16_avx512bw(
+                                (const uint8_t*)(b->aq + (size_t)r * x.n_embd),
+                                b->as + (size_t)r * nas, x.n_embd,
+                                x.mx_a16_even.data() + (size_t)r * (kCtMaxEmbd / 2),
+                                x.mx_a16_odd.data() + (size_t)r * (kCtMaxEmbd / 2),
+                                x.mx_a16_sc.data() + (size_t)r * (kCtMaxEmbd / 32));
+                        } else {
+                            prep_row_mxfp4((const uint8_t*)(b->aq + (size_t)r * x.n_embd),
+                                           b->as + (size_t)r * nas, x.n_embd,
+                                           x.mx_a_even.data() + (size_t)r * (kCtMaxEmbd / 2),
+                                           x.mx_a_odd.data() + (size_t)r * (kCtMaxEmbd / 2));
+                        }
                     }
-                }
-            } else {
-                for (int r = 0; r < x.rows; ++r) {
-                    prep_sel(isa, b->aq + (size_t)r * x.n_embd, x.n_embd,
-                             x.a_q.data() + (size_t)r * kCtMaxEmbd,
-                             x.a_bias.data() + (size_t)r * (kCtMaxEmbd / 8));
-                    for (int s = 0; s < nas; ++s)
-                        x.a_sc[(size_t)r * (kCtMaxEmbd / 128) + s] = b->as[(size_t)r * nas + s];
+                } else {
+                    for (int r = 0; r < x.rows; ++r) {
+                        prep_sel(isa, b->aq + (size_t)r * x.n_embd, x.n_embd,
+                                 x.a_q.data() + (size_t)r * kCtMaxEmbd,
+                                 x.a_bias.data() + (size_t)r * (kCtMaxEmbd / 8));
+                        for (int s = 0; s < nas; ++s)
+                            x.a_sc[(size_t)r * (kCtMaxEmbd / 128) + s] = b->as[(size_t)r * nas + s];
+                    }
                 }
             }
             x.n_items[0] = ia; x.n_items[1] = ti; x.n_items[2] = ic;
@@ -1525,6 +1568,34 @@ void ct_worker(CtState& x, int id) {
         const bool use512 = (isa == 2 || isa == 4);
         const bool use_mx_i16 = is_mx && use512 && !x.mx_legacy;
         const int pf_dist = x.pf_dist;
+        if (x.par_prep) {
+            const CtBox* b = x.box;
+            const int nas = n_embd / x.a_group;
+            for (int r = id; r < x.rows; r += n_thr) {
+                if (is_mx) {
+                    if (use_mx_i16) {
+                        prep_row_mxfp4_i16_avx512bw(
+                            (const uint8_t*)(b->aq + (size_t)r * n_embd),
+                            b->as + (size_t)r * nas, n_embd,
+                            x.mx_a16_even.data() + (size_t)r * (kCtMaxEmbd / 2),
+                            x.mx_a16_odd.data() + (size_t)r * (kCtMaxEmbd / 2),
+                            x.mx_a16_sc.data() + (size_t)r * (kCtMaxEmbd / 32));
+                    } else {
+                        prep_row_mxfp4((const uint8_t*)(b->aq + (size_t)r * n_embd),
+                                       b->as + (size_t)r * nas, n_embd,
+                                       x.mx_a_even.data() + (size_t)r * (kCtMaxEmbd / 2),
+                                       x.mx_a_odd.data() + (size_t)r * (kCtMaxEmbd / 2));
+                    }
+                } else {
+                    prep_sel(isa, b->aq + (size_t)r * n_embd, n_embd,
+                             x.a_q.data() + (size_t)r * kCtMaxEmbd,
+                             x.a_bias.data() + (size_t)r * (kCtMaxEmbd / 8));
+                    for (int s = 0; s < nas; ++s)
+                        x.a_sc[(size_t)r * (kCtMaxEmbd / 128) + s] = b->as[(size_t)r * nas + s];
+                }
+            }
+            barrier();
+        }
         thread_local std::vector<float> tl_out0, tl_out1, tl_out2, tl_out3;
         thread_local std::vector<float> tl_tmp4;
         thread_local std::vector<float> tl_blk;
@@ -1764,49 +1835,93 @@ void ct_worker(CtState& x, int id) {
                 const uint8_t* W = (const uint8_t*)(uintptr_t)jb.dn;
                 const uint8_t* S = (const uint8_t*)(uintptr_t)jb.dns;
                 if (use_mx_i16) {
-                    for (int64_t n = n0; n < n1;) {
-                        if (nr == 1 && ng_f <= ct_wrows4_max_ng() && n + 8 <= n1) {
-                            dot_mx_i16_r1_8w_avx512bw(
-                                W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
-                                tl_ae16p[0], tl_ao16p[0], tl_as16p[0],
-                                n + 16 <= n1, tl_tmp4.data());
-                            const size_t row = (size_t)x.ti_row[x.job_ti[j]] * n_embd + n;
-                            for (int wr = 0; wr < 8; ++wr)
-                                x.plane[row + wr] = rad_f32_to_bf16(tl_tmp4[(size_t)wr]);
-                            n += 8;
-                        } else if (ng_f <= ct_wrows4_max_ng() && n + 4 <= n1) {
-                            dot_mx_i16_nw_avx512bw<4>(
-                                W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
-                                tl_ae16p.data(), tl_ao16p.data(), tl_as16p.data(),
-                                nr, n + 8 <= n1, tl_tmp4.data(), nr);
-                            for (int r = 0; r < nr; ++r) {
-                                const size_t row = (size_t)x.ti_row[x.job_ti[j] + r] * n_embd + n;
-                                x.plane[row] = rad_f32_to_bf16(tl_tmp4[(size_t)0 * nr + r]);
-                                x.plane[row + 1] = rad_f32_to_bf16(tl_tmp4[(size_t)1 * nr + r]);
-                                x.plane[row + 2] = rad_f32_to_bf16(tl_tmp4[(size_t)2 * nr + r]);
-                                x.plane[row + 3] = rad_f32_to_bf16(tl_tmp4[(size_t)3 * nr + r]);
+                    if (nr == 1) {
+                        for (int64_t n = n0; n < n1;) {
+                            if (ng_f <= ct_wrows4_max_ng() && n + 8 <= n1) {
+                                dot_mx_i16_r1_8w_avx512bw(
+                                    W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
+                                    tl_ae16p[0], tl_ao16p[0], tl_as16p[0],
+                                    n + 16 <= n1, tl_tmp4.data());
+                                const size_t row = (size_t)x.ti_row[x.job_ti[j]] * n_embd + n;
+                                for (int wr = 0; wr < 8; ++wr)
+                                    x.plane[row + wr] = rad_f32_to_bf16(tl_tmp4[(size_t)wr]);
+                                n += 8;
+                            } else if (ng_f <= ct_wrows4_max_ng() && n + 4 <= n1) {
+                                dot_mx_i16_nw_avx512bw<4>(
+                                    W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
+                                    tl_ae16p.data(), tl_ao16p.data(), tl_as16p.data(),
+                                    1, n + 8 <= n1, tl_tmp4.data(), 1);
+                                const size_t row = (size_t)x.ti_row[x.job_ti[j]] * n_embd + n;
+                                for (int wr = 0; wr < 4; ++wr)
+                                    x.plane[row + wr] = rad_f32_to_bf16(tl_tmp4[(size_t)wr]);
+                                n += 4;
+                            } else if (n + 2 <= n1) {
+                                dot_mx_i16_nw_avx512bw<2>(
+                                    W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
+                                    tl_ae16p.data(), tl_ao16p.data(), tl_as16p.data(),
+                                    1, n + 4 <= n1, tl_tmp4.data(), 1);
+                                const size_t row = (size_t)x.ti_row[x.job_ti[j]] * n_embd + n;
+                                x.plane[row] = rad_f32_to_bf16(tl_tmp4[0]);
+                                x.plane[row + 1] = rad_f32_to_bf16(tl_tmp4[1]);
+                                n += 2;
+                            } else {
+                                dot_mx_i16_nw_avx512bw<1>(
+                                    W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
+                                    tl_ae16p.data(), tl_ao16p.data(), tl_as16p.data(),
+                                    1, n + 2 <= n1, tl_tmp4.data(), 1);
+                                x.plane[(size_t)x.ti_row[x.job_ti[j]] * n_embd + n] =
+                                    rad_f32_to_bf16(tl_tmp4[0]);
+                                ++n;
                             }
-                            n += 4;
-                        } else if (n + 2 <= n1) {
-                            dot_mx_i16_nw_avx512bw<2>(
-                                W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
-                                tl_ae16p.data(), tl_ao16p.data(), tl_as16p.data(),
-                                nr, n + 4 <= n1, tl_tmp4.data(), nr);
-                            for (int r = 0; r < nr; ++r) {
-                                const size_t row = (size_t)x.ti_row[x.job_ti[j] + r] * n_embd + n;
-                                x.plane[row] = rad_f32_to_bf16(tl_tmp4[(size_t)0 * nr + r]);
-                                x.plane[row + 1] = rad_f32_to_bf16(tl_tmp4[(size_t)1 * nr + r]);
+                        }
+                    } else {
+                        /* Stage BF16 outputs into an L1-resident contiguous tile before memcpy to
+                         * pinned `x.plane`, avoiding 11.26 KiB-strided 2-byte stores. */
+                        constexpr int kPackRows = 16;
+                        alignas(64) uint16_t pack[kPackRows][128];
+                        const size_t copy_bytes = (size_t)(n1 - n0) * sizeof(uint16_t);
+                        for (int r0 = 0; r0 < nr; r0 += kPackRows) {
+                            const int rcnt = std::min(nr - r0, kPackRows);
+                            for (int64_t n = n0; n < n1;) {
+                                const int64_t col = n - n0;
+                                if (ng_f <= ct_wrows4_max_ng() && n + 4 <= n1) {
+                                    dot_mx_i16_nw_avx512bw<4>(
+                                        W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
+                                        tl_ae16p.data() + r0, tl_ao16p.data() + r0,
+                                        tl_as16p.data() + r0, rcnt, n + 8 <= n1,
+                                        tl_tmp4.data(), rcnt);
+                                    for (int r = 0; r < rcnt; ++r) {
+                                        pack[r][col]     = rad_f32_to_bf16(tl_tmp4[(size_t)0 * rcnt + r]);
+                                        pack[r][col + 1] = rad_f32_to_bf16(tl_tmp4[(size_t)1 * rcnt + r]);
+                                        pack[r][col + 2] = rad_f32_to_bf16(tl_tmp4[(size_t)2 * rcnt + r]);
+                                        pack[r][col + 3] = rad_f32_to_bf16(tl_tmp4[(size_t)3 * rcnt + r]);
+                                    }
+                                    n += 4;
+                                } else if (n + 2 <= n1) {
+                                    dot_mx_i16_nw_avx512bw<2>(
+                                        W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
+                                        tl_ae16p.data() + r0, tl_ao16p.data() + r0,
+                                        tl_as16p.data() + r0, rcnt, n + 4 <= n1,
+                                        tl_tmp4.data(), rcnt);
+                                    for (int r = 0; r < rcnt; ++r) {
+                                        pack[r][col]     = rad_f32_to_bf16(tl_tmp4[(size_t)0 * rcnt + r]);
+                                        pack[r][col + 1] = rad_f32_to_bf16(tl_tmp4[(size_t)1 * rcnt + r]);
+                                    }
+                                    n += 2;
+                                } else {
+                                    dot_mx_i16_nw_avx512bw<1>(
+                                        W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
+                                        tl_ae16p.data() + r0, tl_ao16p.data() + r0,
+                                        tl_as16p.data() + r0, rcnt, n + 2 <= n1,
+                                        tl_tmp4.data(), rcnt);
+                                    for (int r = 0; r < rcnt; ++r)
+                                        pack[r][col] = rad_f32_to_bf16(tl_tmp4[(size_t)r]);
+                                    ++n;
+                                }
                             }
-                            n += 2;
-                        } else {
-                            dot_mx_i16_nw_avx512bw<1>(
-                                W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
-                                tl_ae16p.data(), tl_ao16p.data(), tl_as16p.data(),
-                                nr, n + 2 <= n1, tl_tmp4.data(), nr);
-                            for (int r = 0; r < nr; ++r)
-                                x.plane[(size_t)x.ti_row[x.job_ti[j] + r] * n_embd + n] =
-                                    rad_f32_to_bf16(tl_tmp4[(size_t)r]);
-                            ++n;
+                            for (int r = 0; r < rcnt; ++r)
+                                std::memcpy(x.plane + (size_t)x.ti_row[x.job_ti[j] + r0 + r] * n_embd + n0,
+                                            pack[r], copy_bytes);
                         }
                     }
                 } else for (int64_t n = n0; n < n1;) {
@@ -2074,7 +2189,9 @@ void Ctx::ct_open(const uint64_t* lo, const uint64_t* hi, int n) {
     auto x = std::make_unique<CtState>();
     x->rank = rank_;
     x->nthr = std::clamp(env_int("RADIANCE_CPU_TAIL_THREADS", 23), 1, 32);
-    x->prefill_max = std::clamp(env_int("RADIANCE_CPU_TAIL_PREFILL_MAX", kCtMaxRows), 16, kCtMaxRows);
+    x->prefill_max_exp_rows = std::max(0, env_int("RADIANCE_CPU_TAIL_PREFILL_MAX_EXPERT_ROWS", 0));
+    const int pmax_dflt = x->prefill_max_exp_rows > 0 ? kCtMaxRows : 256;
+    x->prefill_max = std::clamp(env_int("RADIANCE_CPU_TAIL_PREFILL_MAX", pmax_dflt), 16, kCtMaxRows);
     x->fuse_ab_mode = env_int("RADIANCE_CPU_TAIL_FUSE_AB", -1);
     x->pf_dist = std::clamp(env_int("RADIANCE_CPU_TAIL_PF", 2), 0, 8);
     x->mx_legacy = env_int("RADIANCE_CPU_TAIL_MX_LEGACY", 0) != 0;
@@ -2110,11 +2227,15 @@ void Ctx::ct_open(const uint64_t* lo, const uint64_t* hi, int n) {
              (double)pool_max_b / (1024.0 * 1024.0 * 1024.0));
     if (rad_dev_set(device_) < 0) return;
     x->limit = ct_watchdog_ticks(watchdog_ms, rad_ct_wall_clock_khz(device_), &x->wall_khz);
+    const int numa_nodes = ct_online_numa_nodes();
+    const int numa_node = numa_nodes >= 2 ? (rank_ % numa_nodes) : -1;
+    rad_dev_set_pinned_numa_override(numa_node);
     x->box   = (CtBox*)rad_dev_alloc((int64_t)sizeof(CtBox), RAD_MEM_HOST_PINNED);
     x->done  = (uint32_t*)rad_dev_alloc(64, RAD_MEM_HOST_PINNED);
     x->plane = (uint16_t*)rad_dev_alloc((int64_t)kCtMaxSlots * kCtMaxEmbd * 2, RAD_MEM_HOST_PINNED);
     x->maps  = (void**)rad_dev_alloc((int64_t)kCtMaxLayers * kCtMaxNe * 4 * 8, RAD_MEM_HOST_PINNED);
     x->hst   = (CtStats*)rad_dev_alloc((int64_t)sizeof(CtStats), RAD_MEM_HOST_PINNED);
+    rad_dev_set_pinned_numa_override(-1);
     x->ctl   = (CtCtl*)rad_dev_alloc((int64_t)sizeof(CtCtl), RAD_MEM_DEVICE);
     const size_t fb_floats = std::max((size_t)kCtMaxSlots * 2 * kCtFbFf, (size_t)16 * kCtMaxFf);
     x->fb    = (float*)rad_dev_alloc((int64_t)(fb_floats * sizeof(float)), RAD_MEM_DEVICE);
@@ -2136,38 +2257,42 @@ void Ctx::ct_open(const uint64_t* lo, const uint64_t* hi, int n) {
     std::memset((void*)x->maps, 0, (size_t)kCtMaxLayers * kCtMaxNe * 4 * 8);
     std::memset((void*)x->hst, 0, sizeof(CtStats));
     x->layers.resize(kCtMaxLayers);
-    x->a_q.assign((size_t)kCtMaxRows * kCtMaxEmbd, 0);
-    x->a_bias.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 8), 0);
-    x->a_sc.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 128), 0.f);
-    x->gbuf.assign((size_t)kCtMaxSlots * 2 * kCtMaxFf, 0.f);
-    x->q_q.assign((size_t)kCtMaxSlots * kCtMaxFf, 0);
-    x->q_bias.assign((size_t)kCtMaxSlots * (kCtMaxFf / 8), 0);
-    x->q_sc.assign((size_t)kCtMaxSlots * (kCtMaxFf / 128), 0.f);
+    /* Bind scratch buffers to this rank's NUMA node via raw SYS_mbind, and defer zeroing
+     * (first-touch) to ct_worker thread 0 right after pthread_setaffinity_np. */
+    x->a_q.alloc_numa((size_t)kCtMaxRows * kCtMaxEmbd, numa_node);
+    x->a_bias.alloc_numa((size_t)kCtMaxRows * (kCtMaxEmbd / 8), numa_node);
+    x->a_sc.alloc_numa((size_t)kCtMaxRows * (kCtMaxEmbd / 128), numa_node);
+    x->gbuf.alloc_numa((size_t)kCtMaxSlots * 2 * kCtMaxFf, numa_node);
+    x->q_q.alloc_numa((size_t)kCtMaxSlots * kCtMaxFf, numa_node);
+    x->q_bias.alloc_numa((size_t)kCtMaxSlots * (kCtMaxFf / 8), numa_node);
+    x->q_sc.alloc_numa((size_t)kCtMaxSlots * (kCtMaxFf / 128), numa_node);
     const int isa_cur = ct_isa();
     if (x->mx_legacy || (isa_cur != 2 && isa_cur != 4)) {
-        x->mx_a_even.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 2), 0.f);
-        x->mx_a_odd.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 2), 0.f);
-        x->mx_q_even.assign((size_t)kCtMaxSlots * (kCtMaxFf / 2), 0.f);
-        x->mx_q_odd.assign((size_t)kCtMaxSlots * (kCtMaxFf / 2), 0.f);
+        x->mx_a_even.alloc_numa((size_t)kCtMaxRows * (kCtMaxEmbd / 2), numa_node);
+        x->mx_a_odd.alloc_numa((size_t)kCtMaxRows * (kCtMaxEmbd / 2), numa_node);
+        x->mx_q_even.alloc_numa((size_t)kCtMaxSlots * (kCtMaxFf / 2), numa_node);
+        x->mx_q_odd.alloc_numa((size_t)kCtMaxSlots * (kCtMaxFf / 2), numa_node);
     }
     if ((isa_cur == 2 || isa_cur == 4) && !x->mx_legacy) {
-        x->mx_a16_even.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 2), 0);
-        x->mx_a16_odd.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 2), 0);
-        x->mx_a16_sc.assign((size_t)kCtMaxRows * (kCtMaxEmbd / 32), 0.f);
-        x->mx_q16_even.assign((size_t)kCtMaxSlots * (kCtMaxFf / 2), 0);
-        x->mx_q16_odd.assign((size_t)kCtMaxSlots * (kCtMaxFf / 2), 0);
-        x->mx_q16_sc.assign((size_t)kCtMaxSlots * (kCtMaxFf / 32), 0.f);
+        x->mx_a16_even.alloc_numa((size_t)kCtMaxRows * (kCtMaxEmbd / 2), numa_node);
+        x->mx_a16_odd.alloc_numa((size_t)kCtMaxRows * (kCtMaxEmbd / 2), numa_node);
+        x->mx_a16_sc.alloc_numa((size_t)kCtMaxRows * (kCtMaxEmbd / 32), numa_node);
+        x->mx_q16_even.alloc_numa((size_t)kCtMaxSlots * (kCtMaxFf / 2), numa_node);
+        x->mx_q16_odd.alloc_numa((size_t)kCtMaxSlots * (kCtMaxFf / 2), numa_node);
+        x->mx_q16_sc.alloc_numa((size_t)kCtMaxSlots * (kCtMaxFf / 32), numa_node);
     }
+    x->defer_scratch_zero = true;
+    x->scratch_ready.store(false, std::memory_order_relaxed);
     x->last_log_ns = rad_mono_ns();
     x->group_key = registry_;
     x->group_dead = ct_group_dead_acquire(x->group_key);
     CtState* xs = x.get();
     RAD_INFO("rank %d: cpu tail armed (int8 rotated / mxfp4 experts): %d workers once a layer binds, at "
-             "most %d experts a layer%s, %d pool range(s), "
+             "most %d experts a layer%s, %d pool range(s), prefill_max_exp_rows %d, "
              "workers block after %llu ms idle, watchdog %llu ms (%llu kHz wall clock) then the "
              "card recomputes, off after %d timeouts%s",
              rank_, xs->nthr, xs->cap, xs->check ? ", CHECK mode (the card computes them too)" : "",
-             xs->pools.n, (unsigned long long)(xs->idle_ns / 1000000ull),
+             xs->pools.n, xs->prefill_max_exp_rows, (unsigned long long)(xs->idle_ns / 1000000ull),
              xs->limit / xs->wall_khz, xs->wall_khz, xs->max_timeouts,
              xs->stall_layer >= 0 ? fmt(", TEST STALL armed at layer %d after %llu layers",
                                         xs->stall_layer, (unsigned long long)xs->stall_after).c_str()
@@ -2237,9 +2362,10 @@ int ct_post_refusal(const RadCpuTail& d, std::string* why) {
         });
     if (r <= 0 || r > kCtMaxRows)
         return no(2, [&] { return fmt("rows %lld is outside [1, kCtMaxRows %d]", r, kCtMaxRows); });
-    if (r * k > kCtMaxSlots)
+    if (r * k > kCtMaxPostSlots)
         return no(3, [&] {
-            return fmt("rows %lld x top_k %lld = %lld > kCtMaxSlots %d", r, k, r * k, kCtMaxSlots);
+            return fmt("rows %lld x top_k %lld = %lld > kCtMaxPostSlots %d", r, k, r * k,
+                       kCtMaxPostSlots);
         });
     if (ne <= 0 || ne > kCtMaxNe)
         return no(4, [&] { return fmt("n_reg %lld is outside [1, kCtMaxNe %d]", ne, kCtMaxNe); });
@@ -2623,10 +2749,11 @@ int Ctx::ct_post(const RadCpuTail* d) {
                            (void* const*)(x.maps + (size_t)d->layer * kCtMaxNe * 4), x.pools,
                            (const int8_t*)(aq + d->r0 * d->n_embd),
                            (const float*)(as + d->r0 * n_as * 4), (int)d->rows, (int)d->n_embd,
-                           (int)n_as, (int)d->top_k, eff_cap, x.gpu_share, x.gpu_min_host, x.check,
-                           x.box, x.done, x.ctl, d->layer, (int)d->wq[0], (int)d->wq[1],
-                           (int)d->wmax, (int)d->fmt, d->relu2_limit, (int)d->relu2_round,
-                           (int)d->ue8m0, (void*)cur_stream()))
+                           (int)n_as, (int)d->top_k, eff_cap, x.gpu_share, x.gpu_min_host,
+                           x.prefill_max_exp_rows, x.check, x.box, x.done, x.ctl, d->layer,
+                           (int)d->wq[0], (int)d->wq[1], (int)d->wmax, (int)d->fmt,
+                           d->relu2_limit, (int)d->relu2_round, (int)d->ue8m0,
+                           (void*)cur_stream()))
         return RAD_E_DEVICE;
     return 1;
 }

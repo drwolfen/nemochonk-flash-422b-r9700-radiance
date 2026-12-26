@@ -153,7 +153,81 @@ TEST(vision_cache_round_trips_real_deepseek_processor_output) {
     CHECK(!cache.restore(changed, enc));
 }
 
+TEST(vision_cache_round_trips_real_pixtral_processor_output) {
+    mm::VisionConfig config;
+    config.family = mm::Family::Pixtral;
+    config.pixtral_mistral_common = true;
+    config.patch = 14;
+    config.merge = 2;
+    config.temporal = 1;
+    config.pixtral_longest_edge = 1120;
+    config.tok_image = 10;
+    config.image_token = "[IMG]";
+    config.image_break_token = "[IMG_BREAK]";
+    config.image_end_token = "[IMG_END]";
+    config.max_patches = 4096;
+    config.image_min_pixels = config.video_min_pixels = 28 * 28;
+    config.image_max_pixels = config.video_max_pixels = 1120 * 1120;
+    config.min_frames = config.max_frames = 1;
+    config.fps = 1.0;
+    mm::Processor processor;
+    auto encode_text = [](const std::string&) { return std::vector<int32_t>{1}; };
+    auto token_id = [](const std::string& tok) -> int32_t {
+        if (tok == "[IMG]") return 10;
+        if (tok == "[IMG_BREAK]") return 11;
+        if (tok == "[IMG_END]") return 12;
+        return -1;
+    };
+    REQUIRE_EQ(processor.init(config, encode_text, token_id), RAD_OK);
+    mm::Frame frame;
+    frame.w = 112;
+    frame.h = 84;
+    frame.rgb.assign((size_t)frame.w * frame.h * 3, 73);
+    std::string error;
+    std::shared_ptr<mm::Item> original, repeated, changed;
+    REQUIRE_EQ(processor.image_from(frame, &original, &error), RAD_OK);
+    REQUIRE_EQ(processor.image_from(frame, &repeated, &error), RAD_OK);
+    frame.rgb.assign(frame.rgb.size(), 19);
+    REQUIRE_EQ(processor.image_from(frame, &changed, &error), RAD_OK);
+    for (auto* item : {&original, &repeated, &changed}) attach(*item, a);
+    RadEncoderDecl enc{};
+    enc.out = 1;
+    enc.span_rows = 0;
+    enc.patch_dim = 3 * 14 * 14;
+    enc.merge = 4;
+    enc.modalities = RAD_MM_IMAGE;
+    enc.n_embd = 64;
+    enc.max_patches = 4096;
+    Cache cache(32u << 20);
+    original->embd.resize(original->n_rows() * enc.n_embd);
+    for (size_t i = 0; i < original->embd.size(); ++i) original->embd[i] = uint16_t(i + 7);
+    cache.remember(original, enc);
+    REQUIRE(cache.restore(repeated, enc));
+    CHECK(original->embd == repeated->embd);
+    CHECK(repeated->pixels.empty());
+    CHECK(!cache.restore(changed, enc));
+}
+
 #ifdef RAD_HAVE_VISION_DIGEST
+#ifndef RAD_HAVE_OPENSSL_CRYPTO
+TEST(vision_cache_builtin_sha256_matches_nist_vectors) {
+    auto hex = [](const uint8_t d[32]) {
+        static const char kHex[] = "0123456789abcdef";
+        std::string s;
+        s.reserve(64);
+        for (int i = 0; i < 32; ++i) {
+            s.push_back(kHex[d[i] >> 4]);
+            s.push_back(kHex[d[i] & 15]);
+        }
+        return s;
+    };
+    uint8_t d[32]{};
+    sha256_bytes(reinterpret_cast<const uint8_t*>(""), 0, d);
+    REQUIRE_EQ(hex(d), std::string("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+    sha256_bytes(reinterpret_cast<const uint8_t*>("abc"), 3, d);
+    REQUIRE_EQ(hex(d), std::string("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+}
+#endif
 TEST(vision_cache_isolates_connections_and_sessions){
     server::HttpRequest req;
     req.path="/v1/chat/completions"; req.raw_peer=req.peer="127.0.0.1:4567";
