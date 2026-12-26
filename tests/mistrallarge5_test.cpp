@@ -1763,4 +1763,61 @@ TEST(pass5_ml5_chunked_ffn_and_mtp_lane1_window) {
     }
 }
 
+TEST(v230_mistrallarge5_ckpt_snap_ok_and_in_step_gdp_split) {
+    Chonk f;
+    RadArchProbe pb{};
+    REQUIRE_EQ(mistrallarge5::probe(f.meta(), &pb), RAD_OK);
+    CHECK_EQ(pb.ckpt_snap_ok, 1);
+
+    RadBuilder b;
+    native_encs(b);
+    const RadBuildCtx bctx = build_ctx(0, 2);
+    REQUIRE_EQ(mistrallarge5::declare(&b, f.meta(), &bctx), RAD_OK);
+    const auto& m = *mistrallarge5::models[0];
+
+    auto k = kit(b, {}, { 64 });
+    int32_t ck_cu[3] = { 0, 48, 64 };
+    k->b.ckpt_cut = 48;
+    k->b.ckpt_cu = ck_cu;
+    auto v = run_passes(b, mistrallarge5::step, { k.get() }, 0, 2);
+    CHECK_PASSES(b, v);
+    const RadCtx& ctx = *v[0];
+
+    int n_gdp = 0;
+    for (const auto& l : m.layers)
+        if (l.bl.mix == 'M') ++n_gdp;
+    REQUIRE(n_gdp > 0);
+    /* Both kv_gdp_state and kv_gdp_conv must be snapped once per GDP layer inside the step. */
+    CHECK_EQ((int)ctx.snaps.size(), 2 * n_gdp);
+    int n_state_snaps = 0, n_conv_snaps = 0;
+    for (const auto& sn : ctx.snaps) {
+        if (sn.group == (int)m.gdp_state) ++n_state_snaps;
+        else if (sn.group == (int)m.gdp_conv) ++n_conv_snaps;
+        /* Each snap pair must sit between p=0 (ple_conv+gdp_chunk n=48) and p=1 (n=16). */
+        REQUIRE(sn.at >= 2 && sn.at + 2 <= ctx.issues.size());
+    }
+    CHECK_EQ(n_state_snaps, n_gdp);
+    CHECK_EQ(n_conv_snaps, n_gdp);
+
+    /* Confirm every GDP layer emitted two ple_conv (48, 16) and two gdp_chunk (48, 16). */
+    const auto issued = issued_ops(b, ctx);
+    CHECK_EQ(count_issued(issued, "ple_conv"), 2 * n_gdp);
+    CHECK_EQ(count_issued(issued, "gdp_chunk"), 2 * n_gdp);
+    int conv48 = 0, conv16 = 0, chunk48 = 0, chunk16 = 0;
+    for (const auto& is : ctx.issues) {
+        const std::string& op = b.ops[(size_t)(is.op - 1)].op;
+        if (op == "ple_conv") {
+            if (is.n == 48) ++conv48;
+            else if (is.n == 16) ++conv16;
+        } else if (op == "gdp_chunk") {
+            if (is.n == 48) ++chunk48;
+            else if (is.n == 16) ++chunk16;
+        }
+    }
+    CHECK_EQ(conv48, n_gdp);
+    CHECK_EQ(conv16, n_gdp);
+    CHECK_EQ(chunk48, n_gdp);
+    CHECK_EQ(chunk16, n_gdp);
+}
+
 RAD_TEST_MAIN()

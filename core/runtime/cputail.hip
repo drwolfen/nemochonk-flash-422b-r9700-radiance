@@ -154,7 +154,7 @@ __global__ __launch_bounds__(kPostThreads) void ct_post_k(
     __syncthreads();
     if (nj > 0 && !check) {
         /* Compact VRAM/GPU-retained slots leftwards in-place using chunked LDS passes of
-         * kCtMaxSlots so live up to kCtMaxPostSlots (20480) compacts with bounded LDS while
+         * kCtMaxSlots so live up to kCtMaxPostSlots (40960) compacts with bounded LDS while
          * preserving inv[]. */
         if (tid == 0) s_wbase = 0;
         __syncthreads();

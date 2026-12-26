@@ -52,9 +52,9 @@ constexpr int kCtFmtI8     = 0;
 constexpr int kCtFmtW4nl64 = 1;
 constexpr int kCtFmtMxfp4  = 2;
 
-constexpr int kCtMaxRows      = 2048;   /* tokens a pass (supports T <= 2048 heterogeneous prefill) */
-constexpr int kCtMaxSlots     = 2560;   /* max offloaded tail rows (compact x.plane/gbuf cap) */
-constexpr int kCtMaxPostSlots = 20480;  /* max pass routing slots accepted by ct_post_k (2048 * 10) */
+constexpr int kCtMaxRows      = 4096;   /* tokens a pass (supports T <= 4096 heterogeneous prefill) */
+constexpr int kCtMaxSlots     = 4096;   /* max offloaded tail rows (compact x.plane/gbuf cap) */
+constexpr int kCtMaxPostSlots = 40960;  /* max pass routing slots accepted by ct_post_k (4096 * 10) */
 constexpr int kCtMaxNe     = 512;    /* experts a rank's layer */
 constexpr int kCtMaxJobs   = 512;
 constexpr int kCtMaxEmbd   = 5632;
