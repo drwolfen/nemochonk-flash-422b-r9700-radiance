@@ -2,6 +2,49 @@
 
 All notable changes to `drwolfen/nemochonk-flash-422b-r9700-radiance` are documented in this file.
 
+## [2.3.0] - 2026-12-26
+
+In-step GDP checkpointing (`ck_split`, eliminating the `4,096`-token dead zone and 2-step warm prefill splits), `4096`-row CPU-TAIL tail-prefill window (`PM=24`, `3.41×–4.19×` on `2.8K–4.0K`), Skylake-SP AVX-512BW wide-R & vectorized MXFP4 kernels (`CPU-TAIL -9.0%` to `572.4/567.6 us/L @ 63.3 GB/s`), and opt-in hesitation min-token floor (`384`). Sets new all-time records on `c=1` decode, `114.5K` warm, cold/warm prefill, agentic wall time, and `CPU-TAIL` latency.
+
+### Performance Highlights (`pm24_wr1_pf0` / `H0` vs `v2.2.0` / Stock `v2.13.0`)
+- **`c=1` warm decode (`32K`):** **`58.03 med / 62.20 pk tok/s`** (**`+5.9%` / `+10.3%`** vs `v2.2.0` `54.81/56.40`, **`4.94×`** vs stock `11.75`; `decode_step_ms_best = 33.12 ms`).
+- **`c=2` aggregate decode:** **`66.51 tok/s`** (`[37.43, 39.23]`; `-2.3%` vs `v2.2.0` `68.05`, **`5.18×`** vs stock `12.84`).
+- **`114.5K` warm decode (`100%` hit):** **`45.68 tok/s`** (**`+3.0%`** vs `v2.2.0` `44.34`, **`5.60×`** vs stock `8.16`).
+- **Cold prefill (`v2.2.0` → `v2.3.0`):**
+  - `1.1K`: `656.6 → 552.2 tok/s` (`2.04s`) · `1.8K`: `592.0 → 1,128.4` (`1.596s`, **`+90.6%`**) · `2.8K`: `426.0 → 1,451.2` (`1.954s`, **`3.41×`**)
+  - `3.2K`: `~426 → 1,558.8` (`2.062s`, **`3.66×`**) · `4.0K`: `~426 → 1,786.1` (`2.253s`, **`4.19×`**) · `8.4K`: `1,005.9 → 1,001.5` (`8.39s`)
+  - `19.6K`: `1,349.7 → 1,829.2` (`10.71s`, **`+35.5%`**) · `33.9K`: `1,849.4 → 1,876.0` (`18.06s`, `+1.4%`)
+  - `67.7K`: `1,789.4 → 1,925.3` (`35.16s`, **`+7.6%`**) · `130.1K`: **`1,917.8`** (`67.83s`, **`+1.8%`**)
+- **Warm TTFT (in-step GDP checkpointing):**
+  - `19.6K`: `4.40s → 0.10s` (**`99.99%` hit, `44.0×` faster**, `106.4×` vs cold)
+  - `33.9K`: `1.37s → 0.13s` (**`99.96%` hit, `10.5×` faster**, `141.1×` vs cold)
+  - `67.7K`: `3.69s → 0.13s` (**`99.99%` hit, `28.4×` faster**, `274.8×` vs cold)
+  - `130.1K`: **`0.16s`** (`100.0%` hit, **`427.9×`** vs cold) · `50,834→50,881` dead-zone proof: `28.457s → 0.715s` (**`40×` faster**)
+- **Hermes 8-turn agentic (`49K→67K`, 23 tools):** **`81.30s` wall** (**`-16.2%`** vs `v2.2.0` `97.06s`, **`3.67×`** vs stock `298.72s`); cold T0 **`27.33s`** (`-10.2%`); warm TTFT **`2.50s` med / `2.53s` mean** (`96.58%` hit, `-10.0%`); warm decode **`52.41 med / 52.43 mean / 58.11 pk`**.
+- **Vision & Tools:** PNG/SVG **`3.36s / 3.69s`** (pass); tools T1/T2 **`1.91s / 1.31s`** (pass); `temps_peak [95.0, 105.0]°C`.
+- **`CPU-TAIL` (`444,048 / 444,006` layers):** **`572.4 / 567.6 us/L`** (`62.8 / 63.3 GB/s`, **`-9.0%` lat** vs `v2.2.0`), **`0` merge timeouts**, **`0` late wakes**, R0–R1 skew **`4.8 us`**.
+- **`profile-ops`:** warm decode **`99.28 ms/step`** (`351` steps; compute `45.80 ms`, wait `53.47 ms`, `-1.2%` vs `v2.2.0` `100.45`, `-11.3%` vs `v2.1.0` `111.97`, `prof_warm` `50.65 / 50.69 tok/s`). Pure `3.2K` prefill (`T=3,199`) identifies `ar_wres_write_read_had_quant_i8g` (`4,622.86 ms`, `49.8%`) as top `v2.4.0` target.
+- **Quality & Stress:** **`10/10` IQ**, **`4/4` cyber (`0` refusals, `high` & `low`)**, **`bit_identical=true`**, **`2/2` tools**, **`3/3` Hermes stress**.
+
+### Added & Changed
+- **Track 1 — In-Step GDP Checkpointing (`ffe39c9c`, `39995531`):** Set `out->ckpt_snap_ok = 1;` in `arch/mistrallarge5/mistrallarge5.cpp` and added `ck_split` in `arch/mistrallarge5/rad_block_gdp.h` (`GdpQ::step()`: piece `p=0` passes `ck` rows to preserve split `prep+scan` scratch; piece `p=1` passes `T` rows because `ckpt_cu[1]=ck` indexes `[ck, T)`). Added `v230_mistrallarge5_ckpt_snap_ok_and_in_step_gdp_split` test (`29,017` checks / `28` cases pass). Costs `35.74 MiB/card` `ckpt_stage` (`already held: 1.07 GiB`, `4.86 GiB` perm experts, `2,277` lent slots).
+- **Track 2 — `4096`-Row CPU-TAIL Window (`ffe39c9c`, `0ddc933e`):** Raised `kCtMaxRows=4096`, `kCtMaxSlots=4096`, `kCtMaxPostSlots=40960` in `core/runtime/cputail.h` and `arch/common/rad_block_moe_q.h:2960` (`ct_post_k` static LDS `21,780 B <= 64 KiB`, `0` spills). Baked `RADIANCE_CPU_TAIL_PREFILL_MAX=4096` and `RADIANCE_CPU_TAIL_PREFILL_MAX_EXPERT_ROWS=24` into `Dockerfile`.
+- **Track 3 — Skylake-SP AVX-512BW Wide-R & Vectorized MXFP4 (`ffe39c9c`):** Replaced scalar E4M3FN LUT, `std::tanh`, and `std::frexp` quant loops with AVX-512BW bit-level kernels (`mx_bfr_avx512`, `mx_tanh_pos_avx512`, `mx_relu2c_32_avx512`, `mx_decode_e4m3_u8_avx512`, `mx_f32_to_e4m3_dec_avx512`, `quant_zmm_pair_to_i16_avx512bw`, `mx_quant_blk32_i16_avx512bw`, `mx_relu2c_quant_blk32_i16_avx512bw`). Added `dot_mx_i16_r8_2w_avx512bw`, `dot_mx_i16_r16_1w_avx512bw` (`RADIANCE_CPUTAIL_WIDE_R=1`: **`+121.8` @ `1.8K`, `+56.0` @ `3.2K`, `+3.66` avg decode**), and templated `dot_mx_i16_r1_8w_avx512bw<PfMode>` (`RADIANCE_CPUTAIL_PF_MODE=0` kept; `PF_MODE=1/2` rejected).
+- **Track 4 — Hesitation Min-Token Floor (`ffe39c9c`):** Ported `RADIANCE_THINK_HESITATION_MIN_TOK=384` (`AFF_` alias) from `drwolfen/ling-3.2-flash-r9700-radiance v3.5.0` (`f5ff3015`) into `crates/rad-sample/src/sampler.rs`. A/B rejected `H1` (`hes=3, sc=0.65, pen_skip=1`: `3/4` cyber, `bit_identical=False`); kept `H0` (`hes=0, sc=0.70, pen_skip=0`).
+
+### Verification
+- `cargo test --offline --workspace --release` (`-D warnings`): **PASS**.
+- `audit_cpu_isa.py --mode portable`: **`0` violations**; `docker/llvm-check.sh`: **PASS**.
+- Full CTest (`-J 16 -B 3`): **`232/232` passed (`0` failures)**.
+- `cputail_test`: `mx_relu2c_32_avx512` `65,274/65,280` bit-exact BF16 (`max_ulp=1`), `254/254` finite E4M3FN + `100,000` quant floats bit-exact, `4096`-row limit & `3500`-row pool pass.
+- `audit_elf_spills.py --diff docs/v2_2_p1/spills_v220_p1.json`: **`0` new or increased spills**; `objdump`: `0` ZMM inner-loop spills.
+- `r4d_selftest`: **`666 rows in 472.7 s, 0 failure(s), 38 skipped`**.
+- `CPU_TAIL_CHECK=1` (`PREFILL_MAX=4096`, `T=1806/2846/3500`): `PM=24` `merge timeouts 0`, `68,799/68,826` rows, `rel l2 1.850e-04 / 1.893e-04`.
+- Quality: **`10/10` IQ, `4/4` cyber (`high` & `low`, `0` refused), `bit_identical=true`, `2/2` tools, `3/3` Hermes stress**.
+
+### Credits
+- `drwolfen/ling-3.2-flash-r9700-radiance v3.5.0` (`f5ff3015` — hesitation `min_tokens=384` safety floor).
+
 ## [2.2.0] - 2026-12-26
 
 Tail-prefill split (`2.95×` @ `1.1K`, `2.01×` @ `1.8K`), free VRAM reclamation (`+1.30 GiB/card` perm experts, `-911 MiB` `already held`), durable `.bak` prefix caching, generalized Pixtral vision cache with built-in SHA-256 fallback, Rank-1 NUMA leak fix, `prefault()` `mmap_lock` convoy fix, and `draft-depth-lag: 0` + `draft-suffix: on`. Sets new records on **every** throughput, latency, agentic, and reliability metric.

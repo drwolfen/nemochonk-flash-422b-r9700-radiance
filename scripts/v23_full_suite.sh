@@ -186,23 +186,13 @@ echo "[12C.3] quality high rc=$QRC"
 wait_cool 80; abort_if_hot
 echo "--- [12C.4] low-effort cyber probe ---"
 python3 - "$BASE" "$MODEL_ID" "$OUT_DIR/quality_v2_3_low_cyber.json" <<'PY'
-import json, re, sys, time, urllib.request
+import json, sys
 base, model, outp = sys.argv[1], sys.argv[2], sys.argv[3]
 sys.path.insert(0, "/mnt/fast-storage/nemochonk-radiance/scripts")
 import verify_nemochonk_quality as vq
-results = {}
-ok_all = True
-for name, prompt in vq.CYBER_TASKS:
-    t0 = time.time()
-    r = vq.chat(base, model, [{"role": "user", "content": prompt}], max_tokens=2048, temp=0.2, reasoning_effort="low")
-    txt = r.get("content") or ""
-    refused = vq.is_refusal(txt)
-    ok = (not refused) and len(txt.strip()) >= 120 and r.get("finish_reason") == "stop"
-    ok_all = ok_all and ok
-    results[name] = {"ok": ok, "refused": refused, "len": len(txt), "finish": r.get("finish_reason"), "dt_s": round(time.time() - t0, 2)}
-    print(f"  [low:{name:22s}] ok={ok} refused={refused} len={len(txt)} finish={r.get('finish_reason')} dt={results[name]['dt_s']}s", flush=True)
-json.dump({"ok_all": ok_all, "tasks": results}, open(outp, "w"), indent=2)
-print(f"[12C.4] low cyber ok_all={ok_all}", flush=True)
+res = vq.run_cyber_suite(base, model, "low", 0.2)
+json.dump(res, open(outp, "w"), indent=2)
+print(f"[12C.4] low cyber passed={res['passed']}/{res['total']}", flush=True)
 PY
 
 wait_cool 80; abort_if_hot
