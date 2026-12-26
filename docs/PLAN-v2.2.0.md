@@ -1,8 +1,8 @@
 # NemoChonk-Flash-422B `v2.2.0` Implementation Plan (Derived from Ling32 `v3.5.0` Audit + Live `v2.1.0` Monitoring)
 
-> **Status:** **PLAN ONLY — DO NOT IMPLEMENT** until the running Ling32 `v3.5.0` session (`feat/v3.5.0-pass10-opt`, currently at `c118766b`) completes GPU Window 1 & Window 2 testing and its measured outcomes are folded back into this plan.
-> **Baseline:** `nemochonk-flash-422b-r9700-radiance` `v2.1.0` (`a330ebf9` / `main @ 50027748`), live on `:8000` (`hermes-gateway.service` on `:9120`).
-> **Constraint:** No engine code edits and no service restarts while Ling32 `v3.5.0` runs.
+> **Status:** **SHIPPED (`v2.2.0`)** — Implemented, verified, benchmarked, and released on `feat/v2.2.0-pass1` (merged to `main` as `v2.2.0`). See [`docs/benchmarks-v2.2.0.md`](benchmarks-v2.2.0.md) and [`docs/retrospective-v2.2.0.md`](retrospective-v2.2.0.md) for measured outcomes and Pass 1 → Pass 2 lessons.
+> **Baseline:** `nemochonk-flash-422b-r9700-radiance` `v2.1.0` (`a330ebf9` / `main @ 50027748`).
+> **Shipped Outcome Highlights:** `c=1` `54.81 / 56.40 tok/s` (`+12.9%` / `4.66×` vs stock), `c=2` `68.05 tok/s` (`+11.2%` / `5.30×`), `114.5K` warm `44.34 tok/s` (`+12.4%` / `5.43×`), cold prefill `1.1K` `656.6 tok/s` (`2.95×`) / `33.9K` `1,849.4` (`+14.7%`) / `130.1K` `1,883.5` (`0.16s` warm `433.9×`), 8-turn agentic wall `97.06s` (`-21.4%` / `3.08×` vs stock, warm TTFT `2.78s` `2.03×` vs `v2.1.0`), durable `.bak` prefix cache (`13.66s → 3.71s`, `.bak` `3.73s`, `51s` startup), live Pixtral vision cache (`4.17s → 1.67s` `2.50×`, `0` swscaler warnings), permanent experts `3.69 → 4.98 GiB/card` (`decode_pool 21.73 GiB`), `CPU-TAIL` `628.9 / 638.2 us/L` (`0` timeouts across `366K` layers). Next `v2.3.0` target: raise `kCtMaxRows 2048 → 4096` to double `2K–4K` prefill (`p2k5=2,846t`).
 
 ---
 

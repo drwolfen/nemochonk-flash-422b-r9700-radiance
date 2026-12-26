@@ -2,6 +2,46 @@
 
 All notable changes to `drwolfen/nemochonk-flash-422b-r9700-radiance` are documented in this file.
 
+## [2.2.0] - 2026-12-26
+
+Tail-prefill split (`2.95×` @ `1.1K`, `2.01×` @ `1.8K`), free VRAM reclamation (`+1.30 GiB/card` perm experts, `-911 MiB` `already held`), durable `.bak` prefix caching, generalized Pixtral vision cache with built-in SHA-256 fallback, Rank-1 NUMA leak fix, `prefault()` `mmap_lock` convoy fix, and `draft-depth-lag: 0` + `draft-suffix: on`. Sets new records on **every** throughput, latency, agentic, and reliability metric.
+
+### Performance Highlights (`p2_lag0_suf` vs `v2.1.0` / Stock `v2.13.0`)
+- **`c=1` warm decode (`32K`):** **`54.81 med / 56.40 pk tok/s`** (**`+12.9%` / `+15.0%`** vs `v2.1.0` `48.56/49.04`, **`4.66×`** vs stock `11.75`; `11B-warm` `57.36 / 57.58`, `decode_step_ms_best = 33.36 ms`).
+- **`c=2` aggregate decode:** **`68.05 tok/s`** (`[40.32, 38.82]`; **`+11.2%`** vs `v2.1.0` `61.19`, **`5.30×`** vs stock `12.84`).
+- **`114.5K` warm decode (`100%` hit):** **`44.34 tok/s`** (`prime 61.71s`; **`+12.4%`** vs `v2.1.0` `39.44`, **`5.43×`** vs stock `8.16`).
+- **Cold prefill:**
+  - `1.1K`: `223.1 → 656.6 tok/s` (`5.04s → 1.71s`, **`2.95×`**) · `1.8K` C++ A/B: `309.9 → 622.2` (`5.82s → 2.90s`, **`2.01×`**)
+  - `8.4K`: `991.1 → 1,005.9` (`8.36s`) · `19.6K`: `1,333.9 → 1,349.7` (`14.51s`)
+  - `33.9K`: `1,613.0 → 1,849.4` (**`+14.7%`**, `18.32s`) · `67.7K`: `1,782.2 → 1,789.4` (`37.82s`) · `130.1K`: **`1,883.5`** (`69.07s`, warm **`0.16s` / `433.9×`**)
+- **Hermes 8-turn agentic (`49K→67K`, 23 tools):** **`97.06s` wall** (**`-21.4%`** vs `v2.1.0` `123.52s`, **`3.08×`** vs stock `298.72s`); cold T0 `30.44s`; warm TTFT med **`2.78s`** (**`2.03×`** vs `5.63s`, `95.2%` hit); warm decode **`50.34 med / 51.33 mean / 57.75 pk`**.
+- **Vision & Tools:** PNG/SVG **`3.03s / 3.71s`** (`-23.3% / -27.4%`); JPEG multi-turn Pixtral cache **`4.17s → 1.67s` (`2.50×`)**; tools T1/T2 **`1.77s / 1.26s`** (`-25.9% / -47.1%`).
+- **`CPU-TAIL` (`366,287` layers):** **`628.9 / 638.2 us/L`** (`57.6 / 56.8 GB/s`), `0` timeouts — Rank 0 now beats Rank 1 by `9.3 us/L` (was `+18.2 us/L` lag).
+- **`profile-ops` (`blk.0` denominator):** **`100.45 ms/step`** (`-10.3%` vs `v2.1.0` `111.97 ms/step`), `ar_gather` **`1.09 ms/step`** (`-41.6%`), `prof_warm` `47.70 / 50.03 tok/s`.
+- **Quality & Durability:** **`10/10` IQ**, **`4/4` cyber (`0` refusals)**, **`bit_identical=true`**, **`3/3` Hermes stress**, `2/2` tools, `temps_peak [93, 103]°C`, 3-cycle `.bak` prefix cache proof (`13.66s → 3.71s`, `.bak` `3.73s`, `51s` startup).
+
+### Added & Changed (`P0–P7`)
+- **P0 — Prefix Cache Durability (`core/mem/prefix_file.cpp`, `tests/mem_test.cpp`, `radiance.yaml`, systemd):** Removed unconditional unlink-on-load, added atomic `.bak` rotation, empty-save guard (`0`-entry snapshot never clobbers non-empty file), and `.bak` fallback on corrupt primary load. Raised `prefix-cache-mib: 32768`, `checkpoint-policy: keep-all`, `checkpoint-slots: 128`, and systemd `docker stop -t 120` / `TimeoutStopSec=150`. *(Ling32 `v3.5.0` lesson `d139a59d`.)*
+- **P1 — Free VRAM Reclamation (`arch/mistrallarge5/mistrallarge5.cpp`, `kernelcommon/rad_ar_entry.h`, `libr4d/r4d_rows.cpp`):** Dropped `RAD_BUF_PERSIST` on step-local `m.final_hidden` (`fixed 396.64 → 44.64 MiB`, `-352 MiB/card`) and switched `cArRmsNorm` to windowed `r4d_rad_ar_ln_win_init` (`already held 1.89 GiB → 1,023.91 MiB`, **`-911 MiB/card`**). Permanent experts **`3.69 → 4.98 GiB/card`**, `decode_pool` **`20.51 → 21.73 GiB/card`**, arena lends `12.40 GiB` (`2,276` slots).
+- **P2 — Heterogeneous `257..2048` Tail-Prefill Split (`core/runtime/cputail.{h,hip,cpp,_state.h}`, `arch/common/rad_block_moe_q.h`):** Raised `kCtMaxRows 256 → 2048`, `kCtMaxPostSlots 2560 → 20480`, and hardcoded `rad_block_moe_q.h:2960` slot cap `2560 → 20480` (unblocking Pass 2 `2.95×` / `2.01×` gains), with `prefill_max_exp_rows=16`.
+- **P3 — Rank-1 NUMA Fix, MXFP4 Phase C Pack & `mmap_lock` Convoy Fix (`core/device/aql.cpp`, `core/runtime/cputail.cpp`):** Added `t_pinned_numa_override` (`alloc_numa`/`mbind`) for Rank-1 mailboxes/scratch, L1-resident `pack[kNrTile][kDnChunk]` contiguous writes in MXFP4 Phase C, and ported Ling32 `c118766b` `prefault()` thread cap + launch barrier + `64 MiB` `MADV_POPULATE_WRITE` chunking (`51s` startup).
+- **P4 — `r4d_gemm_8a8_prefill.h` Spill Fix & Env-Tunable `ThinkFreezeParams` (`libr4d/r4d_gemm_8a8_prefill.h`, `crates/rad-sample/src/sampler.rs`, `core/sample/sampler.cpp`):** Ported Ling32 `afb600c2` guarded `readfirstlane` + refined `kBiasAcc`; exposed env-tunable `ThinkFreezeParams`, `PEN_SKIP_THINK` (`env_bool_pair`), and 4-gram hesitation detector.
+- **P5 — Speculative Decoding (`draft-depth-lag: 0` + `draft-suffix: "on"`):** Unlocked previously unreachable `depth=1` (`44.5%` share @ `37.1 ms / 0.542 acc`) and active suffix drafting (`decode_step_ms_best = 33.36 ms`). Rejected `K=4`, `draft-hybrid: off`, `THREADS=22`, `lag=0 stop=0.75`.
+- **P6 — Generalized Pixtral Vision Cache, Built-in SHA-256 & `swscaler` Fix (`core/mm/{media,processor}.cpp`, `core/{vision_cache,vision_tag,CMakeLists.txt}`, `core/server/request_scope.h`):** Mapped `YUVJ*→YUV*` (`0` stderr spam), added LRU `DecodeCache` (`clone_item_data()`, `cfg_hash`), generalized `vision_cache.h` eligibility for Pixtral, enabled `RAD_HAVE_VISION_DIGEST=1` unconditionally with self-contained FIPS 180-4 SHA-256 fallback (tested against NIST vectors `""` and `"abc"`).
+- **P7 — `min_p` Formatting & Hermes Sync (`core/gen_config.cpp`, `tests/gen_config_test.cpp`):** Fixed `min_p %.2f → %.3f` (`0.005` verbatim). Synced live Hermes `config.yaml` (`compression.threshold 0.72 → 0.85`, `delegation`/`heavy` `reasoning_effort: low`, `v2.2.0` stats).
+- **Baked `Dockerfile` Defaults:** Updated `RADIANCE_CPU_TAIL_PREFILL_MAX=2048` and added `RADIANCE_CPU_TAIL_PREFILL_MAX_EXPERT_ROWS=16`.
+
+### Verification
+- `cargo test --offline --workspace --release` (`-D warnings`): **PASS**.
+- `audit_cpu_isa.py --mode portable`: **`0` violations**; `docker/llvm-check.sh`: **PASS**.
+- `audit_elf_spills.py`: **`DIFF OK: 0 new or increased spills`** across `libr4d.so`/`libgeneric.so`/`spechub.so`/`glm.so`; `ct_merge_k` cold-fallback `sgpr_spill 7→8` waived (`priv=0, vgpr_spill=0`).
+- `r4d_selftest`: **`666 rows in 430.7 s, 0 failure(s), 38 skipped`**.
+- `CPU_TAIL_CHECK=1`: `decode_share1` `2.002e-04 / 1.945e-04`, `T=1827 PM=8` `2.111e-04 / 1.795e-04`, `T=1797 PM=16` `2.101e-04 / 2.471e-04`, `0` timeouts.
+- Quality: `docs/v2_2_p2/quality_v2_2_r2.json` **`10/10` IQ, `4/4` cyber (`0` refused), `bit_identical=true`, `2/2` tools**; `3/3` Hermes stress.
+
+### Ling32 `v3.5.0` Audit Credits
+- Lessons/patches credited from `drwolfen/ling-3.2-flash-r9700-radiance` `feat/v3.5.0-pass10-opt`: `7c172df0`, `83b0ef93`, `d139a59d` (pcache + `mem_test` + GBNF parity caution), `afb600c2` (`r4d_gemm_8a8_prefill.h` spill fix), and `c118766b` (`prefault()` `mmap_lock` convoy fix).
+
 ## [2.1.0] - 2026-12-25
 
 Two-pass decode-recovery, Skylake-SP AVX-512BW MXFP4 `CPU-TAIL`, hybrid CPU+GPU host-expert split, and Hermes decisiveness release. Recovers and surpasses `v1.1.0` decode throughput at full `32K` spanned prefill while setting new records across **every** throughput and quality metric.
