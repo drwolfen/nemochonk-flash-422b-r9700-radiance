@@ -23616,14 +23616,14 @@ static void mx_experts_relu2_fp8_check(const Plugin& pl, int M, int N, int K, in
     const std::string hdr =
         fmt("MXFP4 relu2_fp8 M=%d N=%d K=%d T=%d experts=%d top=%d limit=%g round=%d holes=%d",
             M, N, K, M * top, NE, top, limit, round, (int)holes);
-    const auto* row = find(pl, "moe_gemm_q_relu2_fp8");
+    const auto* row = find(pl, "moe_mxfp4_relu2_fp8");
     const RadKernelInfo* o_mm = find_libref_row("moe_gemm_q");
     const RadKernelInfo* o_act = find_libref_row("relu2_clamped_quant_fp8");
     if (!row || !g_plugin || !o_mm || !o_act) {
         ok(hdr.c_str(), false, "row or libref oracle absent");
         return;
     }
-    const int T0 = M * top, AR = T0, ng_out = N / 32;
+    const int T0 = M * top, AR = M, ng_out = N / 32;
     const int ap = K + 16, asp = K / a_group + 3;
     std::vector<uint8_t> av((size_t)AR * ap, 0x7f);
     std::vector<float> asc((size_t)AR * asp, 0.0f);
@@ -23677,7 +23677,7 @@ static void mx_experts_relu2_fp8_check(const Plugin& pl, int M, int N, int K, in
     for (int i : { 2, 3, 6, 7 }) ht_mm[(size_t)i].stride[0] = 0;
     std::vector<RadParam> ps_mm = { PI("M", M), PI("N", N), PI("K", K), PI("N_odd", N),
         PI("K_odd", K), PI("n_expert", NE), PI("top_k", top), PI("parts", 1),
-        PI("group", 128), PI("a_group", a_group), PS("a_order", "sorted"),
+        PI("group", 128), PI("a_group", a_group), PS("a_order", "token"),
         PS("dtype", "mxfp4a8") };
     RadArgs a_mm{};
     a_mm.t = ht_mm.data(); a_mm.n_t = 9; a_mm.p = ps_mm.data(); a_mm.n_p = (int)ps_mm.size();
@@ -23727,7 +23727,7 @@ static void mx_experts_relu2_fp8_check(const Plugin& pl, int M, int N, int K, in
         PI("K_odd", K), PI("n_expert", NE), PI("top_k", top), PI("parts", 1),
         PI("group", 128), PI("a_group", a_group), PI("out_group", 32),
         PF("limit", limit), PI("round", round), PI("ue8m0", 1),
-        PS("a_order", "sorted"), PS("dtype", "mxfp4a8") };
+        PS("a_order", "token"), PS("dtype", "mxfp4a8") };
     run_case(row, dt, ps);
     const auto got_q = dget<uint8_t>(dt[8].data, init_q.size());
     const auto got_s = dget<float>(dt[9].data, init_s.size());
@@ -36887,7 +36887,7 @@ static float ar_nc_mean_sq(const std::vector<float>& x, int64_t grp, int waves, 
         for (int64_t c0 = w * grp; c0 < n; c0 += waves * grp)
             for (int64_t sb = 0; sb < grp; sb += 128) {
                 float t[32] = {};
-                if (waves == 32) {
+                if (waves >= 32) {
                     for (int64_t c = 0; c < 128; ++c) {
                         const float v = x[(size_t)(c0 + sb + c)];
                         t[c / 4] += v * v;
@@ -37147,7 +37147,8 @@ static void ar_nc_coded_case(const Plugin& pl, const std::vector<int>& devs, con
                         for (int64_t j = 0; j < ns; ++j) a = a + f[j] * h_bf16(s1[(m * ns + j) * n + i]);
                         x[(size_t)i] = h_bf16(h_to_bf16(a));
                     }
-                    const bool alike = ar_nc_mean_sq(x, grp, 32, 1e-5f) == ar_nc_mean_sq(x, grp, 8, 1e-5f);
+                    const int ar_waves = (grp == 128 && nkb <= 64) ? (int)nkb : 32;
+                    const bool alike = ar_nc_mean_sq(x, grp, ar_waves, 1e-5f) == ar_nc_mean_sq(x, grp, 8, 1e-5f);
                     loose += !alike;
                     int64_t b = 0, fr = 0, nr = 0;
                     for (int64_t i = m * n; i < (m + 1) * n; ++i) {
@@ -43974,7 +43975,7 @@ static void device_phase(const Plugin& pl) {
         mx_experts_check(pl, 4, 1, true, "sorted", 8, false, 512, 10, true, 32);
         mx_experts_check(pl, 64, 1, false, "sorted", 8, false, 512, 10, false, 32);
     }
-    if (sel("moe_gemm_q_relu2_fp8") || sel("moe_gemm_mxfp4a8")) {
+    if (sel("moe_mxfp4_relu2_fp8") || sel("moe_gemm_mxfp4a8")) {
         /* Flash-422B gate_up (N=3584, K=1536): exercises moe_mxfp4_run_k512_relu2_fp8_kernel<3>
          * across M=1 (T=10), M=4 verify (T=40), and M=8 suffix verify (T=80). */
         mx_experts_relu2_fp8_check(pl, 1, 3584, 1536, 256, 10, 16.0, 1, 32, false);

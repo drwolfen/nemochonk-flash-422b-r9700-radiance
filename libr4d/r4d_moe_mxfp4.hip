@@ -3159,11 +3159,13 @@ __device__ __forceinline__ void mx_run_rows_k512_relu2_fp8(
     static_assert(NR == 1 || NR == 2, "mx_run_rows_k512_relu2_fp8 supports NR=1 or 2");
     const int lane = threadIdx.x & 31;
     int slot[NR];
+    int arow[NR];
     bool live[NR];
 #pragma unroll
     for (int r = 0; r < NR; ++r) {
         slot[r] = mx_run_load(&sorted[r0 + r]);
         live[r] = slot[r] >= 0;
+        arow[r] = m.sorted_a ? (r0 + r) : (live[r] ? slot[r] / m.topk : 0);
     }
     uint32_t ar[NR][KC][4];
     float sa[NR][KC];
@@ -3172,13 +3174,13 @@ __device__ __forceinline__ void mx_run_rows_k512_relu2_fp8(
 #pragma unroll
         for (int kc = 0; kc < KC; ++kc) {
             const r4d_u32x4 raw =
-                mx_ldg16(a + (long)(r0 + r) * m.ar + (uint32_t)(kc * 512 + lane * 16));
+                mx_ldg16(a + (long)arow[r] * m.ar + (uint32_t)(kc * 512 + lane * 16));
             ar[r][kc][0] = live[r] ? __builtin_amdgcn_perm(raw[1], raw[0], 0x06040200u) : 0u;
             ar[r][kc][1] = live[r] ? __builtin_amdgcn_perm(raw[1], raw[0], 0x07050301u) : 0u;
             ar[r][kc][2] = live[r] ? __builtin_amdgcn_perm(raw[3], raw[2], 0x06040200u) : 0u;
             ar[r][kc][3] = live[r] ? __builtin_amdgcn_perm(raw[3], raw[2], 0x07050301u) : 0u;
             sa[r][kc] = live[r] ? *(const __attribute__((address_space(1))) float*)(
-                                      as + (long)(r0 + r) * m.asr + (uint32_t)(kc * 16 + (lane >> 1)))
+                                      as + (long)arow[r] * m.asr + (uint32_t)(kc * 16 + (lane >> 1)))
                                 : 0.0f;
         }
     }
@@ -3823,7 +3825,7 @@ int body_relu2_fp8(const RadArgs* a, RadStream stream) {
             }
             return (int64_t)80;
         }();
-        if (run_gu_k1536 && kk[0] == 1536 && m.N % 32 == 0 && m.sorted_a && m.parts == 1 &&
+        if (run_gu_k1536 && kk[0] == 1536 && m.N % 32 == 0 && m.parts == 1 &&
             m.ag32 && m.ue8m0 == 1 && m.T <= run_gu_k1536_max_t && m.T <= m.experts &&
             m.T <= INT16_MAX && m.ar % 16 == 0 &&
             (reinterpret_cast<uintptr_t>(aq->data) & 15) == 0 &&

@@ -896,15 +896,17 @@ __device__ __forceinline__ void arwi_emit_port(
     }
 }
 
-template <int PORTS, int SUB, uint32_t THR, bool REG_CACHE, bool PRELOAD_S>
+template <int PORTS, int SUB, uint32_t THR, bool REG_CACHE, bool PRELOAD_S,
+          uint32_t RED_COLS = THR / kWave>
 __device__ __forceinline__ void arwi_row(
-    const float s_cf[4][R4D_ARWRES_MAX], float s_red[2][THR / kWave],
+    const float s_cf[4][R4D_ARWRES_MAX], float s_red[2][RED_COLS],
     const uint16_t* s_u_base, int ro, long row, uint32_t wave, uint32_t lane,
     const uint2 (*s_pre)[3], const float (*g_pre)[SUB][4]) {
     constexpr uint32_t kNW = THR / kWave;
     const uint32_t l4 = lane * 4u;
 
     float ss0 = 0.0f, ss1 = 0.0f;
+    bool per_grp = false;
     uint2 hx0[SUB];
     uint2 hx1[SUB];
     {
@@ -929,25 +931,42 @@ __device__ __forceinline__ void arwi_row(
                 }
             }
         } else {
-            for (long kb = (long)wave; kb < nkb; kb += (long)kNW) {
-#pragma unroll
-                for (int sb = 0; sb < SUB; ++sb) {
-                    const uint32_t c_base = ((uint32_t)kb * (uint32_t)SUB + (uint32_t)sb) * 128u;
+            per_grp = (SUB == 1 && RED_COLS >= 64u && nkb <= 64L);
+            if (per_grp) {
+                for (long kb = (long)wave; kb < nkb; kb += (long)kNW) {
                     uint2 h0 = { 0u, 0u }, h1 = { 0u, 0u };
-                    arwi_update_collapse4<PORTS, false>(K1, s_cf, s_u_row, row, c_base, l4,
-                                                        nullptr, h0, h1);
-                    ss0 += arwi_sumsq4(h0);
-                    if constexpr (PORTS == 2) ss1 += arwi_sumsq4(h1);
+                    arwi_update_collapse4<PORTS, false>(K1, s_cf, s_u_row, row,
+                                                        (uint32_t)kb * 128u, l4, nullptr, h0, h1);
+                    const float g0 = r4d_wave_sum(arwi_sumsq4(h0));
+                    if (lane == 0u) s_red[0][kb] = g0;
+                    if constexpr (PORTS == 2) {
+                        const float g1 = r4d_wave_sum(arwi_sumsq4(h1));
+                        if (lane == 0u) s_red[1][kb] = g1;
+                    }
+                }
+            } else {
+                for (long kb = (long)wave; kb < nkb; kb += (long)kNW) {
+#pragma unroll
+                    for (int sb = 0; sb < SUB; ++sb) {
+                        const uint32_t c_base = ((uint32_t)kb * (uint32_t)SUB + (uint32_t)sb) * 128u;
+                        uint2 h0 = { 0u, 0u }, h1 = { 0u, 0u };
+                        arwi_update_collapse4<PORTS, false>(K1, s_cf, s_u_row, row, c_base, l4,
+                                                            nullptr, h0, h1);
+                        ss0 += arwi_sumsq4(h0);
+                        if constexpr (PORTS == 2) ss1 += arwi_sumsq4(h1);
+                    }
                 }
             }
         }
     }
 
-    ss0 = r4d_wave_sum(ss0);
-    if constexpr (PORTS == 2) ss1 = r4d_wave_sum(ss1);
-    if (lane == 0u) {
-        s_red[0][wave] = ss0;
-        if constexpr (PORTS == 2) s_red[1][wave] = ss1;
+    if (!per_grp) {
+        ss0 = r4d_wave_sum(ss0);
+        if constexpr (PORTS == 2) ss1 = r4d_wave_sum(ss1);
+        if (lane == 0u) {
+            s_red[0][wave] = ss0;
+            if constexpr (PORTS == 2) s_red[1][wave] = ss1;
+        }
     }
     r4d_lds_barrier();
 
@@ -960,13 +979,31 @@ __device__ __forceinline__ void arwi_row(
             if ((long)wave >= nkb) return;
         }
         float b0 = 0.0f, b1 = 0.0f;
+        if (per_grp) {
+            if ((nkb & 3L) == 0L) {
+                for (uint32_t ww = 0u; ww < (uint32_t)nkb; ww += 4u) {
+                    const float4 v0 = *reinterpret_cast<const float4*>(&s_red[0][ww]);
+                    b0 += v0.x; b0 += v0.y; b0 += v0.z; b0 += v0.w;
+                    if constexpr (PORTS == 2) {
+                        const float4 v1 = *reinterpret_cast<const float4*>(&s_red[1][ww]);
+                        b1 += v1.x; b1 += v1.y; b1 += v1.z; b1 += v1.w;
+                    }
+                }
+            } else {
+                for (uint32_t ww = 0u; ww < (uint32_t)nkb; ++ww) {
+                    b0 += s_red[0][ww];
+                    if constexpr (PORTS == 2) b1 += s_red[1][ww];
+                }
+            }
+        } else {
 #pragma unroll
-        for (uint32_t ww = 0; ww < kNW; ww += 4u) {
-            const float4 v0 = *reinterpret_cast<const float4*>(&s_red[0][ww]);
-            b0 += v0.x; b0 += v0.y; b0 += v0.z; b0 += v0.w;
-            if constexpr (PORTS == 2) {
-                const float4 v1 = *reinterpret_cast<const float4*>(&s_red[1][ww]);
-                b1 += v1.x; b1 += v1.y; b1 += v1.z; b1 += v1.w;
+            for (uint32_t ww = 0; ww < kNW; ww += 4u) {
+                const float4 v0 = *reinterpret_cast<const float4*>(&s_red[0][ww]);
+                b0 += v0.x; b0 += v0.y; b0 += v0.z; b0 += v0.w;
+                if constexpr (PORTS == 2) {
+                    const float4 v1 = *reinterpret_cast<const float4*>(&s_red[1][ww]);
+                    b1 += v1.x; b1 += v1.y; b1 += v1.z; b1 += v1.w;
+                }
             }
         }
         const float nf = (float)Kr->A.n;
@@ -1725,10 +1762,11 @@ __global__ __launch_bounds__(kCodedThreads) void ar_wres_i8g_coded_staged_kernel
     }
     if (CH::on) r4d_chain_wait();
     constexpr uint32_t kNW = kCodedThreads / kWave;
+    constexpr uint32_t kRedCols = (SUB == 1) ? 64u : kNW;
     extern __shared__ uint16_t s_u[];
     int4* const s_u4 = reinterpret_cast<int4*>(s_u);
     __shared__ float s_cf[4][R4D_ARWRES_MAX];
-    __shared__ alignas(16) float s_red[2][2][kNW];
+    __shared__ alignas(16) float s_red[2][2][kRedCols];
     __shared__ unsigned int s_seqv[S], s_slot;
     __shared__ unsigned int s_ck_put[2][kNW], s_ck_chk[kNW], s_ck_ok;
     __shared__ long long s_gate_word;
@@ -1856,7 +1894,7 @@ __global__ __launch_bounds__(kCodedThreads) void ar_wres_i8g_coded_staged_kernel
                 }
                 r4d_lds_barrier();
                 for (int ro = 0; ro < b_rows; ++ro) {
-                    arwi_row<PORTS, SUB, kCodedThreads, false, false>(
+                    arwi_row<PORTS, SUB, kCodedThreads, false, false, kRedCols>(
                         s_cf, s_red[ro & 1], s_u, ro, (long)(row0 + ro), wave, lane, nullptr,
                         nullptr);
                 }
@@ -1879,10 +1917,11 @@ __global__ __launch_bounds__(THR) void ar_wres_i8g_plain_kernel(ArwiKargs K_arg)
     }
     if (CH::on) r4d_chain_wait();
     constexpr uint32_t kNW = THR / kWave;
+    constexpr uint32_t kRedCols = (SUB == 1 && !REG_CACHE) ? 64u : kNW;
     extern __shared__ uint16_t s_u[];
     int4* const s_u4 = reinterpret_cast<int4*>(s_u);
     __shared__ float s_cf[4][R4D_ARWRES_MAX];
-    __shared__ alignas(16) float s_red[2][2][kNW];
+    __shared__ alignas(16) float s_red[2][2][kRedCols];
     __shared__ unsigned int s_seq, s_slot;
     __shared__ unsigned int s_ck_put[kNW], s_ck_chk[kNW], s_ck_ok;
     __shared__ long long s_gate_word;
@@ -1973,7 +2012,7 @@ __global__ __launch_bounds__(THR) void ar_wres_i8g_plain_kernel(ArwiKargs K_arg)
         }
         r4d_lds_barrier();
         for (int ro = 0; ro < b_rows; ++ro) {
-            arwi_row<PORTS, SUB, THR, REG_CACHE, false>(
+            arwi_row<PORTS, SUB, THR, REG_CACHE, false, kRedCols>(
                 s_cf, s_red[ro & 1], s_u, ro, (long)(row0 + ro), wave, lane, nullptr, g_pre);
         }
         if (row0 + b_rows < r1) r4d_lds_barrier();
