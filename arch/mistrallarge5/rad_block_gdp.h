@@ -117,7 +117,7 @@ struct GdpQ {
         rad_buf core = 0;   /* [pass, z_dim]         the recurrence's output o */
         ActQ    o{};        /* [pass, z_dim]         the gated norm's output, wo's input */
         rad_buf out  = 0;   /* [max_tok, n_embd]     wo's output (this rank's partial sum) */
-        rad_buf cu_chunk = 0; /* [max_chunks, 2]     i32 {0, rn} slices when pass < max_tok */
+        rad_buf cu_chunk = 0; /* [max_chunks * 2]    i32 {0, rn} slices when pass_rows > 0 */
         int64_t pass = 0;   /* declared chunk rows (0 -> max_tok) */
     };
 
@@ -181,10 +181,10 @@ struct GdpQ {
         w->core = decl_b(b, nm.f("gdp_core"), RAD_BF16, { T, c.z_dim() });
         w->o.x  = decl_b(b, nm.f("gdp_o"),    RAD_BF16, { T, c.z_dim() });
         if (!w->in || !w->ab || !w->qkv || !w->core || !w->o.x) return RAD_E_INVAL;
-        if (T < g.max_tok) {
+        if (c.pass_rows > 0) {
             const int64_t max_chunks = std::max<int64_t>(
                 32, (g.max_tok + T - 1) / T + g.max_seqs * 2 + 4);
-            w->cu_chunk = decl_b(b, nm.f("gdp_cu_chunk"), RAD_I32, { max_chunks, 2 },
+            w->cu_chunk = decl_b(b, nm.f("gdp_cu_chunk"), RAD_I32, { max_chunks * 2 },
                                  RAD_BUF_PERSIST);
             if (!w->cu_chunk) return RAD_E_INVAL;
         }
@@ -408,7 +408,7 @@ inline void GdpQ::step(RadCtx* c, const RadBatch* batch) const {
             if (cu_dev)
                 (void)rad_memcpy_async((int32_t*)cu_dev + slot * 2, h_cu_slots[(size_t)slot].data(),
                                        2 * (int64_t)sizeof(int32_t), rad_stream(c));
-            const RadOperand cu_op = brow_slice(w.cu_chunk, slot, 1, 2);
+            const RadOperand cu_op = brow_slice(w.cu_chunk, slot * 2, 2, 1);
             const RadOperand init_op = (r0 == seq_start)
                 ? praw(batch->ctx_lens + seq_i, RAD_I32, 1)
                 : praw(batch->positions + r0, RAD_I32, 1);

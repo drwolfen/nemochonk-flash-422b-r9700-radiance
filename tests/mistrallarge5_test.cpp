@@ -1853,6 +1853,7 @@ TEST(v240_fused_router_gdp_chunk_and_early_prep) {
         const int gcore = buf_named(b, "gdp_core");
         const int gcu = buf_named(b, "gdp_cu_chunk");
         REQUIRE(gin > 0 && gqkv > 0 && gcore > 0 && gcu > 0);
+        CHECK_EQ(b.bufs[(size_t)(gcu - 1)].d.rank, 1);
         CHECK_EQ(b.bufs[(size_t)(gin - 1)].d.shape[0], (int64_t)16);
         CHECK_EQ(b.bufs[(size_t)(gqkv - 1)].d.shape[0], (int64_t)16);
         CHECK_EQ(b.bufs[(size_t)(gcore - 1)].d.shape[0], (int64_t)16);
