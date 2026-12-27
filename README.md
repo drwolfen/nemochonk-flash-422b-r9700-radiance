@@ -411,6 +411,13 @@ models:
       medium: high
       auto: high
       xhigh: max
+    reasoning-effort-budgets:
+      low:
+        max-tokens: 2048
+      high:
+        max-tokens: 8192
+      max:
+        max-tokens: 16384
     max-model-len: 262144
     max-num-seqs: 2
     max-num-batched-tokens: 32768
@@ -489,11 +496,195 @@ docker run -d --name nemochonk-radiance \
 | `RADIANCE_DRY_{GEN_ONLY,RESET_ON_THINK_CLOSE,SKIP_CONSTRAINED,SKIP_THINK}` | `1` | DRY isolation + Hermes path-elision & `<think>` register-counting guards |
 | `RADIANCE_THINK_FREEZE_BREAKER` / `SOFT_CLOSE_FRAC` / `RECOVER_UNCLOSED_THINK_JSON` | `1` / `0.70` / `1` | Loop breaker, decisive `<think>` soft-close & stranded JSON recovery |
 
-### 6. Recommended Sampling & Hermes Agent Settings (`9D` Probe)
+### 6. Recommended Sampling, Tiered Reasoning & Agent/Harness Settings
 
-- Use `temperature: 1.0`, `top_p: 1.0`, `min_p: 0.005`, `presence_penalty: 0.0`, `dry_multiplier: 0.0`, **`reasoning_effort: "low"`**, **`thinking_token_budget: 2048`**, `display.interim_assistant_messages: false`.
-- Cuts reasoning chars **`-61.8%`**, hesitation hits **`-71.0%`**, and latency **`2.11×`** while raising `9D` accuracy **`3/4 → 4/4`**.
-- For Hermes Agent multi-turn sessions, strip prior-turn `reasoning_content`/`reasoning` strictly before the active turn's `user` message (preserving active tool-loop reasoning for `100%` KV prefix cache hits).
+These settings apply to any OpenAI-compatible agent or harness (Hermes Agent, LangGraph, OpenCode, Codex, CrewAI, or custom tool loops). They pair fast interactive orchestration with deep, budgeted reasoning on delegated work.
+
+#### Core Sampling & Runtime Parameters
+
+| Parameter | Recommended Value | Rationale |
+|---|---|---|
+| `temperature` | `1.0` | Mistral's native sampling temperature for NemoChonk-Flash-422B. |
+| `top_p` | `1.0` | Disables nucleus clipping; lets `min_p` shape the tail cleanly. |
+| `top_k` | `0` | Disabled; avoids truncating rare code/symbol tokens. |
+| `min_p` | `0.005` | Native probability floor; prunes low-confidence drift without harming precision. |
+| `presence_penalty` | `0.0` | Avoids penalizing repeated identifiers, paths, and syntax. In the `9D` probe, `0.0` beat `0.1` on hesitation and latency. |
+| `dry_multiplier` | `0.0` | Disabled by default. Loop protection is handled instead by `RADIANCE_THINK_FREEZE_BREAKER=1` and `RADIANCE_THINK_SOFT_CLOSE_FRAC=0.70` (DRY guards stay active if a caller enables DRY). |
+| `repeat_last_n` | `128` | Window used if a caller opts into repetition penalties. |
+| `context_length` | `262144` | Matches the production FP8 KV serving window (`max-model-len: 262144`). |
+| `max_tokens` | `32768` | Leaves ample room for final answers and large tool payloads above the `16,384`-token `max` reasoning budget. |
+| `supports_vision` / `image_input_mode` | `true` / `native` | Uses the built-in BF16 Pixtral vision tower with SHA-256 image embedding caching. |
+| `compression.threshold` | `0.85` | Delays compaction until 85% of context is used, avoiding premature summarization with `256K` ctx and prior-turn think stripping. |
+| `display.interim_assistant_messages` | `false` | Suppresses noisy mid-loop commentary between tool rounds. |
+
+> **Why `low` + `thinking_token_budget: 2048` for interactive loops (`9D` Probe):** Switching default interactive turns from unbounded/high reasoning (`high_b4096`) to `reasoning_effort: "low"`, `thinking_token_budget: 2048`, `presence_penalty: 0.0` cut reasoning characters by **`-61.8%`**, hesitation hits by **`-71.0%`**, and wall latency by **`2.11×`**, while improving probe accuracy **`3/4 → 4/4`**.
+
+#### Native Reasoning Ladder & Server-Side Budgets
+
+NemoChonk-Flash uses Mistral's Tekken v15 `[MODEL_SETTINGS]` template, which accepts strictly **`low`**, **`high`** (model default), and **`max`**. There is no thinking-off mode: `none`, `minimal`, and `enable_thinking: false` all render `low`. Radiance maps OpenAI aliases via `reasoning-effort-map` (`medium → high`, `auto → high`, `xhigh → max`) and enforces per-effort caps via `reasoning-effort-budgets` together with `RADIANCE_THINK_SOFT_CLOSE_FRAC=0.70` (closes on the next newline once 70% of budget is reached) and `RADIANCE_THINK_FREEZE_BREAKER=1`:
+
+| Effective Effort | Server Budget (`max-tokens`) | Soft-Close (`70%`) | Typical Turn Time (`58–66 tok/s`) | Recommended Role |
+|---|---:|---:|---:|---|
+| **`low`** | `2048` | `1,433` | `2–12 s` | Interactive orchestrator, tool loops, quick edits, retrieval, vision queries. |
+| **`high`** | `8192` | `5,734` | `12–65 s` | **Default for delegated heavy tasks:** architecture, root-cause debugging, security/RE review, cross-file verification. |
+| **`max`** | `16384` | `11,468` | `45–210 s` | Peak intelligence tier (Artificial Analysis `40.4`): hardest multi-hop traces, formal proofs/algorithms, deep audits. Use selectively. |
+
+#### Tiered Reasoning Architecture (Fast Orchestrator + Dynamic Escalation)
+
+Run the **main interactive orchestrator at `low`**, set the **default heavy subagent route to `high`**, and let the orchestrator dynamically select **`low`**, **`high`**, or **`max`** per task (plus optional lighter/smaller models if your cluster runs them):
+
+- **Critical client wire pitfall:** Do **not** hardcode `reasoning_effort` or `thinking_token_budget` inside static `extra_body` / request-override blocks on the main orchestrator provider. Many OpenAI-compatible SDKs and harnesses merge `extra_body` last, which silently overwrites top-level `reasoning_effort` (breaking runtime switches such as `/reasoning high`) and overrides Radiance's server-side `reasoning-effort-budgets`.
+- **Why subagent escalation is prefix-cache friendly:** Tekken v15 emits `[MODEL_SETTINGS]{"reasoning_effort": "<level>"}[/MODEL_SETTINGS]` *after* `[SYSTEM_PROMPT]` + `[AVAILABLE_TOOLS]` and *before* the first `[INST]` user turn. Fresh subagents at `high` or `max` reuse the cached system+tool prefix, whereas changing `reasoning_effort` mid-session invalidates cached KV for every turn after Turn 0.
+- **Timeout floor:** Set delegated child/subagent timeouts to **`>= 1200 s`** so multi-turn `high` and `max` workers finish cleanly without premature cancellation.
+- **Provider ordering note:** When exposing multiple provider entries that share the same `base_url` and `model` (one clean orchestrator route plus per-tier budget routes), keep the unpinned orchestrator entry **first** so `provider: custom` lookups match it before any budgeted subagent alias.
+
+#### Multi-Turn Reasoning History Policy
+
+Strip prior-turn `reasoning_content` / `reasoning` fields **strictly before the active turn's `user` message** (keeping reasoning intact across tool calls *within* the active turn). This preserves **`~96–100%` KV prefix-cache hit rates** during active tool loops while preventing `3–8×` context bloat on later user turns when subagents or escalated turns run at `high` or `max`.
+
+#### Generic Reference Configuration (Hermes Agent `config.yaml`)
+
+Replace `<radiance-host>` with your Radiance endpoint (and optionally add smaller `micro`/`light` routes for trivial jobs):
+
+```yaml
+model:
+  provider: custom
+  base_url: http://<radiance-host>:8000/v1
+  default: nemochonk-flash-422b-derisked
+  context_length: 262144
+  max_tokens: 32768
+  supports_vision: true
+  temperature: 1.0
+  top_p: 1.0
+  top_k: 0
+  min_p: 0.005
+  presence_penalty: 0.0
+
+providers:
+  # 1. Orchestrator route MUST come first.
+  #    Do NOT put reasoning_effort or thinking_token_budget in extra_body here:
+  #    agent.reasoning_effort and runtime /reasoning switches control top-level
+  #    reasoning_effort, and Radiance applies reasoning-effort-budgets server-side.
+  local-heavy:
+    api_key: not-needed
+    base_url: http://<radiance-host>:8000/v1
+    context_length: 262144
+    model: nemochonk-flash-422b-derisked
+    extra_body:
+      chat_template_kwargs:
+        enable_thinking: true
+      temperature: 1.0
+      top_p: 1.0
+      top_k: 0
+      min_p: 0.005
+      presence_penalty: 0.0
+      repeat_last_n: 128
+      dry_multiplier: 0.0
+
+  # 2. Explicit per-tier subagent routes (optional defense-in-depth budgets).
+  local-heavy-low:
+    api_key: not-needed
+    base_url: http://<radiance-host>:8000/v1
+    context_length: 262144
+    model: nemochonk-flash-422b-derisked
+    extra_body:
+      chat_template_kwargs:
+        enable_thinking: true
+      temperature: 1.0
+      top_p: 1.0
+      top_k: 0
+      min_p: 0.005
+      presence_penalty: 0.0
+      repeat_last_n: 128
+      dry_multiplier: 0.0
+      thinking_token_budget: 2048
+
+  local-heavy-high:
+    api_key: not-needed
+    base_url: http://<radiance-host>:8000/v1
+    context_length: 262144
+    model: nemochonk-flash-422b-derisked
+    extra_body:
+      chat_template_kwargs:
+        enable_thinking: true
+      temperature: 1.0
+      top_p: 1.0
+      top_k: 0
+      min_p: 0.005
+      presence_penalty: 0.0
+      repeat_last_n: 128
+      dry_multiplier: 0.0
+      thinking_token_budget: 8192
+
+  local-heavy-max:
+    api_key: not-needed
+    base_url: http://<radiance-host>:8000/v1
+    context_length: 262144
+    model: nemochonk-flash-422b-derisked
+    extra_body:
+      chat_template_kwargs:
+        enable_thinking: true
+      temperature: 1.0
+      top_p: 1.0
+      top_k: 0
+      min_p: 0.005
+      presence_penalty: 0.0
+      repeat_last_n: 128
+      dry_multiplier: 0.0
+      thinking_token_budget: 16384
+
+agent:
+  reasoning_effort: low
+  image_input_mode: native
+  max_turns: 500
+  local_stream_stale_timeout: 900
+
+compression:
+  enabled: true
+  threshold: 0.85
+
+display:
+  interim_assistant_messages: false
+
+delegation:
+  model: nemochonk-flash-422b-derisked
+  provider: local-heavy
+  context_length: 262144
+  reasoning_effort: high
+  child_timeout_seconds: 1200
+  max_concurrent_children: 2
+  backend: model_map
+  backends:
+    model_map:
+      default: heavy-high
+      # Ordered cheapest -> strongest so routing skills escalate monotonically.
+      # Prepend optional smaller/faster routes (e.g., micro/light) before heavy-low.
+      options:
+        - name: heavy-low
+          description: "Fast NemoChonk-Flash-422B (effort low, thinking_token_budget 2048 / soft-close 1433): quick heavy edits, large-context (>60k) summaries, or native PNG/SVG vision on 262k ctx."
+          provider: local-heavy-low
+          model: nemochonk-flash-422b-derisked
+          reasoning_effort: low
+        - name: heavy-high
+          description: "Default heavy NemoChonk-Flash-422B (effort high, thinking_token_budget 8192 / soft-close 5734): deep reasoning, architecture, root-cause debugging, security/RE review, multimodal analysis, and cross-file verification on 262k ctx."
+          provider: local-heavy-high
+          model: nemochonk-flash-422b-derisked
+          reasoning_effort: high
+        - name: heavy-max
+          description: "Exhaustive NemoChonk-Flash-422B (effort max / AA 40.4 peak tier, thinking_token_budget 16384 / soft-close 11468): hardest multi-hop root-cause traces, formal proofs/algorithms, and critical deep audits on 262k ctx (slow 1.5-4 min/turn; use selectively)."
+          provider: local-heavy-max
+          model: nemochonk-flash-422b-derisked
+          reasoning_effort: max
+```
+
+#### Harness Adaptation Checklist (Any Agent / SDK)
+
+1. **Keep sampling native:** Send `temperature=1.0`, `top_p=1.0`, `top_k=0`, `min_p=0.005`, `presence_penalty=0.0`, `dry_multiplier=0.0`, and `max_tokens=32768`.
+2. **Use top-level `reasoning_effort` only:** Send `low`, `high`, or `max` as a top-level request field; never pin `reasoning_effort` inside static `extra_body` overrides.
+3. **Let the server manage budgets:** Configure `reasoning-effort-budgets` in `radiance.yaml` (`low: 2048`, `high: 8192`, `max: 16384`) and avoid sending a single flat `thinking_token_budget` on orchestrator calls.
+4. **Separate orchestration from deep work:** Run the interactive loop at `low`, default delegated workers to `high`, and expose `low` / `high` / `max` routes ordered cheapest to strongest.
+5. **Preserve KV cache across tool loops:** Never toggle `reasoning_effort` mid-session; escalate by spawning a fresh worker. Strip prior-turn reasoning only at new user-turn boundaries.
+6. **Budget for long `high`/`max` turns:** Set `max_tokens >= 32768`, stream stale timeout `>= 900 s`, and worker/child timeout `>= 1200 s`. Match `max_concurrent_children` to `max-num-seqs: 2`.
 
 ### 7. Build & Test from Source
 
