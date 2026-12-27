@@ -238,6 +238,32 @@ impl Default for ThinkFreezeParams {
     }
 }
 
+#[inline]
+fn count_distinct_i32(w: &[i32]) -> usize {
+    if w.is_empty() {
+        return 0;
+    }
+    const STACK_CAP: usize = 512;
+    let count_sorted = |buf: &mut [i32]| -> usize {
+        buf.sort_unstable();
+        let mut uniq = 1usize;
+        for i in 1..buf.len() {
+            if buf[i] != buf[i - 1] {
+                uniq += 1;
+            }
+        }
+        uniq
+    };
+    if w.len() <= STACK_CAP {
+        let mut buf = [0i32; STACK_CAP];
+        buf[..w.len()].copy_from_slice(w);
+        count_sorted(&mut buf[..w.len()])
+    } else {
+        let mut buf = w.to_vec();
+        count_sorted(&mut buf)
+    }
+}
+
 /// Detects periodic short loops, low distinct-token collapse, low lexical novelty,
 /// or opt-in 4-gram hesitation loops in `<think>` body tokens.
 pub fn think_freeze_tripped(body: &[i32], p: &ThinkFreezeParams) -> bool {
@@ -265,25 +291,15 @@ pub fn think_freeze_tripped(body: &[i32], p: &ThinkFreezeParams) -> bool {
     // 2. Distinct collapse over trailing window (`FREEZE_DISTINCT=56`).
     if n >= p.min_tokens && p.window > 0 {
         let w = &body[n - p.window.min(n)..];
-        let mut uniq: HashSet<i32> = HashSet::with_capacity(p.distinct_max + 8);
-        for &tok in w {
-            uniq.insert(tok);
-            if uniq.len() > p.distinct_max {
-                break;
-            }
-        }
-        if uniq.len() <= p.distinct_max {
+        if count_distinct_i32(w) <= p.distinct_max {
             return true;
         }
     }
     // 3. Low novelty (`short_low_novelty`).
     if n >= p.novelty_min_tokens && p.novelty_window > 0 && p.novelty_min_ratio > 0.0 {
         let w = &body[n - p.novelty_window.min(n)..];
-        let mut uniq: HashSet<i32> = HashSet::with_capacity(w.len() / 2);
-        for &tok in w {
-            uniq.insert(tok);
-        }
-        if (uniq.len() as f32) / (w.len() as f32) < p.novelty_min_ratio {
+        let uniq = count_distinct_i32(w);
+        if (uniq as f32) / (w.len() as f32) < p.novelty_min_ratio {
             return true;
         }
     }
@@ -293,22 +309,50 @@ pub fn think_freeze_tripped(body: &[i32], p: &ThinkFreezeParams) -> bool {
         let w = &body[n - p.window.min(n)..];
         if w.len() >= 4 {
             let total = w.len() - 3;
-            let mut counts: HashMap<[i32; 4], usize> = HashMap::with_capacity(total);
-            for g in w.windows(4) {
-                let key = [g[0], g[1], g[2], g[3]];
-                // Skip uniform padding runs (e.g. repeated whitespace/newline tokens).
-                if key[0] == key[1] && key[1] == key[2] && key[2] == key[3] {
-                    continue;
+            let eval_4grams = |grams: &mut [[i32; 4]]| -> bool {
+                let mut m = 0usize;
+                for g in w.windows(4) {
+                    let key = [g[0], g[1], g[2], g[3]];
+                    // Skip uniform padding runs (e.g. repeated whitespace/newline tokens).
+                    if key[0] == key[1] && key[1] == key[2] && key[2] == key[3] {
+                        continue;
+                    }
+                    grams[m] = key;
+                    m += 1;
                 }
-                let c = counts.entry(key).or_insert(0);
-                *c += 1;
-                if *c >= p.hesitation_max_4gram_repeat {
+                if m == 0 {
+                    return false;
+                }
+                grams[..m].sort_unstable();
+                let mut uniq = 1usize;
+                let mut run = 1usize;
+                if run >= p.hesitation_max_4gram_repeat {
                     return true;
                 }
-            }
-            if n >= p.min_tokens && p.hesitation_4gram_min_ratio > 0.0 && !counts.is_empty() {
-                let unique_ratio = (counts.len() as f32) / (total as f32);
-                if unique_ratio < p.hesitation_4gram_min_ratio {
+                for i in 1..m {
+                    if grams[i] == grams[i - 1] {
+                        run += 1;
+                        if run >= p.hesitation_max_4gram_repeat {
+                            return true;
+                        }
+                    } else {
+                        uniq += 1;
+                        run = 1;
+                    }
+                }
+                n >= p.min_tokens
+                    && p.hesitation_4gram_min_ratio > 0.0
+                    && ((uniq as f32) / (total as f32)) < p.hesitation_4gram_min_ratio
+            };
+            const STACK_CAP: usize = 512;
+            if total <= STACK_CAP {
+                let mut grams = [[0i32; 4]; STACK_CAP];
+                if eval_4grams(&mut grams[..total]) {
+                    return true;
+                }
+            } else {
+                let mut grams = vec![[0i32; 4]; total];
+                if eval_4grams(&mut grams) {
                     return true;
                 }
             }

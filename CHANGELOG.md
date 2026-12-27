@@ -2,6 +2,51 @@
 
 All notable changes to `drwolfen/nemochonk-flash-422b-r9700-radiance` are documented in this file.
 
+## [2.4.0] - 2026-12-27
+
+`8192`-row `CPU-TAIL` with dynamic makespan balancer (`ct_balance_pick_k`, gated to `rows > 16` with `p64` `0.07 us/row` scaling), early routed MoE prep (`ERP=1`) + narrow-only shared-expert overlap (`SHEXP_OVERLAP=2`), `+2.05 GiB/card` free VRAM reclamation (`4.86 → 6.91 GiB` permanent experts, `already held 1.07 GiB → 552.94 MiB`, `arena 7.84 → 6.74 GiB`), fused Wave32 `router_sigmoid_gemm_topk_scatter` & register-resident `AR_WRES_REG_MAX_N=8192`, live `DigitVocabTable` wiring, and Rust/C++ `rad-mem`/`rad-place` parity. Shatters all-time records across **every** decode, concurrency, long-context, prefill, agentic, `CPU-TAIL`, and `profile-ops` metric.
+
+### Performance Highlights (Window #14 `v240-rc2` vs `v2.3.0` / Stock `v2.13.0`)
+- **`c=1` warm decode (`32K`):** **`66.10 med / 66.76 pk tok/s`** (**`+13.9%` / `+7.3%`** vs `v2.3.0` `58.03/62.20`, **`5.63×`** vs stock `11.75`; `decode_step_ms_best = 28.99 ms`, `-12.5%`; **`68.65 med / 69.13 pk`** in Step-1 `powersave` probe).
+- **`c=2` aggregate decode:** **`79.97 tok/s`** (`[47.61, 44.85]`; **`+20.2%`** vs `v2.3.0` `66.51`, **`6.23×`** vs stock `12.84`; `74.20` in Step-1 `powersave` probe).
+- **`114.5K` warm decode (`100%` hit):** **`56.27 tok/s`** (**`+23.2%`** vs `v2.3.0` `45.68`, **`6.90×`** vs stock `8.16`; warm TTFT **`0.727s`** `-19.3%`, prime TTFT **`55.27s`** `-9.6%`).
+- **Cold prefill (`6/6` needle PASS, beats `v2.3.0` at every single length):**
+  - `1.1K`: `552.2 → 561.4 tok/s` (`2.00s`, `+1.7%`) · `1.8K / 4.0K / 6.0K` (`13B` `8K` balancer): **`1,274.7` (`+13.0%`) / `1,808.8` (`3.09×` vs `586`) / `2,044.5` (`2.46×` vs `830`)**
+  - `8.4K`: `1,001.5 → 1,019.4` (`8.25s`, `+1.8%`) · `19.6K`: `1,829.2 → 1,874.3` (`10.45s`, `+2.5%`, warm **`0.08s` / `131.1×`**)
+  - `33.9K`: `1,876.0 → 2,046.5` (`16.56s`, **`+9.1%`**, warm `0.15s`) · `67.7K`: `1,925.3 → 2,131.7` (`31.75s`, **`+10.7%`**, warm **`0.12s` / `264.6×`**)
+  - `130.1K`: `1,917.8 → 2,148.8 tok/s` (`60.54s`, **`+12.0%`**, warm **`0.17s` / `352.6×`**, cold decode `52.52 tok/s`)
+- **Hermes 8-turn agentic (`49.4K→63.1K`, 23 tools):** **`78.76s` wall** (`-3.1%` vs `81.30s` while generating `+116` more tokens `1,878 → 1,994`, **`3.79×`** vs stock `298.72s`); cold T0 TTFT **`24.88s`** (`-9.0%`); warm TTFT `2.56s` med (`96.58%` hit); warm decode **`57.82 med / 58.47 mean / 64.51 pk tok/s`** (**`+10.3% / +11.5% / +11.0%`**).
+- **Suffix-assisted decode (`Suite 3`):** **`92.1–102.7 tok/s`** (`+15.7%` vs `v2.3.0` `86.0–88.8` via live `DigitVocabTable`).
+- **Vision & Tools:** PNG/SVG **`3.65s / 3.26s`** (SVG `-11.7%`, pass); tools T1/T2 **`1.67s / 1.11s`** (`-12.6% / -15.3%`, pass); `temps_peak [94.0, 105.0]°C`.
+- **`CPU-TAIL` (`447,247 / 447,249` layers):** **`549.2 / 550.5 us/L`** (`62.9 / 62.7 GB/s`, **`-4.1%` lat**, **`1.3 us` R0–R1 skew**), **`0` merge timeouts**, **`0` late wakes**.
+- **`profile-ops`:** warm decode **`88.22 ms/step`** (`366` steps; compute `53.77 ms`, wait `34.45 ms`, **`-11.15%` total / `-35.57%` wait** vs `v2.3.0` `99.28`, `0.06%` dual-rank skew, `prof_warm 51.28 / 54.27 tok/s`); pure `3.2K` prefill **`4,880.4 ms`** (**`-47.4%`**, `ar_wres 4,622.9 → 499.7 / 480.9 ms` **`9.25×–9.61×` faster**); pure `6.0K` **`6,050.8 ms`**.
+- **VRAM Ledger (`31.86 GiB`/card):** `already held` **`552.94 MiB`** (`-543 MiB`), `activation arena` **`6.74 GiB`** (`-1.10 GiB`, `216.5 MiB` @ `<=256`, `3.18 GiB` @ `<=8192`), `elastic 16.43 GiB` (**`6.91 GiB` permanent experts** **`+2.05 GiB/card`**, `4.94 GiB` staging `>8192t`, `4.59 GiB` `fp8` KV), **`22.64 GiB/card` total decode expert cap** (`+5.53 GiB` at `4097..8192`).
+- **Quality & Stress:** **`10/10` IQ**, **`4/4` high cyber (`0` refusals)**, **`4/4` low cyber (`0` refusals)**, **`2/2` tools**, **`3/3` Hermes stress**; `bit_identical=True [71, 71, 71]` in Step-1 isolated probe (`[71, 62, 71]` in full suite due to cross-request `draft-suffix` `M=8` vs `M=4` BF16 batch rounding — all 3 exact primes + `197`).
+
+### Added & Changed (`P2.4-1`–`P2.4-6`)
+- **`P2.4-1` — `8192`-Row `CPU-TAIL`, Dynamic Makespan Balancer & `d_maps` VRAM Bitmap (`a1aa59bb`, `a1b9bafc`):** Raised `kCtMaxRows=8192`, `kCtMaxSlots=8192`, `kCtMaxPostSlots=81920` (`core/runtime/cputail.{h,cpp,hip}`, `arch/common/rad_block_moe_q.h`), chunked `ct_post_k` (`kPostSortChunk=4096`, LDS `29,460 B <= 48 KiB`, `0` spills), moved `d_maps` bitmap to VRAM (eliminating PCIe atomics), and added `CtBalanceCfg` + `ct_balance_pick_k` with Pass 2 guardrails `RADIANCE_CT_BAL_MIN_ROWS=16` (protects decode from PCIe zero-copy collisions) and `RADIANCE_CT_BAL_V_ROW_P64=0.07f` (fixes `8×` staged `p64` VRAM GEMM overestimate).
+- **`P2.4-2` — Early Routed MoE Prep & Narrow-Only Shared-Expert Overlap (`a1aa59bb`, `f8367672`, `a1b9bafc`):** Added `RADIANCE_ML5_EARLY_ROUTED_PREP=1` (wakes `CPU-TAIL` on Lane 0 before `gdp`/`sdsa`, overlapping DDR4 compute across mixer + shared expert without extra AQL queue barriers) and `RADIANCE_ML5_SHEXP_OVERLAP=2` (narrow-only `T <= 64`).
+- **`P2.4-3` — `+2.05 GiB/card` Free VRAM & Arena Reclamation (`a1aa59bb`, `74587957`, `f8367672`):** Lowered `Sdsa::kScoreMaxBytes 256 → 64 MiB`, added `RADIANCE_MM_PLANE_MAX_ROWS=4096`, `RADIANCE_ARENA_MIN_LEVEL=256`, zero-sync single-seq `RADIANCE_ML5_GDP_PASS_ROWS=4096` (with 1D `gdp_cu_chunk` `seqs_of` rank & constant arena buffer count across levels), `RADIANCE_ML5_{MOE,DENSE,SHEXP}_PASS_ROWS=8192`, and `RADIANCE_PREFILL_STAGE_MIN_ROWS=8193`.
+- **`P2.4-4` — Fused Wave32 Sigmoid Router & `AR_WRES_REG_MAX_N=8192` (`a1aa59bb`, `60a1dac8`):** Added single-launch `router_sigmoid_gemm_topk_scatter` (`libr4d`, `-34.6%` router GPU time), raised `RADIANCE_AR_WRES_REG_MAX_N=8192` with bit-exact `n > 4096` reduction (`0` spills), and added opt-in `moe_mxfp4_run_k512_relu2_fp8` (`RADIANCE_MOE_RUN_GU_K1536=0`) and `gemm_i8_kpar2` `SB=256` (`RADIANCE_GEMM_I8A8_WIDE_OPT=0`).
+- **`P2.4-5` — Pass 2 Kernel & Placement Guardrails (`a1b9bafc`):** Restored `RADIANCE_HEAT_DRAFT_MULT=1.0` (fixed `9.0×` `L92` residency bloat `228 → 130` max units), `RADIANCE_MOE_RUN_K3584_MAX_T=32` (restores 64-WGP `MX_SMALL_AG32` at `T>=40`), `RADIANCE_MOE_RUN_GU_K1536=0`, and `RADIANCE_GEMM_I8A8_WIDE_OPT=0`.
+- **`P2.4-6` — Live `DigitVocabTable` Wiring & Rust/C++ Parity (`a1aa59bb`):** Wired `DigitVocabTable::build` into `Scheduler::set_digit_table` (`core/engine.cpp`, `core/sched/scheduler.cpp`), ported atomic `.bak` rotation + empty-save guard to `crates/rad-mem/src/prefix_file.rs`, and exposed env-tunable `HeatConfig` overrides in `crates/rad-place/src/heat.rs`.
+
+### Pass 1 → Pass 2 Retrospective Highlights
+- Unconditional `ct_balance_pick_k` at `rows <= 16` caused `-5.3%..-8.7%` decode regressions via PCIe zero-copy collisions → gated with `RADIANCE_CT_BAL_MIN_ROWS=16`.
+- `g_vram_row_us=0.50` overestimated `74K`-row staged `p64` GEMM by `8×` → fixed with `RADIANCE_CT_BAL_V_ROW_P64=0.07f` (`+9.1%..+12.0%` on `33K–130K`).
+- `HEAT_DRAFT_MULT=3.0` compounded `DRAFT_RESIDENCY_MULT=3.0` (`9.0×`) → fixed with `1.0` (`+23.2%` on `114.5K`).
+- `ERP=1` beat `ERP=2` by `+4.91 tok/s` (`68.65` vs `63.74`) under `GPU_MAX_HW_QUEUES=1` → defaulted `ERP=1`.
+- `MAX_T=80`, `GU_K1536=1`, `WIDE_OPT=1` hurt 3-draft verify / GDP / SDSA → restored `MAX_T=32`, opt-in `0` defaults.
+
+### Verification
+- `cargo test --offline --workspace --release` (`-D warnings`): **PASS**.
+- `audit_cpu_isa.py --mode portable`: **`0` violations**; `docker/llvm-check.sh`: **PASS**.
+- Full CTest (`-J 16 -B 3`): **`232/232` passed (`0` failures)**.
+- `audit_elf_spills.py --diff docs/v2_3_p1/spills_v230_p1.json`: **`DIFF OK: 0 new or increased spills`**; `ct_post_k` LDS `29,460 B <= 48 KiB`.
+- `r4d_selftest`: targeted `v240-rc2` & `60a1dac8` kernels (`ar_wres_i8g`, `moe_mxfp4_relu2_fp8`, `gemm_i8a8_gated`, `router_sigmoid`) **`0` failure(s)**.
+- `CPU_TAIL_CHECK=1` (`PREFILL_MAX=8192`): `1,726` layers, `107,164` rows/rank, `rel l2 1.832e-04 / 2.115e-04`, `0` merge timeouts.
+- Quality & Stress: **`10/10` IQ, `4/4` high cyber (`0` refused), `4/4` low cyber (`0` refused), `2/2` tools, `3/3` Hermes stress**, `bit_identical=True` in isolated Step-1 probe.
+
 ## [2.3.0] - 2026-12-26
 
 In-step GDP checkpointing (`ck_split`, eliminating the `4,096`-token dead zone and 2-step warm prefill splits), `4096`-row CPU-TAIL tail-prefill window (`PM=24`, `3.41×–4.19×` on `2.8K–4.0K`), Skylake-SP AVX-512BW wide-R & vectorized MXFP4 kernels (`CPU-TAIL -9.0%` to `572.4/567.6 us/L @ 63.3 GB/s`), and opt-in hesitation min-token floor (`384`). Sets new all-time records on `c=1` decode, `114.5K` warm, cold/warm prefill, agentic wall time, and `CPU-TAIL` latency.

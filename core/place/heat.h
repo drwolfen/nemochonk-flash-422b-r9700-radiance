@@ -295,6 +295,7 @@ public:
 
 private:
     HeatParams params_;
+    float      draft_mult_ = 3.0f;
     bool       enabled_ = false;
     bool       has_ssd_ = false;
     int32_t    n_layer_ = 0;
@@ -345,6 +346,8 @@ private:
      * even where a later pass made its unit movable again. */
     std::vector<uint8_t> pinned_;
     std::vector<int32_t> layer_of_;
+    /* Per layer, whether its units belong to a draft head (MoveUnit::draft_head, e.g. MTP L92). */
+    std::vector<uint8_t> layer_is_draft_;
     /* Bit 0: promoted before. Bit 1: demoted before. Feeds the readmit counters. */
     std::vector<uint8_t> ever_;
 

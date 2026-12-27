@@ -996,6 +996,41 @@ struct NemoChonkMoe {
      *   2. step_routed_ar_norm: reads w.moe.{edn,ew,inv/sorted} or w.lat.x, writes w.ln.* (1 AR)
      *   3. step_shared:         reads w.in, writes w.sup, w.sff.*, w.sout (0 collectives)
      *   4. step_routed_finish:  reads w.ln, writes w.out (fc2) */
+    /* Split routed compute so shortcut-MoE blocks can issue prep + ct_post_k before or beside
+     * the mixer (waking CPU-TAIL early) and run the grouped GEMMs + ct_merge_k afterwards. */
+    struct PrepState {
+        bool ct_posted = false;
+        bool sh_first  = false;
+        bool rfused    = false;
+        bool sfused    = false;
+    };
+
+    PrepState step_routed_prep(RadCtx* c, const RadBatch* batch, int64_t T) const {
+        if (op_fc1_qfp8 && T <= fc1_qfp8_rows) {
+            RAD_ISSUE_N(c, op_fc1_qfp8, T,
+                        brows(w.shortcut.cq(), T), brows(w.shortcut.cs(), T),
+                        RAD_W(fc1.w), RAD_W(fc1.ws),
+                        brows(w.lat.q, T), brows(w.lat.s, T),
+                        RAD_NONE);
+        } else {
+            fc1.step(c, w.shortcut, w.lat.x, T);
+            lat_q.step(c, T);
+        }
+        moe.vl_mask_ = batch ? batch->vl_mask : nullptr;
+        const int64_t ck = batch ? batch->ckpt_cut : 0;
+        const bool cut = batch && ck > 0 && ck < T && batch->ckpt_cu;
+        moe.split_tok = cut ? batch->ckpt_cu + 1 : nullptr;
+        PrepState ps{};
+        ps.ct_posted = moe.pass_prep(c, T, 0, T, false, &ps.sh_first, &ps.rfused, &ps.sfused);
+        return ps;
+    }
+
+    void step_routed_gemms(RadCtx* c, int64_t T, const PrepState& ps) const {
+        moe.pass_gemms(c, T, 0, T, true, nullptr, ps.ct_posted, ps.sh_first, ps.rfused, ps.sfused);
+        moe.split_tok = nullptr;
+        moe.route_report(c);
+    }
+
     void step_routed_compute(RadCtx* c, const RadBatch* batch, int64_t T) const {
         if (op_fc1_qfp8 && T <= fc1_qfp8_rows) {
             RAD_ISSUE_N(c, op_fc1_qfp8, T,

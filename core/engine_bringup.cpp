@@ -2318,17 +2318,31 @@ void Engine::probe_arena_levels() {
     const int64_t per_seq = std::max<int64_t>(1 + std::max(cfg_.n_spec, 0), drafter_.block);
     const int64_t rows_min = cfg_.max_seqs * per_seq;
     while (lo < rows_min) lo <<= 1;
-    lo = std::max<int64_t>(lo, 256);
+    int64_t min_level = 256;
+    if (const char* ev = std::getenv("RADIANCE_ARENA_MIN_LEVEL")) {
+        char* endp = nullptr;
+        const long long v = std::strtoll(ev, &endp, 10);
+        if (endp != ev && v >= 1) min_level = (int64_t)v;
+    }
+    lo = std::max<int64_t>(lo, min_level);
     arena_span_rows_ = 0;
     const int64_t span_rows = cfg_.prefill_span > 1 ? prefill_shared_tok(cfg_) : 0;
     const int64_t ladder_cap = span_rows > 0 ? std::min(span_rows, cfg_.max_tok) : cfg_.max_tok;
     std::vector<int64_t> want;
     for (int64_t R = lo; R < ladder_cap; R *= 4) want.push_back(R);
-    if (span_rows >= lo && span_rows < cfg_.max_tok &&
-        std::find(want.begin(), want.end(), span_rows) == want.end()) {
-        want.push_back(span_rows);
-        std::sort(want.begin(), want.end());
+    int64_t stage_min_env = 4097;
+    if (const char* ev = std::getenv("RADIANCE_PREFILL_STAGE_MIN_ROWS")) {
+        char* endp = nullptr;
+        const long long v = std::strtoll(ev, &endp, 10);
+        if (endp != ev && v > 0) stage_min_env = (int64_t)v;
     }
+    if (stage_min_env > 4097 && stage_min_env - 1 >= lo && stage_min_env - 1 < cfg_.max_tok &&
+        std::find(want.begin(), want.end(), stage_min_env - 1) == want.end())
+        want.push_back(stage_min_env - 1);
+    if (span_rows >= lo && span_rows < cfg_.max_tok &&
+        std::find(want.begin(), want.end(), span_rows) == want.end())
+        want.push_back(span_rows);
+    std::sort(want.begin(), want.end());
 
     /* One sizing declare per (level, rank), all in parallel: they select and initialise nothing,
      * so they share no state. */

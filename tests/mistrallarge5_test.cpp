@@ -1820,4 +1820,120 @@ TEST(v230_mistrallarge5_ckpt_snap_ok_and_in_step_gdp_split) {
     CHECK_EQ(chunk16, n_gdp);
 }
 
+TEST(v240_fused_router_gdp_chunk_and_early_prep) {
+    Chonk f;
+    f.kv.set("moe.router_bias_space", "logit");
+    /* 1. Fused BF16 router (logit_bias=1) declared when router_score == "sigmoid_logit". */
+    {
+        RadBuilder b;
+        native_encs(b);
+        setenv("RADIANCE_ML5_GDP_PASS_ROWS", "16", 1);
+        setenv("RADIANCE_ML5_EARLY_ROUTED_PREP", "1", 1);
+        setenv("RADIANCE_ML5_SHEXP_OVERLAP", "2", 1);
+        RadBuildCtx ctx = build_ctx(0, 2);
+        ctx.max_tok = 64;
+        const int rc = mistrallarge5::declare(&b, f.meta(), &ctx);
+        unsetenv("RADIANCE_ML5_GDP_PASS_ROWS");
+        unsetenv("RADIANCE_ML5_EARLY_ROUTED_PREP");
+        unsetenv("RADIANCE_ML5_SHEXP_OVERLAP");
+        REQUIRE_EQ(rc, RAD_OK);
+
+        const int n_sig_sc = count_ops(b, "router_sigmoid_topk_scatter");
+        const int n_sig_gm = count_ops(b, "router_sigmoid_gemm_topk_scatter");
+        CHECK(n_sig_sc > 0);
+        CHECK(n_sig_gm > 0);
+        for (const RecOp& o : b.ops) {
+            if (o.op == "router_sigmoid_topk_scatter" || o.op == "router_sigmoid_gemm_topk_scatter")
+                CHECK_EQ(pint(&o, "logit_bias"), 1);
+        }
+
+        /* 2. GDP chunked wire shapes sized to pass_rows=16, with cu_chunk allocated. */
+        const int gin = buf_named(b, "gdp_in");
+        const int gqkv = buf_named(b, "gdp_qkv");
+        const int gcore = buf_named(b, "gdp_core");
+        const int gcu = buf_named(b, "gdp_cu_chunk");
+        REQUIRE(gin > 0 && gqkv > 0 && gcore > 0 && gcu > 0);
+        CHECK_EQ(b.bufs[(size_t)(gcu - 1)].d.rank, 1);
+        CHECK_EQ(b.bufs[(size_t)(gin - 1)].d.shape[0], (int64_t)16);
+        CHECK_EQ(b.bufs[(size_t)(gqkv - 1)].d.shape[0], (int64_t)16);
+        CHECK_EQ(b.bufs[(size_t)(gcore - 1)].d.shape[0], (int64_t)16);
+
+        const auto& m = *mistrallarge5::models[0];
+        int n_gdp = 0;
+        for (const auto& l : m.layers)
+            if (l.bl.mixer == 'M') ++n_gdp;
+        REQUIRE(n_gdp > 0);
+
+        /* Step T=40 without ck_split -> 3 chunks (16, 16, 8) per GDP layer. */
+        auto k0 = kit(b, {}, { 40 });
+        auto v0 = run_passes(b, mistrallarge5::step, { k0.get() }, 0, 2);
+        CHECK_PASSES(b, v0);
+        int c16 = 0, c8 = 0;
+        for (const auto& is : v0[0]->issues) {
+            if (b.ops[(size_t)(is.op - 1)].op == "gdp_chunk") {
+                if (is.n == 16) ++c16;
+                else if (is.n == 8) ++c8;
+            }
+        }
+        CHECK_EQ(c16, 2 * n_gdp);
+        CHECK_EQ(c8, n_gdp);
+        CHECK_EQ((int)v0[0]->snaps.size(), 0);
+
+        /* Step T=40 with ck_split at boundary ck=16 -> chunks (16, 16, 8) + 2 snaps/GDP layer. */
+        auto k1 = kit(b, {}, { 40 });
+        int32_t ck16_cu[3] = { 0, 16, 40 };
+        k1->b.ckpt_cut = 16;
+        k1->b.ckpt_cu = ck16_cu;
+        auto v1 = run_passes(b, mistrallarge5::step, { k1.get() }, 0, 2);
+        CHECK_PASSES(b, v1);
+        CHECK_EQ((int)v1[0]->snaps.size(), 2 * n_gdp);
+
+        /* Step T=40 with mid-chunk ck_split at ck=25 -> chunks (16, 9, 15) + 2 snaps/GDP layer. */
+        auto k2 = kit(b, {}, { 40 });
+        int32_t ck25_cu[3] = { 0, 25, 40 };
+        k2->b.ckpt_cut = 25;
+        k2->b.ckpt_cu = ck25_cu;
+        auto v2 = run_passes(b, mistrallarge5::step, { k2.get() }, 0, 2);
+        CHECK_PASSES(b, v2);
+        int s16 = 0, s9 = 0, s15 = 0;
+        for (const auto& is : v2[0]->issues) {
+            if (b.ops[(size_t)(is.op - 1)].op == "gdp_chunk") {
+                if (is.n == 16) ++s16;
+                else if (is.n == 9) ++s9;
+                else if (is.n == 15) ++s15;
+            }
+        }
+        CHECK_EQ(s16, n_gdp);
+        CHECK_EQ(s9, n_gdp);
+        CHECK_EQ(s15, n_gdp);
+        CHECK_EQ((int)v2[0]->snaps.size(), 2 * n_gdp);
+    }
+
+    /* 3. Variant B (early_routed_prep=2) declares & steps cleanly at decode T=4. */
+    {
+        RadBuilder b;
+        native_encs(b);
+        setenv("RADIANCE_ML5_EARLY_ROUTED_PREP", "2", 1);
+        setenv("RADIANCE_ML5_SHEXP_OVERLAP", "2", 1);
+        RadBuildCtx ctx = build_ctx(0, 2);
+        ctx.max_tok = 64;
+        const int rc = mistrallarge5::declare(&b, f.meta(), &ctx);
+        unsetenv("RADIANCE_ML5_EARLY_ROUTED_PREP");
+        unsetenv("RADIANCE_ML5_SHEXP_OVERLAP");
+        REQUIRE_EQ(rc, RAD_OK);
+        const auto& m = *mistrallarge5::models[0];
+        CHECK_EQ(m.early_routed_prep, 2);
+        CHECK_EQ(m.shexp_overlap_mode, 2);
+        if (m.dual_lane) {
+            CHECK(std::find(b.concurrent.begin(), b.concurrent.end(), m.moe_wire.moe.eoff) !=
+                  b.concurrent.end());
+            CHECK(std::find(b.concurrent.begin(), b.concurrent.end(), m.route.x) !=
+                  b.concurrent.end());
+        }
+        auto kd = kit(b, {}, { 4 });
+        auto vd = run_passes(b, mistrallarge5::step, { kd.get() }, 0, 2);
+        CHECK_PASSES(b, vd);
+    }
+}
+
 RAD_TEST_MAIN()

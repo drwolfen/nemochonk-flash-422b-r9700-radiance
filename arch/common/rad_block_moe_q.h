@@ -796,6 +796,13 @@ struct MoeQ {
      * all-reduce itself (issue_ar), as GdnQ::step describes. */
     void pass(RadCtx* c, int64_t T, int64_t r0, int64_t rows, bool own_ar = true,
               const Beside* beside = nullptr, bool ext_scatter = false) const;
+    /* Split pass: prep (router + scatter + quant + prefetch + ct_post_k) wakes CPU-TAIL early
+     * on shortcut-MoE blocks; gemms runs the grouped GEMMs, ct_merge_k, gather, and reports. */
+    bool pass_prep(RadCtx* c, int64_t T, int64_t r0, int64_t rows, bool ext_scatter,
+                   bool* sh_first_out, bool* rfused_out, bool* sfused_out) const;
+    void pass_gemms(RadCtx* c, int64_t T, int64_t r0, int64_t rows, bool own_ar,
+                    const Beside* beside, bool ct_posted, bool sh_first,
+                    bool rfused, bool sfused) const;
     /* The heat engine's handoff, after a step's last pass (step() says what it reports). */
     void route_report(RadCtx* c) const;
     bool issues_ar(int64_t T, int64_t /*rows*/) const {
@@ -1013,7 +1020,8 @@ inline int MoeQ::declare(RadBuilder* b, Names& nm, const Geom& geom, int l,
     g = geom; c = src.cfg; w = wire; layer = l;
     ar_out = ar_out_;
     if (!w.h.cq() && !w.h.cs() && ar_out && ar_out_take == kArOutNorm) ar_out_take = kArOutExact;
-    if (c.router_score && *c.router_score) c.router_fuse = 0;
+    if (c.router_score && *c.router_score && std::strcmp(c.router_score, "sigmoid_logit") != 0)
+        c.router_fuse = 0;
     const double sh_limit = c.shared_swiglu_limit < 0 ? c.swiglu_limit : c.shared_swiglu_limit;
     /* 0 means not expert-parallel: this rank owns every expert. */
     if (c.n_expert_all <= 0) c.n_expert_all = c.n_expert;
@@ -2832,6 +2840,13 @@ inline void MoeQ::shared_up(RadCtx* c_, int64_t T, int64_t r0, int64_t rows,
  * pass-relative. Only step-tall operands (residual stream, normed input) carry the offset. */
 inline void MoeQ::pass(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool own_ar,
                           const Beside* beside, bool ext_scatter) const {
+    bool sh_first = false, rfused = false, sfused = false;
+    const bool ct_posted = pass_prep(c_, T, r0, rows, ext_scatter, &sh_first, &rfused, &sfused);
+    pass_gemms(c_, T, r0, rows, own_ar, beside, ct_posted, sh_first, rfused, sfused);
+}
+
+inline bool MoeQ::pass_prep(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool ext_scatter,
+                            bool* sh_first_out, bool* rfused_out, bool* sfused_out) const {
     /* `ne` is this rank's expert count, `ne_all` the model's: logits and top-k are model-wide,
      * everything after the scatter is this rank's slice. */
     const int64_t ne = c.n_expert, ne_all = c.n_expert_all, k = c.top_k;
@@ -2928,7 +2943,6 @@ inline void MoeQ::pass(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool own
 
     /* The rotated quantisation of the input, when the experts are rotated and the caller did not
      * write it. Unrotated, the GEMM reads `h`'s pair. */
-    const bool rot = c.expert_rot != 0;
     if (op_hq)
         RAD_ISSUE_N(c_, op_hq, rows, brow_slice(w.h.x, r0, rows, g.n_embd),
                     brow_slice(gin_q, r0, rows, g.n_embd),
@@ -2942,12 +2956,6 @@ inline void MoeQ::pass(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool own
      * in turn. Flash-Next's 16- and 32-row verify passes on two R9700: 22.1 -> 21.9 ms and
      * 31.6 -> 30.95 ms. Below, the arm fits inside the routed GEMM's time and stays beside it. */
     const bool sh_first = shared && gu_trellis && rows * k >= kSharedFirstRows;
-    /* The routed GEMMs' `split` (split_tok), on a pass that is the whole step. */
-    const int skip6 = c.cyclic6 ? (g.rank - layer % 6 + 7) % 6 : -1;
-    const int first_local = skip6 == 0 ? 1 : 0;
-    const int64_t n_local = c.cyclic6 ? n_reg - (n_reg + 5 - skip6) / 6 : n_reg;
-    const bool split_on = split_tok && r0 == 0 && rows == T;
-    const RadOperand sp = split_on ? praw(split_tok, RAD_I32, 1) : RAD_NONE;
     if (sh_first)
         shared_up(c_, T, r0, rows,
                   (rfused && router_fused_gate) || (sfused && sigmoid_scatter_gate));
@@ -2957,7 +2965,7 @@ inline void MoeQ::pass(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool own
     /* The CPU tail: host-pool experts leave the GEMMs' runs and are computed on the CPU. */
     bool ct_posted = false;
     const int ct_max_r = rad_cpu_tail_on(c_) ? rad_cpu_tail_max_rows(c_) : 0;
-    if (ct_ok && rows <= ct_max_r && rows * k <= 40960 && !op_pgu && ct_max_r > 0) {
+    if (ct_ok && rows <= ct_max_r && rows * k <= 81920 && !op_pgu && ct_max_r > 0) {
         RadCpuTail d{};
         d.layer = layer;
         d.r0 = r0; d.rows = rows; d.top_k = k; d.n_reg = n_reg;
@@ -2972,6 +2980,23 @@ inline void MoeQ::pass(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool own
         d.ue8m0 = 1;
         ct_posted = rad_cpu_tail_post(c_, &d) > 0;
     }
+    if (sh_first_out) *sh_first_out = sh_first;
+    if (rfused_out)   *rfused_out   = rfused;
+    if (sfused_out)   *sfused_out   = sfused;
+    return ct_posted;
+}
+
+inline void MoeQ::pass_gemms(RadCtx* c_, int64_t T, int64_t r0, int64_t rows, bool own_ar,
+                             const Beside* beside, bool ct_posted, bool sh_first,
+                             bool rfused, bool sfused) const {
+    const int64_t ne = c.n_expert, k = c.top_k;
+    const bool shared = op_sgate != 0;
+    const bool rot = c.expert_rot != 0;
+    const int skip6 = c.cyclic6 ? (g.rank - layer % 6 + 7) % 6 : -1;
+    const int first_local = skip6 == 0 ? 1 : 0;
+    const int64_t n_local = c.cyclic6 ? n_reg - (n_reg + 5 - skip6) / 6 : n_reg;
+    const bool split_on = split_tok && r0 == 0 && rows == T;
+    const RadOperand sp = split_on ? praw(split_tok, RAD_I32, 1) : RAD_NONE;
     /* One grouped GEMM a projection a cohort, over that cohort's window of the routing counts:
      * `eoff` sliced at its base, as the protected experts' pair does, and its own class runs --
      * the handles of a (cohort, class) run are consecutive, so class q's first entry is the place

@@ -33,18 +33,105 @@ bool env_bool_pair(const char* name, const char* alt, bool dflt) {
     return (s == "1" || s == "true");
 }
 
+int env_usize_pair(const char* name, const char* alt, int dflt, int min_val) {
+    const char* v = std::getenv(name);
+    if (!v) v = std::getenv(alt);
+    if (!v || !*v) return dflt;
+    char* end = nullptr;
+    const long n = std::strtol(v, &end, 10);
+    if (end == v || n < min_val) return dflt;
+    return (int)n;
+}
+
+float env_ratio_pair(const char* name, const char* alt, float dflt) {
+    const char* v = std::getenv(name);
+    if (!v) v = std::getenv(alt);
+    if (!v || !*v) return dflt;
+    char* end = nullptr;
+    const float f = std::strtof(v, &end);
+    if (end == v || !std::isfinite(f)) return dflt;
+    if (f < 0.0f) return 0.0f;
+    return f > 1.0f ? 1.0f : f;
+}
+
 int env_think_freeze_distinct() {
-    static const int val = []() {
-        const char* v = std::getenv("RADIANCE_THINK_FREEZE_DISTINCT");
-        if (!v) v = std::getenv("AFF_THINK_FREEZE_DISTINCT");
-        if (!v || !*v) return 56;
-        char* end = nullptr;
-        const long n = std::strtol(v, &end, 10);
-        if (end == v || n < 1) return 56;
-        return (int)n;
-    }();
+    static const int val =
+        env_usize_pair("RADIANCE_THINK_FREEZE_DISTINCT", "AFF_THINK_FREEZE_DISTINCT", 56, 1);
     return val;
 }
+
+int env_think_freeze_min_tok() {
+    static const int val =
+        env_usize_pair("RADIANCE_THINK_FREEZE_MIN_TOK", "AFF_THINK_FREEZE_MIN_TOK", 512, 1);
+    return val;
+}
+
+int env_think_freeze_window() {
+    static const int val =
+        env_usize_pair("RADIANCE_THINK_FREEZE_WINDOW", "AFF_THINK_FREEZE_WINDOW", 256, 1);
+    return val;
+}
+
+int env_think_novelty_min_tok() {
+    static const int val =
+        env_usize_pair("RADIANCE_THINK_NOVELTY_MIN_TOK", "AFF_THINK_NOVELTY_MIN_TOK", 1024, 1);
+    return val;
+}
+
+float env_think_novelty_ratio() {
+    static const float val =
+        env_ratio_pair("RADIANCE_THINK_NOVELTY_RATIO", "AFF_THINK_NOVELTY_RATIO", 0.28f);
+    return val;
+}
+
+int env_think_hesitation_max_ngram_repeat() {
+    static const int val = env_usize_pair("RADIANCE_THINK_HESITATION_MAX_NGRAM_REPEAT",
+                                          "AFF_THINK_HESITATION_MAX_NGRAM_REPEAT", 0, 0);
+    return val;
+}
+
+int env_think_hesitation_min_tok() {
+    static const int val = env_usize_pair("RADIANCE_THINK_HESITATION_MIN_TOK",
+                                          "AFF_THINK_HESITATION_MIN_TOK", 384, 4);
+    return val;
+}
+
+float env_think_4gram_min_ratio() {
+    static const float val =
+        env_ratio_pair("RADIANCE_THINK_4GRAM_MIN_RATIO", "AFF_THINK_4GRAM_MIN_RATIO", 0.0f);
+    return val;
+}
+
+int64_t count_distinct_i32(const int32_t* w, int64_t wlen) {
+    if (wlen <= 0) return 0;
+    constexpr int64_t kStackCap = 512;
+    auto count_sorted = [](int32_t* buf, int64_t n) -> int64_t {
+        std::sort(buf, buf + n);
+        int64_t uniq = 1;
+        for (int64_t i = 1; i < n; ++i)
+            if (buf[i] != buf[i - 1]) ++uniq;
+        return uniq;
+    };
+    if (wlen <= kStackCap) {
+        int32_t buf[kStackCap];
+        std::memcpy(buf, w, (size_t)wlen * sizeof(int32_t));
+        return count_sorted(buf, wlen);
+    }
+    std::vector<int32_t> buf(w, w + wlen);
+    return count_sorted(buf.data(), wlen);
+}
+
+struct Gram4 {
+    int32_t v[4];
+    bool operator<(const Gram4& o) const {
+        for (int i = 0; i < 4; ++i)
+            if (v[i] != o.v[i]) return v[i] < o.v[i];
+        return false;
+    }
+    bool operator==(const Gram4& o) const {
+        return v[0] == o.v[0] && v[1] == o.v[1] && v[2] == o.v[2] && v[3] == o.v[3];
+    }
+};
 
 }  /* namespace */
 
@@ -107,6 +194,13 @@ bool sampler_is_think_boundary_piece(std::string_view bytes) {
 bool sampler_think_freeze_tripped(const int32_t* toks, int64_t n, int distinct_max) {
     if (!toks || n <= 0) return false;
     const int dmax = distinct_max > 0 ? distinct_max : env_think_freeze_distinct();
+    const int min_tok = env_think_freeze_min_tok();
+    const int window = env_think_freeze_window();
+    const int nov_min_tok = env_think_novelty_min_tok();
+    const float nov_ratio = env_think_novelty_ratio();
+    const int hes_max = env_think_hesitation_max_ngram_repeat();
+    const int hes_min_tok = env_think_hesitation_min_tok();
+    const float hes_ratio = env_think_4gram_min_ratio();
     const int64_t short_loop_window = 1024;
     const int64_t short_loop_span = 16;
     const int64_t short_loop_repeats = 3;
@@ -130,26 +224,58 @@ bool sampler_think_freeze_tripped(const int32_t* toks, int64_t n, int distinct_m
             if (all_eq) return true;
         }
     }
-    /* 2. Distinct token collapse over trailing 256 tokens. */
-    if (n >= 512) {
-        const int64_t wlen = std::min<int64_t>(n, 256);
+    /* 2. Distinct token collapse over trailing window. */
+    if (n >= min_tok && window > 0) {
+        const int64_t wlen = std::min<int64_t>(n, window);
         const int32_t* w = toks + (n - wlen);
-        std::unordered_set<int32_t> uniq;
-        uniq.reserve((size_t)dmax + 8);
-        for (int64_t i = 0; i < wlen; ++i) {
-            uniq.insert(w[i]);
-            if ((int)uniq.size() > dmax) break;
-        }
-        if ((int)uniq.size() <= dmax) return true;
+        if (count_distinct_i32(w, wlen) <= dmax) return true;
     }
     /* 3. Low lexical novelty over trailing 512 tokens. */
-    if (n >= 1024) {
+    if (n >= nov_min_tok && nov_ratio > 0.0f) {
         const int64_t wlen = std::min<int64_t>(n, 512);
         const int32_t* w = toks + (n - wlen);
-        std::unordered_set<int32_t> uniq;
-        uniq.reserve((size_t)(wlen / 2));
-        for (int64_t i = 0; i < wlen; ++i) uniq.insert(w[i]);
-        if ((float)uniq.size() / (float)wlen < 0.28f) return true;
+        const int64_t uniq = count_distinct_i32(w, wlen);
+        if ((float)uniq / (float)wlen < nov_ratio) return true;
+    }
+    /* 4. Opt-in 4-gram hesitation-loop detector (default off: hes_max == 0). */
+    if (hes_max > 0 && n >= std::max(hes_min_tok, 4) && window >= 4) {
+        const int64_t wlen = std::min<int64_t>(n, window);
+        const int32_t* w = toks + (n - wlen);
+        if (wlen >= 4) {
+            const int64_t total = wlen - 3;
+            auto eval_4grams = [&](Gram4* grams) -> bool {
+                int64_t m = 0;
+                for (int64_t i = 0; i < total; ++i) {
+                    const int32_t a = w[i], b = w[i + 1], c = w[i + 2], d = w[i + 3];
+                    if (a == b && b == c && c == d) continue;
+                    grams[m++] = Gram4{{a, b, c, d}};
+                }
+                if (m == 0) return false;
+                std::sort(grams, grams + m);
+                int64_t uniq = 1;
+                int64_t run = 1;
+                if (run >= hes_max) return true;
+                for (int64_t i = 1; i < m; ++i) {
+                    if (grams[i] == grams[i - 1]) {
+                        ++run;
+                        if (run >= hes_max) return true;
+                    } else {
+                        ++uniq;
+                        run = 1;
+                    }
+                }
+                return n >= min_tok && hes_ratio > 0.0f &&
+                       ((float)uniq / (float)total) < hes_ratio;
+            };
+            constexpr int64_t kStackCap = 512;
+            if (total <= kStackCap) {
+                Gram4 grams[kStackCap];
+                if (eval_4grams(grams)) return true;
+            } else {
+                std::vector<Gram4> grams((size_t)total);
+                if (eval_4grams(grams.data())) return true;
+            }
+        }
     }
     return false;
 }

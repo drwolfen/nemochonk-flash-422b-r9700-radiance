@@ -4071,9 +4071,12 @@ void Engine::prefix_file_save() {
            flush_copies()) {}
     PrefixCache::FileStats st;
     const int rc = ranks_[0]->prefix.save(cfg_.prefix_cache_save, id, ck_store_.mem_arena(), &st);
-    if (rc == RAD_OK)
-        note_prefix_file("saved", cfg_.prefix_cache_save, st, ranks_[0]->prefix.block_size(), t0);
-    else if (rc == RAD_E_UNSUPPORTED)
+    if (rc == RAD_OK) {
+        if (st.entries == 0 && st.snapshots == 0 && st.sessions == 0 && st.bytes == 0)
+            RAD_INFO("prefix cache: nothing saved to %s", cfg_.prefix_cache_save.c_str());
+        else
+            note_prefix_file("saved", cfg_.prefix_cache_save, st, ranks_[0]->prefix.block_size(), t0);
+    } else if (rc == RAD_E_UNSUPPORTED)
         RAD_WARN("prefix cache: --prefix-cache-save without a host tier (--prefix-cache-mib) "
                  "saves nothing");
 }
@@ -4153,7 +4156,10 @@ int Engine::save_prefix_cache(const std::string& path, PrefixSaveStats* out, std
         if (why) *why = fmt("writing %s failed (%s)", target.c_str(), rad_strerror(rc));
         return rc;
     }
-    note_prefix_file("saved", target, st, block, t0);
+    if (st.entries == 0 && st.snapshots == 0 && st.sessions == 0 && st.bytes == 0)
+        RAD_INFO("prefix cache: nothing saved to %s", target.c_str());
+    else
+        note_prefix_file("saved", target, st, block, t0);
     if (out) {
         out->path      = target;
         out->entries   = st.entries;
@@ -4497,6 +4503,23 @@ int Engine::serve(std::unique_ptr<StallWatch> watch) {
     RAD_TRY(ckpt_stage_open());
 
     for (auto& r : ranks_) r->sampler.attach_vocab(vocab_view_.get());
+    if (cfg_.draft_suffix && vocab_view_) {
+        extern void rad_sched_set_suffix_digits(const int32_t ids[10]);
+        int32_t digit_ids[10];
+        bool ok = true;
+        std::vector<int32_t> tmp;
+        for (int d = 0; d < 10; ++d) {
+            tmp.clear();
+            const std::string s(1, (char)('0' + d));
+            if (vocab_view_->tokenize(s, &tmp) < 0 || tmp.size() != 1 || tmp[0] < 0 ||
+                vocab_view_->token_piece(tmp[0]) != s) {
+                ok = false;
+                break;
+            }
+            digit_ids[d] = tmp[0];
+        }
+        rad_sched_set_suffix_digits(ok ? digit_ids : nullptr);
+    }
 
     if (const int xs = xstats_open(); xs < 0) return xs;
 

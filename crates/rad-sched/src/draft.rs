@@ -1232,6 +1232,22 @@ pub unsafe extern "C" fn rad_rust_draft_plan_step(
         return c.plan_step(&mut [], n_rows);
     }
     let ptrs = std::slice::from_raw_parts(seq, n_seq as usize);
+    const STACK_CAP: usize = 64;
+    if ptrs.len() <= STACK_CAP {
+        let mut stack: [std::mem::MaybeUninit<&mut DraftAdapt>; STACK_CAP] =
+            [(); STACK_CAP].map(|()| std::mem::MaybeUninit::uninit());
+        for (slot, &p) in stack[..ptrs.len()].iter_mut().zip(ptrs.iter()) {
+            if p.is_null() {
+                return c.step_depth();
+            }
+            slot.write(&mut *p);
+        }
+        let refs = std::slice::from_raw_parts_mut(
+            stack.as_mut_ptr().cast::<&mut DraftAdapt>(),
+            ptrs.len(),
+        );
+        return c.plan_step(refs, n_rows);
+    }
     let mut refs = Vec::with_capacity(ptrs.len());
     for &p in ptrs {
         if p.is_null() {

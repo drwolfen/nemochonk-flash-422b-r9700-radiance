@@ -86,11 +86,11 @@ struct Sdsa {
     static constexpr int64_t kFp8Row   = 2 * kHeadDim + 4 * (2 * kHeadDim / 128); /* 528 (§5.1) */
     static constexpr double  kScale    = 0.0625;           /* head_dim ** -0.5 (§3) */
     static constexpr double  kIdxEps   = 1e-6;             /* indexer_norm_eps, both LayerNorms */
-    /* The score plane's budget: 256 MiB gives 64 rows at 1M context. Runtime slices are capped at
+    /* The score plane's budget: 64 MiB gives 16 rows at 1M context (64 rows at 256K). Runtime slices are capped at
      * kScoreL3Bytes (aligned to kScoreSliceAlign rows) so the active score buffer and FP8 index K
      * cache stay resident in L3 between scoring and selection while keeping prefill above the
      * split-select threshold M <= 32. */
-    static constexpr int64_t kScoreMaxBytes   = 256LL << 20;
+    static constexpr int64_t kScoreMaxBytes   = 64LL << 20;
     static constexpr int64_t kScoreL3Bytes    = 64LL << 20;
     static constexpr int64_t kScoreSliceAlign = 64;
 

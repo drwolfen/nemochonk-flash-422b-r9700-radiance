@@ -253,6 +253,9 @@ set(RAD_TEST_CPU_BUDGET_arch_test 15)  # every plugin's graph declared; ~10.8 s 
 set(RAD_TEST_CPU_BUDGET_device_test 50)  # the host fallback stubs rad::aql::chains, so this binary links at all and its 83 cases run: the disk-tier park and refill cases are 7 s and 3 s of that, and 40-46 s of CPU is what main and this branch both measure here
 set(RAD_TEST_CPU_BUDGET_glm5next_test 20)  # GLM-5.3-Flash's graphs and op schemas: ~4.8 s built by GCC 16, ~10.1 s by GCC 14 (the image's Ubuntu)
 set(RAD_TEST_CPU_BUDGET_declare_matrix_test 40)  # full 3-backend (libr4d/libr3d/libhalo) declare matrix across 60 cases (~20.3 s CPU under GCC 14)
+set(RAD_TEST_CPU_BUDGET_gbnf_test 15)  # sharded GBNF oracle + large grammar compile checks (~7-8 s shard0 GCC 14)
+set(RAD_TEST_CPU_BUDGET_mistrallarge5_test 15)  # MistralLarge5 / NemoChonk graphs and op schemas under -J 16
+set(RAD_TEST_CPU_BUDGET_cputail_test 20)  # CPU-TAIL kernel parity & window checks under -J 16
 
 # Binaries whose OpenMP team is busy for most of their run, so a parallel ctest counts them as a
 # team's worth of slots rather than one.

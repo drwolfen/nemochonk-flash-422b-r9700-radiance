@@ -403,7 +403,50 @@ pub fn decode_pcache<R: Read>(
     Ok(out)
 }
 
-/// Atomically writes `pcache-v120.bin` via `<path>.tmp` with mode `0600` (`O_NOFOLLOW`) and fsync.
+fn existing_nonempty_file(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    meta.file_type().is_file() && meta.len() > 1024
+}
+
+fn unlink_on_load() -> bool {
+    std::env::var("RADIANCE_PCACHE_UNLINK_ON_LOAD")
+        .ok()
+        .is_some_and(|v| v == "1")
+}
+
+fn bak_path_of(path: &Path) -> std::path::PathBuf {
+    let mut bak_os = path.as_os_str().to_os_string();
+    bak_os.push(".bak");
+    std::path::PathBuf::from(bak_os)
+}
+
+fn rotate_backup(path: &Path) {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if !meta.file_type().is_file() || meta.len() <= 1024 {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.uid() != unsafe { libc::geteuid() } {
+            return;
+        }
+    }
+    let bak = bak_path_of(path);
+    let _ = fs::remove_file(&bak);
+    // Crash-safe: hard-linking keeps `path` present until rename(tmp, path) replaces it.
+    if fs::hard_link(path, &bak).is_err() {
+        let _ = fs::rename(path, &bak);
+    }
+}
+
+/// Atomically writes `pcache-v120.bin` via `<path>.tmp` with mode `0600` (`O_NOFOLLOW`),
+/// backup rotation (`.bak`), and fsync. Skips empty saves when an existing non-empty cache
+/// file or `.bak` is present.
 pub fn write_pcache_file(
     path: &Path,
     identity: &str,
@@ -412,6 +455,13 @@ pub fn write_pcache_file(
     block_size: i64,
     file: &PcacheFile,
 ) -> Result<PcacheFileStats, i32> {
+    if file.entries.is_empty()
+        && file.snapshots.is_empty()
+        && file.sessions.is_empty()
+        && (existing_nonempty_file(path) || existing_nonempty_file(&bak_path_of(path)))
+    {
+        return Ok(PcacheFileStats::default());
+    }
     let mut tmp_os = path.as_os_str().to_os_string();
     tmp_os.push(".tmp");
     let tmp_path = std::path::PathBuf::from(tmp_os);
@@ -450,6 +500,7 @@ pub fn write_pcache_file(
             return Err(e);
         }
     };
+    rotate_backup(path);
     if fs::rename(&tmp_path, path).is_err() {
         let _ = fs::remove_file(&tmp_path);
         return Err(RAD_E_IO);
@@ -462,7 +513,8 @@ pub fn write_pcache_file(
     })
 }
 
-/// Reads and unlinks a `pcache-v120.bin` file once (matching `PrefixCache::load`).
+/// Reads a `pcache-v120.bin` file (retained across restarts unless `RADIANCE_PCACHE_UNLINK_ON_LOAD=1`),
+/// falling back to `<path>.bak` if the primary file is missing or unusable.
 pub fn read_pcache_file(
     path: &Path,
     identity: &str,
@@ -470,52 +522,69 @@ pub fn read_pcache_file(
     ck_bytes: i64,
     block_size: i64,
 ) -> Result<(PcacheFile, PcacheFileStats), i32> {
-    #[cfg(unix)]
-    let open_res = {
-        use std::os::unix::fs::OpenOptionsExt;
-        OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(path)
-    };
-    #[cfg(not(unix))]
-    let open_res = OpenOptions::new().read(true).open(path);
+    let load_one = |fpath: &Path| -> Result<(PcacheFile, PcacheFileStats), i32> {
+        #[cfg(unix)]
+        let open_res = {
+            use std::os::unix::fs::OpenOptionsExt;
+            OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+                .open(fpath)
+        };
+        #[cfg(not(unix))]
+        let open_res = OpenOptions::new().read(true).open(fpath);
 
-    let f = match open_res {
-        Ok(f) => f,
-        Err(e) => {
-            return Err(if e.kind() == std::io::ErrorKind::NotFound {
-                RAD_E_NOTFOUND
-            } else {
-                RAD_E_IO
-            });
+        let f = match open_res {
+            Ok(f) => f,
+            Err(e) => {
+                return Err(if e.kind() == std::io::ErrorKind::NotFound {
+                    RAD_E_NOTFOUND
+                } else {
+                    RAD_E_IO
+                });
+            }
+        };
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let meta = f.metadata().map_err(|_| RAD_E_FORMAT)?;
+            let euid = unsafe { libc::geteuid() };
+            if !meta.file_type().is_file() || meta.uid() != euid || (meta.mode() & 0o022) != 0 {
+                return Err(RAD_E_FORMAT);
+            }
         }
-    };
-    let _ = fs::remove_file(path);
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let meta = f.metadata().map_err(|_| RAD_E_FORMAT)?;
-        let euid = unsafe { libc::geteuid() };
-        if !meta.file_type().is_file() || meta.uid() != euid || (meta.mode() & 0o022) != 0 {
+        if unlink_on_load() {
+            let _ = fs::remove_file(fpath);
+        }
+
+        let bytes = f.metadata().map(|m| m.len() as i64).unwrap_or(0);
+        let br = BufReader::new(f);
+        let parsed = decode_pcache(br, identity, slot_bytes, ck_bytes, block_size)?;
+        let stats = PcacheFileStats {
+            entries: parsed.entries.len() as i64,
+            snapshots: parsed.snapshots.len() as i64,
+            sessions: parsed.sessions.len() as i64,
+            bytes,
+        };
+        if stats.entries < 0 || RAD_OK != 0 {
             return Err(RAD_E_FORMAT);
         }
-    }
-
-    let bytes = f.metadata().map(|m| m.len() as i64).unwrap_or(0);
-    let br = BufReader::new(f);
-    let parsed = decode_pcache(br, identity, slot_bytes, ck_bytes, block_size)?;
-    let stats = PcacheFileStats {
-        entries: parsed.entries.len() as i64,
-        snapshots: parsed.snapshots.len() as i64,
-        sessions: parsed.sessions.len() as i64,
-        bytes,
+        Ok((parsed, stats))
     };
-    if stats.entries < 0 || RAD_OK != 0 {
-        return Err(RAD_E_FORMAT);
+
+    match load_one(path) {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            let bak = bak_path_of(path);
+            if fs::symlink_metadata(&bak).is_ok_and(|m| m.file_type().is_file()) {
+                load_one(&bak)
+            } else {
+                Err(e)
+            }
+        }
     }
-    Ok((parsed, stats))
 }
 
 // ------------------------------------------------------------------ C ABI
@@ -624,6 +693,13 @@ pub unsafe extern "C" fn rad_rust_pcache_write_file(
     let path_str = std::ffi::CStr::from_ptr(path).to_string_lossy();
     let id_str = std::ffi::CStr::from_ptr(identity).to_string_lossy();
     let p = Path::new(path_str.as_ref());
+    if n_entries == 0
+        && n_snaps == 0
+        && n_sessions == 0
+        && (existing_nonempty_file(p) || existing_nonempty_file(&bak_path_of(p)))
+    {
+        return RAD_OK;
+    }
     let mut tmp_os = p.as_os_str().to_os_string();
     tmp_os.push(".tmp");
     let tmp_path = std::path::PathBuf::from(tmp_os);
@@ -744,6 +820,7 @@ pub unsafe extern "C" fn rad_rust_pcache_write_file(
     if !out_bytes.is_null() {
         *out_bytes = bytes;
     }
+    rotate_backup(p);
     if fs::rename(&tmp_path, p).is_err() {
         let _ = fs::remove_file(&tmp_path);
         return RAD_E_IO;
@@ -832,7 +909,6 @@ pub unsafe extern "C" fn rad_rust_pcache_read_file(
             };
         }
     };
-    let _ = fs::remove_file(p);
 
     #[cfg(unix)]
     {
@@ -848,6 +924,10 @@ pub unsafe extern "C" fn rad_rust_pcache_read_file(
 
     if !ready || slot_bytes < 0 || ck_bytes < 0 || block_size <= 0 {
         return cold("this server has no host tier to load it into");
+    }
+
+    if unlink_on_load() {
+        let _ = fs::remove_file(p);
     }
 
     let file_len = f.metadata().map(|m| m.len() as i64).unwrap_or(0);
@@ -1121,5 +1201,61 @@ mod tests {
             .unwrap_err(),
             RAD_E_FORMAT
         );
+    }
+
+    #[test]
+    fn pcache_file_retains_on_load_rotates_bak_skips_empty_and_falls_back() {
+        let dir = std::env::temp_dir().join(format!("rad_pcache_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("pcache.bin");
+        let bak = bak_path_of(&p);
+
+        let block_size = 4i64;
+        let slot_bytes = 2048i64; // > 1024 so existing_nonempty_file triggers
+        let ck_bytes = 0i64;
+        let identity = "nemochonk-test";
+        let toks = vec![1, 2, 3, 4];
+        let k0 = chain_block_hash(BlockHash::default(), &toks, &[], 0);
+        let pf1 = PcacheFile {
+            entries: vec![PcacheEntry {
+                key: k0,
+                age_ns: 10,
+                depth: 0,
+                n_children: 1,
+                tokens: toks.clone(),
+                slot_bytes: vec![0x11; slot_bytes as usize],
+            }],
+            snapshots: vec![],
+            sessions: vec![],
+        };
+        write_pcache_file(&p, identity, slot_bytes, ck_bytes, block_size, &pf1).unwrap();
+        assert!(p.exists());
+        assert!(!bak.exists());
+
+        // Default load retains file.
+        let (loaded, _) = read_pcache_file(&p, identity, slot_bytes, ck_bytes, block_size).unwrap();
+        assert_eq!(loaded.entries.len(), 1);
+        assert!(p.exists());
+
+        // Empty save preserves existing non-empty file.
+        let empty = PcacheFile::default();
+        let empty_st =
+            write_pcache_file(&p, identity, slot_bytes, ck_bytes, block_size, &empty).unwrap();
+        assert_eq!(empty_st.bytes, 0);
+        assert!(existing_nonempty_file(&p));
+
+        // Second non-empty save rotates previous file to .bak.
+        let mut pf2 = pf1.clone();
+        pf2.entries[0].slot_bytes = vec![0x22; slot_bytes as usize];
+        write_pcache_file(&p, identity, slot_bytes, ck_bytes, block_size, &pf2).unwrap();
+        assert!(bak.exists());
+
+        // Corrupt primary -> falls back to .bak (pf1).
+        fs::write(&p, b"corrupt").unwrap();
+        let (fb, _) = read_pcache_file(&p, identity, slot_bytes, ck_bytes, block_size).unwrap();
+        assert_eq!(fb.entries[0].slot_bytes[0], 0x11);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

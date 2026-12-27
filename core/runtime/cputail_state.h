@@ -140,6 +140,7 @@ struct CtLayer {
     int     fmt = kCtFmtI8;
     bool    bound = false;
     bool    seen = false;
+    bool    d_maps_ok = false;        /* true once d_maps VRAM mirror slice is synced */
     int     unready = 0;              /* posts that found a GEMM table not made yet */
 };
 
@@ -162,8 +163,9 @@ struct CtState {
     int      gpu_share = 0;            /* RADIANCE_CPU_TAIL_GPU_SHARE (0..4) */
     int      gpu_min_host = 5;         /* RADIANCE_CPU_TAIL_GPU_MIN_HOST */
     int      prefill_max_exp_rows = 0; /* RADIANCE_CPU_TAIL_PREFILL_MAX_EXPERT_ROWS (>= 0) */
+    CtBalanceCfg bal = ct_balance_defaults();
     int      dn_chunk = 32;            /* RADIANCE_CPUTAIL_DN_CHUNK (16/32/64/128) */
-    bool     par_prep = false;         /* parallelize activation prep across workers when rows > 8 */
+    bool     par_prep = false;         /* parallelize activation prep across workers when rows >= 2 */
     bool     defer_scratch_zero = false; /* first-touch CtAlignedBufs in pinned worker 0 */
     std::atomic<bool> scratch_ready{ false };
     int      check = 0;
@@ -181,6 +183,9 @@ struct CtState {
     /* Device. */
     CtCtl*    ctl = nullptr;
     float*    fb = nullptr;            /* the merge fallback's gate_up rows */
+    size_t    fb_floats = 0;           /* allocated capacity of fb in floats */
+    uint8_t*  d_maps = nullptr;        /* [kCtMaxLayers][kCtMaxNe] VRAM servability bitmap (512 B/layer) */
+    std::vector<uint8_t> h_dmaps;      /* host mirror copied to d_maps on layer bind */
     std::vector<CtLayer> layers;
 
     /* The workers. Thread 0 waits for the mailbox and lays out the work; all of them run it. */
@@ -319,6 +324,8 @@ bool ct_mx_avx512_prep_e4m3_test(const uint8_t* aq32, const float* as, int16_t* 
 bool ct_mx_avx512_relu2c_32_test(const float* in32, float limit, int rround, float* out32);
 bool ct_mx_avx512_quant_blk32_test(const float* hg32, int ue8m0, int16_t* ev, int16_t* od,
                                    float* sc_out);
+bool ct_mx_avx512_quant_zmm_pair_test(const float* ev16, const float* od16, float am, float sc_in,
+                                      int16_t* ev_out, int16_t* od_out, float* sc_out);
 void ct_dot_test(int isa, const int8_t* w, const uint16_t* ws, int nb, const int8_t* const* a,
                  const float* const* asc, int nr, float* out);
 

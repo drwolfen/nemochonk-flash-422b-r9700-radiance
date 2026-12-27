@@ -331,8 +331,8 @@ TEST(sdsa_fp8_row_i8g128_fuses_attn_quant) {
     CHECK_EQ(n_had_long, 3);
 }
 
-/* The score buffer is flat 1D (256 MiB = 128 * 524288 floats at 524288 max_ctx) and packs rows
- * against live_cols: short contexts fit in one slice, while full-context steps slice at 128 rows. */
+/* The score buffer is flat 1D (64 MiB = 32 * 524288 floats at 524288 max_ctx) and packs rows
+ * against live_cols: short contexts fit in one slice, while full-context steps slice at 32 rows. */
 TEST(sdsa_slices_scoring_past_the_plane) {
     const Geom g = sdsa_geom(false, 1, 0, 512, 524288);
     auto x = build(g, false);
@@ -341,7 +341,7 @@ TEST(sdsa_slices_scoring_past_the_plane) {
     const RecBuf* sbuf = find_b(B.b, "sdsa.scores");
     REQUIRE(sbuf);
     CHECK_EQ(sbuf->d.rank, 1);
-    CHECK_EQ(sbuf->d.shape[0], (int64_t)128 * 524288);
+    CHECK_EQ(sbuf->d.shape[0], (int64_t)32 * 524288);
     std::vector<std::string> ops;
     run_step(B, {}, { 256, 256 }, 512, &ops, 2500);
     int n_score = 0;

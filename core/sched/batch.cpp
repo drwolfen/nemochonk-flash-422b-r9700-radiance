@@ -561,7 +561,9 @@ BatchBuilder::MediaBytes BatchBuilder::media_bytes() {
         enc_segs_ = std::max<int64_t>(enc_segs_, e->max_patches / (e->merge > 0 ? e->merge : 1) + 1);
     }
     /* A cross-attending encoder's rows are not tokens: every sequence stages its whole clip, so
-     * the plane holds as many rows as max_seqs clips of them, not one step's tokens. */
+     * the plane holds as many rows as max_seqs clips of them, not one step's tokens. For
+     * non-cross-attending encoders (e.g. Pixtral), cap mm_plane_ to max(4096, merged_rows) so a
+     * 32K text step doesn't permanently reserve 370+ MiB of vision staging VRAM. */
     mm_plane_ = max_tok_;
     if (cross_) {
         int64_t rows = 0;
@@ -569,6 +571,18 @@ BatchBuilder::MediaBytes BatchBuilder::media_bytes() {
             if (e->modalities != 0 && e->cross != 0 && e->merge > 0)
                 rows = std::max(rows, e->max_patches / e->merge);
         mm_plane_ = std::max<int64_t>(max_tok_, max_seqs_ * rows);
+    } else if (n_embd_ > 0) {
+        int64_t merged_rows = 0;
+        for (const RadEncoderDecl* e : { &prog_->encoder, &prog_->audio_encoder })
+            if (e->modalities != 0 && e->merge > 0)
+                merged_rows = std::max(merged_rows, e->max_patches / e->merge);
+        int64_t cap = std::max<int64_t>(4096, merged_rows);
+        if (const char* ev = std::getenv("RADIANCE_MM_PLANE_MAX_ROWS")) {
+            char* endp = nullptr;
+            const long long v = std::strtoll(ev, &endp, 10);
+            if (endp != ev && v > 0) cap = std::max<int64_t>((int64_t)v, merged_rows);
+        }
+        mm_plane_ = std::min<int64_t>(max_tok_, cap);
     }
     MediaBytes m;
     const int64_t planes = 1 + mm_aux_count_;

@@ -1609,7 +1609,7 @@ HttpResponse Server::streaming_completion(const HttpRequest& req, OaiRequest& r)
                 if (st->r.endpoint == Endpoint::Chat) out += g.delta->error_chunk(e, gt, u);
                 else out += sse_error(e);
             }
-            if (st->r.shape == ApiShape::OpenAI) out += SSE_DONE;
+            /* Do not emit trailing [DONE] after error chunks on shutdown. */
             st->done_sent = true;
             self->record(st->r, st->gens, Finish::Cancelled);
             self->retire(st->gens);
@@ -1781,8 +1781,9 @@ HttpResponse Server::streaming_completion(const HttpRequest& req, OaiRequest& r)
             }
 
             /* Anthropic's stream ends with message_stop and the Responses API's with
-             * response.completed, which final_chunk wrote; chat completions' with [DONE]. */
-            if (st->r.shape == ApiShape::OpenAI) out += SSE_DONE;
+             * response.completed, which final_chunk wrote; chat completions' with [DONE]. Omit on
+             * zero-token failure so no [DONE] trails an error event. */
+            if (st->r.shape == ApiShape::OpenAI && !(any_failed && !any_sent)) out += SSE_DONE;
             st->done_sent = true;
             self->record(st->r, st->gens, overall);
             self->retire(st->gens);
