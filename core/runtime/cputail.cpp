@@ -30,9 +30,10 @@
 extern "C" int rad_ct_wall_clock_khz(int) { return 100000; }
 extern "C" int rad_ct_pci_bus_id(int, char*, int) { return -1; }
 extern "C" int rad_ct_post_launch(int32_t*, int32_t*, int32_t*, int, int, void* const*,
-                                  rad::CtPools, const int8_t*, const float*, int, int, int, int,
-                                  int, int, int, int, int, rad::CtBox*, const uint32_t*,
-                                  rad::CtCtl*, int, int, int, int, int, float, int, int, void*) {
+                                  const uint8_t*, rad::CtPools, const int8_t*, const float*,
+                                  int, int, int, int, int, int, int, int, rad::CtBalanceCfg,
+                                  int, rad::CtBox*, const uint32_t*, rad::CtCtl*, int, int, int,
+                                  int, int, float, int, int, void*) {
     return -1;
 }
 extern "C" int rad_ct_merge_launch(rad::CtCtl*, const uint32_t*, const uint16_t*, uint16_t*, int,
@@ -69,6 +70,14 @@ constexpr uint32_t kNapCycles = 20000;   /* MWAITX timer, TSC cycles (~4 us) */
 int env_int(const char* k, int dflt) {
     const char* v = std::getenv(k);
     return v && *v ? std::atoi(v) : dflt;
+}
+
+[[maybe_unused]] float env_float(const char* k, float dflt) {
+    const char* v = std::getenv(k);
+    if (!v || !*v) return dflt;
+    char* end = nullptr;
+    const float f = std::strtof(v, &end);
+    return (end != v && std::isfinite(f)) ? f : dflt;
 }
 
 bool ct_have_mwaitx() {
@@ -566,21 +575,29 @@ __attribute__((target("avx512f,avx512bw"))) inline void quant_zmm_pair_to_i16_av
         *sc_out = 0.0f;
         return;
     }
-    int ex = 0;
-    std::frexpf(am, &ex);
-    const __m512 inv = _mm512_set1_ps(std::ldexpf(1.0f, 15 - ex));
-    *sc_out = std::ldexpf(1.0f, ex - 16) * sc_in;
+    /* Bit-exact IEEE-754 replacement for frexpf(am, &ex) + ldexpf(1, 15-ex) / ldexpf(1, ex-16).
+     * Because am > 1e-30f, biased exponent `be` is strictly normal (>= 27). */
+    uint32_t am_bits;
+    std::memcpy(&am_bits, &am, 4);
+    const uint32_t be = (am_bits >> 23) & 0xffu;
+    float inv_f, sc_f;
+    if (__builtin_expect(be != 0xffu, 1)) {
+        const uint32_t inv_bits = (268u - be) << 23;
+        const uint32_t sc_bits  = (be - 15u) << 23;
+        std::memcpy(&inv_f, &inv_bits, 4);
+        std::memcpy(&sc_f, &sc_bits, 4);
+    } else {
+        int ex = 0;
+        std::frexpf(am, &ex);
+        inv_f = std::ldexpf(1.0f, 15 - ex);
+        sc_f = std::ldexpf(1.0f, ex - 16);
+    }
+    const __m512 inv = _mm512_set1_ps(inv_f);
+    *sc_out = sc_f * sc_in;
     const __m512i qev = _mm512_cvtps_epi32(_mm512_mul_ps(ev, inv));
     const __m512i qod = _mm512_cvtps_epi32(_mm512_mul_ps(od, inv));
     _mm256_storeu_si256((__m256i*)dev, _mm512_cvtepi32_epi16(qev));
     _mm256_storeu_si256((__m256i*)dod, _mm512_cvtepi32_epi16(qod));
-}
-
-__attribute__((target("avx512f,avx512bw"))) void quant_blk32_to_i16_avx512bw(
-    const float* ev, const float* od, float am, float sc_in,
-    int16_t* dev, int16_t* dod, float* sc_out) {
-    quant_zmm_pair_to_i16_avx512bw(_mm512_loadu_ps(ev), _mm512_loadu_ps(od), am, sc_in,
-                                   dev, dod, sc_out);
 }
 
 __attribute__((target("avx512f,avx512bw,fma"))) inline void mx_quant_zmm_blk32_i16_avx512bw(
@@ -648,8 +665,8 @@ __attribute__((target("avx512f,avx512bw,fma"))) void prep_row_mxfp4_i16_avx512bw
 }
 
 /* Low-register-pressure AVX-512BW MXFP4 i16*i16 -> i32 GEMV (Skylake-SP safe: NO vnni/bf16).
- * Processes 64 bytes (4 blocks = 128 weights) per iteration in two 32-byte halves to keep live
- * ZMMs well below 32 (zero stack spills even at R=4). */
+ * For R<=2, caches unpacked halves across WRows; for R>=3, unpacks one wr at a time and loads
+ * ae/ao/sc inside the r loop so live ZMMs stay <= 26 (zero stack spills). */
 template <int R, int WRows, bool OuterPf>
 __attribute__((target("avx512f,avx512bw,fma"))) inline void dot_mx_i16_loreg_avx512bw(
     const uint8_t* w0, int64_t ws, const uint8_t* s0, int64_t ss, int ng,
@@ -670,85 +687,120 @@ __attribute__((target("avx512f,avx512bw,fma"))) inline void dot_mx_i16_loreg_avx
     }
 
     int g = 0;
-    for (; g + 4 <= ng; g += 4) {
-        __m512i lo[WRows], hi[WRows];
-        for (int wr = 0; wr < WRows; ++wr) {
-            if constexpr (OuterPf) {
-                if (pf_ok)
-                    _mm_prefetch((const char*)(w0 + (int64_t)(wr + WRows) * ws + (int64_t)g * 16), _MM_HINT_T0);
-            }
-            const __m512i raw = _mm512_loadu_si512(w0 + (int64_t)wr * ws + (int64_t)g * 16);
-            lo[wr] = _mm512_shuffle_epi8(lut, _mm512_and_si512(raw, mask0f));
-            hi[wr] = _mm512_shuffle_epi8(lut, _mm512_and_si512(_mm512_srli_epi16(raw, 4), mask0f));
-        }
-        /* Half 0: blocks (g, g+1) */
-        {
-            __m512i ae[R], ao[R];
-            __m512 sc[R];
+    if constexpr (R >= 3) {
+        /* Process 32 bytes (2 blocks) per step so GCC cannot hoist two halves of activations
+         * across wr and live ZMMs stay well below 32 (zero stack spills even at R=4, WRows=4). */
+        const __m256i lut256 = _mm256_broadcastsi128_si256(
+            _mm_setr_epi8(0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12));
+        const __m256i mask0f256 = _mm256_set1_epi8(0x0f);
+        for (; g + 2 <= ng; g += 2) {
             for (int r = 0; r < R; ++r) {
-                ae[r] = _mm512_loadu_si512(a_ev[r] + (size_t)g * 16);
-                ao[r] = _mm512_loadu_si512(a_od[r] + (size_t)g * 16);
-                if constexpr (R > 1) {
-                    sc[r] = _mm512_mask_mov_ps(_mm512_set1_ps(a_sc[r][g]), (__mmask16)0xFF00u,
-                                               _mm512_set1_ps(a_sc[r][g + 1]));
+                const __m512i ae = _mm512_loadu_si512(a_ev[r] + (size_t)g * 16);
+                const __m512i ao = _mm512_loadu_si512(a_od[r] + (size_t)g * 16);
+                const float as0 = a_sc[r][g], as1 = a_sc[r][g + 1];
+                for (int wr = 0; wr < WRows; ++wr) {
+                    if constexpr (OuterPf) {
+                        if (pf_ok && r == 0 && ((g & 2) == 0))
+                            _mm_prefetch((const char*)(w0 + (int64_t)(wr + WRows) * ws + (int64_t)g * 16),
+                                         _MM_HINT_T0);
+                    }
+                    const __m256i rh = _mm256_loadu_si256(
+                        (const __m256i*)(w0 + (int64_t)wr * ws + (int64_t)g * 16));
+                    const __m512i we = _mm512_cvtepi8_epi16(
+                        _mm256_shuffle_epi8(lut256, _mm256_and_si256(rh, mask0f256)));
+                    const __m512i wo = _mm512_cvtepi8_epi16(
+                        _mm256_shuffle_epi8(lut256, _mm256_and_si256(_mm256_srli_epi16(rh, 4), mask0f256)));
+                    const uint8_t* sg = s0 + (int64_t)wr * ss + g;
+                    const __m512 sv = _mm512_mask_mov_ps(
+                        _mm512_set1_ps(kMxE8m0Lut.v[sg[0]] * as0), (__mmask16)0xFF00u,
+                        _mm512_set1_ps(kMxE8m0Lut.v[sg[1]] * as1));
+                    const __m512i d = _mm512_add_epi32(_mm512_madd_epi16(we, ae),
+                                                       _mm512_madd_epi16(wo, ao));
+                    f[wr][r] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), sv, f[wr][r]);
                 }
             }
+        }
+    } else for (; g + 4 <= ng; g += 4) {
+        {
+            __m512i lo[WRows], hi[WRows];
             for (int wr = 0; wr < WRows; ++wr) {
-                const __m512i we = _mm512_cvtepi8_epi16(_mm512_castsi512_si256(lo[wr]));
-                const __m512i wo = _mm512_cvtepi8_epi16(_mm512_castsi512_si256(hi[wr]));
-                const uint8_t* sg = s0 + (int64_t)wr * ss + g;
-                if constexpr (R == 1) {
-                    const __m512 sv = _mm512_mask_mov_ps(
-                        _mm512_set1_ps(kMxE8m0Lut.v[sg[0]] * a_sc[0][g]), (__mmask16)0xFF00u,
-                        _mm512_set1_ps(kMxE8m0Lut.v[sg[1]] * a_sc[0][g + 1]));
-                    const __m512i d = _mm512_add_epi32(_mm512_madd_epi16(we, ae[0]),
-                                                       _mm512_madd_epi16(wo, ao[0]));
-                    f[wr][0] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), sv, f[wr][0]);
-                } else {
-                    const __m512 wsv = _mm512_mask_mov_ps(
-                        _mm512_set1_ps(kMxE8m0Lut.v[sg[0]]), (__mmask16)0xFF00u,
-                        _mm512_set1_ps(kMxE8m0Lut.v[sg[1]]));
-                    for (int r = 0; r < R; ++r) {
-                        const __m512i d = _mm512_add_epi32(_mm512_madd_epi16(we, ae[r]),
-                                                           _mm512_madd_epi16(wo, ao[r]));
-                        f[wr][r] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), _mm512_mul_ps(wsv, sc[r]),
-                                                   f[wr][r]);
+                if constexpr (OuterPf) {
+                    if (pf_ok)
+                        _mm_prefetch((const char*)(w0 + (int64_t)(wr + WRows) * ws + (int64_t)g * 16), _MM_HINT_T0);
+                }
+                const __m512i raw = _mm512_loadu_si512(w0 + (int64_t)wr * ws + (int64_t)g * 16);
+                lo[wr] = _mm512_shuffle_epi8(lut, _mm512_and_si512(raw, mask0f));
+                hi[wr] = _mm512_shuffle_epi8(lut, _mm512_and_si512(_mm512_srli_epi16(raw, 4), mask0f));
+            }
+            /* Half 0: blocks (g, g+1) */
+            {
+                __m512i ae[R], ao[R];
+                __m512 sc[R];
+                for (int r = 0; r < R; ++r) {
+                    ae[r] = _mm512_loadu_si512(a_ev[r] + (size_t)g * 16);
+                    ao[r] = _mm512_loadu_si512(a_od[r] + (size_t)g * 16);
+                    if constexpr (R > 1) {
+                        sc[r] = _mm512_mask_mov_ps(_mm512_set1_ps(a_sc[r][g]), (__mmask16)0xFF00u,
+                                                   _mm512_set1_ps(a_sc[r][g + 1]));
+                    }
+                }
+                for (int wr = 0; wr < WRows; ++wr) {
+                    const __m512i we = _mm512_cvtepi8_epi16(_mm512_castsi512_si256(lo[wr]));
+                    const __m512i wo = _mm512_cvtepi8_epi16(_mm512_castsi512_si256(hi[wr]));
+                    const uint8_t* sg = s0 + (int64_t)wr * ss + g;
+                    if constexpr (R == 1) {
+                        const __m512 sv = _mm512_mask_mov_ps(
+                            _mm512_set1_ps(kMxE8m0Lut.v[sg[0]] * a_sc[0][g]), (__mmask16)0xFF00u,
+                            _mm512_set1_ps(kMxE8m0Lut.v[sg[1]] * a_sc[0][g + 1]));
+                        const __m512i d = _mm512_add_epi32(_mm512_madd_epi16(we, ae[0]),
+                                                           _mm512_madd_epi16(wo, ao[0]));
+                        f[wr][0] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), sv, f[wr][0]);
+                    } else {
+                        const __m512 wsv = _mm512_mask_mov_ps(
+                            _mm512_set1_ps(kMxE8m0Lut.v[sg[0]]), (__mmask16)0xFF00u,
+                            _mm512_set1_ps(kMxE8m0Lut.v[sg[1]]));
+                        for (int r = 0; r < R; ++r) {
+                            const __m512i d = _mm512_add_epi32(_mm512_madd_epi16(we, ae[r]),
+                                                               _mm512_madd_epi16(wo, ao[r]));
+                            f[wr][r] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), _mm512_mul_ps(wsv, sc[r]),
+                                                       f[wr][r]);
+                        }
                     }
                 }
             }
-        }
-        /* Half 1: blocks (g+2, g+3) */
-        {
-            __m512i ae[R], ao[R];
-            __m512 sc[R];
-            for (int r = 0; r < R; ++r) {
-                ae[r] = _mm512_loadu_si512(a_ev[r] + (size_t)(g + 2) * 16);
-                ao[r] = _mm512_loadu_si512(a_od[r] + (size_t)(g + 2) * 16);
-                if constexpr (R > 1) {
-                    sc[r] = _mm512_mask_mov_ps(_mm512_set1_ps(a_sc[r][g + 2]), (__mmask16)0xFF00u,
-                                               _mm512_set1_ps(a_sc[r][g + 3]));
+            /* Half 1: blocks (g+2, g+3) */
+            {
+                __m512i ae[R], ao[R];
+                __m512 sc[R];
+                for (int r = 0; r < R; ++r) {
+                    ae[r] = _mm512_loadu_si512(a_ev[r] + (size_t)(g + 2) * 16);
+                    ao[r] = _mm512_loadu_si512(a_od[r] + (size_t)(g + 2) * 16);
+                    if constexpr (R > 1) {
+                        sc[r] = _mm512_mask_mov_ps(_mm512_set1_ps(a_sc[r][g + 2]), (__mmask16)0xFF00u,
+                                                   _mm512_set1_ps(a_sc[r][g + 3]));
+                    }
                 }
-            }
-            for (int wr = 0; wr < WRows; ++wr) {
-                const __m512i we = _mm512_cvtepi8_epi16(_mm512_extracti64x4_epi64(lo[wr], 1));
-                const __m512i wo = _mm512_cvtepi8_epi16(_mm512_extracti64x4_epi64(hi[wr], 1));
-                const uint8_t* sg = s0 + (int64_t)wr * ss + g + 2;
-                if constexpr (R == 1) {
-                    const __m512 sv = _mm512_mask_mov_ps(
-                        _mm512_set1_ps(kMxE8m0Lut.v[sg[0]] * a_sc[0][g + 2]), (__mmask16)0xFF00u,
-                        _mm512_set1_ps(kMxE8m0Lut.v[sg[1]] * a_sc[0][g + 3]));
-                    const __m512i d = _mm512_add_epi32(_mm512_madd_epi16(we, ae[0]),
-                                                       _mm512_madd_epi16(wo, ao[0]));
-                    f[wr][0] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), sv, f[wr][0]);
-                } else {
-                    const __m512 wsv = _mm512_mask_mov_ps(
-                        _mm512_set1_ps(kMxE8m0Lut.v[sg[0]]), (__mmask16)0xFF00u,
-                        _mm512_set1_ps(kMxE8m0Lut.v[sg[1]]));
-                    for (int r = 0; r < R; ++r) {
-                        const __m512i d = _mm512_add_epi32(_mm512_madd_epi16(we, ae[r]),
-                                                           _mm512_madd_epi16(wo, ao[r]));
-                        f[wr][r] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), _mm512_mul_ps(wsv, sc[r]),
-                                                   f[wr][r]);
+                for (int wr = 0; wr < WRows; ++wr) {
+                    const __m512i we = _mm512_cvtepi8_epi16(_mm512_extracti64x4_epi64(lo[wr], 1));
+                    const __m512i wo = _mm512_cvtepi8_epi16(_mm512_extracti64x4_epi64(hi[wr], 1));
+                    const uint8_t* sg = s0 + (int64_t)wr * ss + g + 2;
+                    if constexpr (R == 1) {
+                        const __m512 sv = _mm512_mask_mov_ps(
+                            _mm512_set1_ps(kMxE8m0Lut.v[sg[0]] * a_sc[0][g + 2]), (__mmask16)0xFF00u,
+                            _mm512_set1_ps(kMxE8m0Lut.v[sg[1]] * a_sc[0][g + 3]));
+                        const __m512i d = _mm512_add_epi32(_mm512_madd_epi16(we, ae[0]),
+                                                           _mm512_madd_epi16(wo, ao[0]));
+                        f[wr][0] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), sv, f[wr][0]);
+                    } else {
+                        const __m512 wsv = _mm512_mask_mov_ps(
+                            _mm512_set1_ps(kMxE8m0Lut.v[sg[0]]), (__mmask16)0xFF00u,
+                            _mm512_set1_ps(kMxE8m0Lut.v[sg[1]]));
+                        for (int r = 0; r < R; ++r) {
+                            const __m512i d = _mm512_add_epi32(_mm512_madd_epi16(we, ae[r]),
+                                                               _mm512_madd_epi16(wo, ao[r]));
+                            f[wr][r] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), _mm512_mul_ps(wsv, sc[r]),
+                                                       f[wr][r]);
+                        }
                     }
                 }
             }
@@ -801,6 +853,167 @@ __attribute__((target("avx512f,avx512bw,fma"))) void dot_mx_i16_nw_avx512bw(
         break;
     default: break;
     }
+}
+
+/* Static zero activation padding so nr=5..7 and nr=9..15 run through r8_2w/r16_1w in one pass. */
+static_assert(kCtMaxFf >= kCtMaxEmbd, "zero activation buffer must cover both n_embd and ff");
+alignas(64) const int16_t kZeroMxI16[kCtMaxFf / 2] = {};
+alignas(64) const float   kZeroMxF32[kCtMaxFf / 32] = {};
+
+/* Specialized R=2, WRows=6 AVX-512BW MXFP4 microkernel (12 f + 16 = 28 ZMM, 0 spills,
+ * 1.5x activation reuse vs WRows=4). */
+__attribute__((target("avx512f,avx512bw,fma"))) void dot_mx_i16_r2_6w_avx512bw(
+    const uint8_t* w0, int64_t ws, const uint8_t* s0, int64_t ss, int ng,
+    const int16_t* const* a_ev, const int16_t* const* a_od, const float* const* a_sc,
+    bool pf_ok, float* out, int out_stride) {
+    const __m256i lut256 = _mm256_broadcastsi128_si256(
+        _mm_setr_epi8(0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12));
+    const __m256i mask0f256 = _mm256_set1_epi8(0x0f);
+    __m512 f[6][2];
+    for (int wr = 0; wr < 6; ++wr) {
+        f[wr][0] = _mm512_setzero_ps();
+        f[wr][1] = _mm512_setzero_ps();
+    }
+    if (pf_ok) {
+        for (int wr = 0; wr < 6; ++wr)
+            _mm_prefetch((const char*)(s0 + (int64_t)(wr + 6) * ss), _MM_HINT_T0);
+    }
+    int g = 0;
+    for (; g + 2 <= ng; g += 2) {
+        for (int r = 0; r < 2; ++r) {
+            const __m512i ae = _mm512_loadu_si512(a_ev[r] + (size_t)g * 16);
+            const __m512i ao = _mm512_loadu_si512(a_od[r] + (size_t)g * 16);
+            const float as0 = a_sc[r][g], as1 = a_sc[r][g + 1];
+            for (int wr = 0; wr < 6; ++wr) {
+                if (pf_ok && r == 0 && ((g & 2) == 0))
+                    _mm_prefetch((const char*)(w0 + (int64_t)(wr + 6) * ws + (int64_t)g * 16), _MM_HINT_T0);
+                const __m256i rh = _mm256_loadu_si256(
+                    (const __m256i*)(w0 + (int64_t)wr * ws + (int64_t)g * 16));
+                const __m512i we = _mm512_cvtepi8_epi16(
+                    _mm256_shuffle_epi8(lut256, _mm256_and_si256(rh, mask0f256)));
+                const __m512i wo = _mm512_cvtepi8_epi16(
+                    _mm256_shuffle_epi8(lut256, _mm256_and_si256(_mm256_srli_epi16(rh, 4), mask0f256)));
+                const uint8_t* sg = s0 + (int64_t)wr * ss + g;
+                const __m512 sv = _mm512_mask_mov_ps(
+                    _mm512_set1_ps(kMxE8m0Lut.v[sg[0]] * as0), (__mmask16)0xFF00u,
+                    _mm512_set1_ps(kMxE8m0Lut.v[sg[1]] * as1));
+                const __m512i d = _mm512_add_epi32(_mm512_madd_epi16(we, ae),
+                                                   _mm512_madd_epi16(wo, ao));
+                f[wr][r] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), sv, f[wr][r]);
+            }
+        }
+    }
+    float tail_acc[6][2] = {};
+    for (; g < ng; ++g) {
+        static const int8_t kI8[16] = { 0,1,2,3,4,6,8,12, 0,-1,-2,-3,-4,-6,-8,-12 };
+        for (int wr = 0; wr < 6; ++wr) {
+            const uint8_t* wg = w0 + (int64_t)wr * ws + (int64_t)g * 16;
+            const float ws_f = kMxE8m0Lut.v[s0[(int64_t)wr * ss + g]];
+            for (int r = 0; r < 2; ++r) {
+                int32_t s = 0;
+                for (int i = 0; i < 16; ++i) {
+                    const uint8_t b = wg[i];
+                    s += (int32_t)kI8[b & 15u] * a_ev[r][(size_t)g * 16 + i] +
+                         (int32_t)kI8[b >> 4] * a_od[r][(size_t)g * 16 + i];
+                }
+                tail_acc[wr][r] += (float)s * (ws_f * a_sc[r][g]);
+            }
+        }
+    }
+    for (int wr = 0; wr < 6; ++wr) {
+        out[wr * out_stride]     = _mm512_reduce_add_ps(f[wr][0]) + tail_acc[wr][0];
+        out[wr * out_stride + 1] = _mm512_reduce_add_ps(f[wr][1]) + tail_acc[wr][1];
+    }
+}
+
+/* Unpack-once-per-K-tile AVX-512BW MXFP4 GEMV for nr in [1, 32] (used for nr=17..32 so weights
+ * are read and unpacked exactly once per output column, with L1-resident unpacked tile and zero
+ * ZMM spills). */
+__attribute__((target("avx512f,avx512bw,fma"))) void dot_mx_i16_rn_1w_avx512bw(
+    const uint8_t* w0, int64_t ws, const uint8_t* s0, int64_t ss, int ng,
+    const int16_t* const* a_ev, const int16_t* const* a_od, const float* const* a_sc,
+    int nr, bool pf_ok, float* out) {
+    constexpr int kTile = 32;  /* 32 blocks = 1024 weights -> 2 KiB we + 2 KiB wo in L1 */
+    const __m512i lut = _mm512_broadcast_i32x4(
+        _mm_setr_epi8(0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12));
+    const __m512i mask0f = _mm512_set1_epi8(0x0f);
+    alignas(64) int16_t we_tile[kTile * 16];
+    alignas(64) int16_t wo_tile[kTile * 16];
+    alignas(64) float   ws_tile[kTile];
+    for (int r = 0; r < nr; ++r) out[r] = 0.0f;
+    if (pf_ok)
+        _mm_prefetch((const char*)(s0 + ss), _MM_HINT_T0);
+    for (int g0 = 0; g0 < ng; g0 += kTile) {
+        const int g1 = (g0 + kTile < ng) ? (g0 + kTile) : ng;
+        const int tlen = g1 - g0;
+        int t = 0;
+        for (; t + 4 <= tlen; t += 4) {
+            const int g = g0 + t;
+            if (pf_ok)
+                _mm_prefetch((const char*)(w0 + ws + (int64_t)g * 16), _MM_HINT_T0);
+            const __m512i raw = _mm512_loadu_si512(w0 + (int64_t)g * 16);
+            const __m512i lo = _mm512_shuffle_epi8(lut, _mm512_and_si512(raw, mask0f));
+            const __m512i hi = _mm512_shuffle_epi8(lut, _mm512_and_si512(_mm512_srli_epi16(raw, 4), mask0f));
+            _mm512_store_si512(we_tile + t * 16, _mm512_cvtepi8_epi16(_mm512_castsi512_si256(lo)));
+            _mm512_store_si512(wo_tile + t * 16, _mm512_cvtepi8_epi16(_mm512_castsi512_si256(hi)));
+            _mm512_store_si512(we_tile + (t + 2) * 16, _mm512_cvtepi8_epi16(_mm512_extracti64x4_epi64(lo, 1)));
+            _mm512_store_si512(wo_tile + (t + 2) * 16, _mm512_cvtepi8_epi16(_mm512_extracti64x4_epi64(hi, 1)));
+            ws_tile[t]     = kMxE8m0Lut.v[s0[g]];
+            ws_tile[t + 1] = kMxE8m0Lut.v[s0[g + 1]];
+            ws_tile[t + 2] = kMxE8m0Lut.v[s0[g + 2]];
+            ws_tile[t + 3] = kMxE8m0Lut.v[s0[g + 3]];
+        }
+        const int t_vec = t;
+        for (int r0 = 0; r0 < nr; r0 += 16) {
+            const int rcnt = (nr - r0 < 16) ? (nr - r0) : 16;
+            __m512 f[16];
+            for (int r = 0; r < rcnt; ++r) f[r] = _mm512_setzero_ps();
+            for (int tv = 0; tv < t_vec; tv += 2) {
+                const int g = g0 + tv;
+                const __m512i we = _mm512_load_si512(we_tile + tv * 16);
+                const __m512i wo = _mm512_load_si512(wo_tile + tv * 16);
+                const __m512 wsv = _mm512_mask_mov_ps(
+                    _mm512_set1_ps(ws_tile[tv]), (__mmask16)0xFF00u,
+                    _mm512_set1_ps(ws_tile[tv + 1]));
+                for (int r = 0; r < rcnt; ++r) {
+                    const int rr = r0 + r;
+                    const __m512i ae = _mm512_loadu_si512(a_ev[rr] + (size_t)g * 16);
+                    const __m512i ao = _mm512_loadu_si512(a_od[rr] + (size_t)g * 16);
+                    const __m512 sc = _mm512_mask_mov_ps(
+                        _mm512_set1_ps(a_sc[rr][g]), (__mmask16)0xFF00u,
+                        _mm512_set1_ps(a_sc[rr][g + 1]));
+                    const __m512i d = _mm512_add_epi32(_mm512_madd_epi16(we, ae),
+                                                       _mm512_madd_epi16(wo, ao));
+                    f[r] = _mm512_fmadd_ps(_mm512_cvtepi32_ps(d), _mm512_mul_ps(wsv, sc), f[r]);
+                }
+            }
+            for (int r = 0; r < rcnt; ++r) out[r0 + r] += _mm512_reduce_add_ps(f[r]);
+        }
+        /* Scalar tail when tlen % 4 != 0 (only possible on the final tile when ng % 4 != 0). */
+        for (; t < tlen; ++t) {
+            static const int8_t kI8[16] = { 0,1,2,3,4,6,8,12, 0,-1,-2,-3,-4,-6,-8,-12 };
+            const int g = g0 + t;
+            const uint8_t* wg = w0 + (int64_t)g * 16;
+            const float ws_f = kMxE8m0Lut.v[s0[g]];
+            for (int r = 0; r < nr; ++r) {
+                int32_t s = 0;
+                for (int i = 0; i < 16; ++i) {
+                    const uint8_t b = wg[i];
+                    s += (int32_t)kI8[b & 15u] * a_ev[r][(size_t)g * 16 + i] +
+                         (int32_t)kI8[b >> 4] * a_od[r][(size_t)g * 16 + i];
+                }
+                out[r] += (float)s * (ws_f * a_sc[r][g]);
+            }
+        }
+    }
+}
+
+/* Convenience entry point for nr in [17, 24] (unpack-once-per-K-tile). */
+__attribute__((target("avx512f,avx512bw,fma"))) void dot_mx_i16_r24_1w_avx512bw(
+    const uint8_t* w0, int64_t ws, const uint8_t* s0, int64_t ss, int ng,
+    const int16_t* const* a_ev, const int16_t* const* a_od, const float* const* a_sc,
+    int nr, bool pf_ok, float* out) {
+    dot_mx_i16_rn_1w_avx512bw(w0, ws, s0, ss, ng, a_ev, a_od, a_sc, nr, pf_ok, out);
 }
 
 /* Wide-R AVX-512BW MXFP4 microkernel (R=8, WRows=2): unpacks each weight row once across 8
@@ -956,6 +1169,52 @@ __attribute__((target("avx512f,avx512bw,fma"))) void dot_mx_i16_r16_1w_avx512bw(
         }
     }
     for (int r = 0; r < 16; ++r) out[r] = _mm512_reduce_add_ps(f[r]) + tail[r];
+}
+
+/* Helper wrappers that zero-pad nr=5..7 into r8_2w and nr=9..15 into r16_1w (single weight read). */
+__attribute__((target("avx512f,avx512bw,fma"))) inline void dot_mx_i16_r8_2w_pad_avx512bw(
+    const uint8_t* w0, int64_t ws, const uint8_t* s0, int64_t ss, int ng,
+    const int16_t* const* a_ev, const int16_t* const* a_od, const float* const* a_sc,
+    int nr, bool pf_ok, float* out, int out_stride) {
+    if (nr == 8) {
+        dot_mx_i16_r8_2w_avx512bw(w0, ws, s0, ss, ng, a_ev, a_od, a_sc, pf_ok, out, out_stride);
+        return;
+    }
+    const int16_t* pe[8];
+    const int16_t* po[8];
+    const float*   ps[8];
+    for (int r = 0; r < 8; ++r) {
+        pe[r] = r < nr ? a_ev[r] : kZeroMxI16;
+        po[r] = r < nr ? a_od[r] : kZeroMxI16;
+        ps[r] = r < nr ? a_sc[r] : kZeroMxF32;
+    }
+    float tmp[16];
+    dot_mx_i16_r8_2w_avx512bw(w0, ws, s0, ss, ng, pe, po, ps, pf_ok, tmp, 8);
+    for (int r = 0; r < nr; ++r) {
+        out[r]              = tmp[r];
+        out[out_stride + r] = tmp[8 + r];
+    }
+}
+
+__attribute__((target("avx512f,avx512bw,fma"))) inline void dot_mx_i16_r16_1w_pad_avx512bw(
+    const uint8_t* w0, int64_t ws, const uint8_t* s0, int64_t ss, int ng,
+    const int16_t* const* a_ev, const int16_t* const* a_od, const float* const* a_sc,
+    int nr, bool pf_ok, float* out) {
+    if (nr == 16) {
+        dot_mx_i16_r16_1w_avx512bw(w0, ws, s0, ss, ng, a_ev, a_od, a_sc, pf_ok, out);
+        return;
+    }
+    const int16_t* pe[16];
+    const int16_t* po[16];
+    const float*   ps[16];
+    for (int r = 0; r < 16; ++r) {
+        pe[r] = r < nr ? a_ev[r] : kZeroMxI16;
+        po[r] = r < nr ? a_od[r] : kZeroMxI16;
+        ps[r] = r < nr ? a_sc[r] : kZeroMxF32;
+    }
+    float tmp[16];
+    dot_mx_i16_r16_1w_avx512bw(w0, ws, s0, ss, ng, pe, po, ps, pf_ok, tmp);
+    for (int r = 0; r < nr; ++r) out[r] = tmp[r];
 }
 
 /* Specialized R=1, WRows=8 AVX-512BW MXFP4 microkernel for dominant single-row decode jobs.
@@ -1372,6 +1631,21 @@ bool ct_mx_avx512_quant_blk32_test(const float* hg32, int ue8m0, int16_t* ev, in
     return true;
 }
 
+__attribute__((target("avx512f,avx512bw"))) static void ct_mx_avx512_quant_zmm_pair_impl(
+    const float* ev16, const float* od16, float am, float sc_in,
+    int16_t* ev_out, int16_t* od_out, float* sc_out) {
+    quant_zmm_pair_to_i16_avx512bw(_mm512_loadu_ps(ev16), _mm512_loadu_ps(od16),
+                                   am, sc_in, ev_out, od_out, sc_out);
+}
+
+bool ct_mx_avx512_quant_zmm_pair_test(const float* ev16, const float* od16, float am, float sc_in,
+                                      int16_t* ev_out, int16_t* od_out, float* sc_out) {
+    const int isa = ct_isa();
+    if (isa != 2 && isa != 4) return false;
+    ct_mx_avx512_quant_zmm_pair_impl(ev16, od16, am, sc_in, ev_out, od_out, sc_out);
+    return true;
+}
+
 void ct_mxfp4_expert_test(const uint8_t* w1, const uint8_t* w1s, const uint8_t* w2,
                           const uint8_t* w2s, int n_embd, int fc, const uint8_t* aq,
                           const float* as, int nr, float limit, int round, int ue8m0,
@@ -1395,63 +1669,76 @@ void ct_mxfp4_expert_test(const uint8_t* w1, const uint8_t* w1s, const uint8_t* 
             asp[(size_t)r] = asc16.data() + (size_t)r * ng_e;
         }
         std::vector<float> h((size_t)nr * fc);
-        std::vector<float> tmp((size_t)8 * nr);
+        std::vector<float> tmp((size_t)8 * std::max(nr, 32));
         const int64_t ws1 = n_embd / 2, ss1 = ng_e;
-        for (int n = 0; n < fc;) {
-            if (nr == 1 && ng_e <= ct_wrows4_max_ng() && n + 8 <= fc) {
-                dot_mx_i16_r1_8w_avx512bw<0>(w1 + (int64_t)n * ws1, ws1, w1s + (int64_t)n * ss1, ss1,
-                                             ng_e, aep[0], aop[0], asp[0], n + 16 <= fc, 2, tmp.data());
-                for (int m = 0; m < 8; ++m)
-                    h[n + m] = mx_relu2c_f32(tmp[(size_t)m], limit, round);
-                n += 8;
-            } else if (nr >= 16) {
-                int r0 = 0;
-                for (; r0 + 16 <= nr; r0 += 16)
-                    dot_mx_i16_r16_1w_avx512bw(w1 + (int64_t)n * ws1, ws1, w1s + (int64_t)n * ss1, ss1,
-                                               ng_e, aep.data() + r0, aop.data() + r0, asp.data() + r0,
-                                               n + 2 <= fc, tmp.data() + r0);
-                if (r0 < nr)
-                    dot_mx_i16_nw_avx512bw<1>(w1 + (int64_t)n * ws1, ws1, w1s + (int64_t)n * ss1, ss1,
+        for (int r0 = 0; r0 < nr; r0 += 32) {
+            const int rcnt = std::min(nr - r0, 32);
+            for (int n = 0; n < fc;) {
+                if (rcnt == 1 && ng_e <= ct_wrows4_max_ng() && n + 8 <= fc) {
+                    dot_mx_i16_r1_8w_avx512bw<0>(w1 + (int64_t)n * ws1, ws1, w1s + (int64_t)n * ss1, ss1,
+                                                 ng_e, aep[r0], aop[r0], asp[r0], n + 16 <= fc, 2, tmp.data());
+                    for (int m = 0; m < 8; ++m)
+                        h[(size_t)r0 * fc + n + m] = mx_relu2c_f32(tmp[(size_t)m], limit, round);
+                    n += 8;
+                } else if (rcnt == 2 && ng_e <= ct_wrows4_max_ng() && n + 6 <= fc) {
+                    dot_mx_i16_r2_6w_avx512bw(w1 + (int64_t)n * ws1, ws1, w1s + (int64_t)n * ss1, ss1,
                                               ng_e, aep.data() + r0, aop.data() + r0, asp.data() + r0,
-                                              nr - r0, n + 2 <= fc, tmp.data() + r0, nr - r0);
-                for (int r = 0; r < nr; ++r)
-                    h[(size_t)r * fc + n] = mx_relu2c_f32(tmp[(size_t)r], limit, round);
-                ++n;
-            } else if (nr >= 8 && n + 2 <= fc) {
-                dot_mx_i16_r8_2w_avx512bw(w1 + (int64_t)n * ws1, ws1, w1s + (int64_t)n * ss1, ss1,
-                                          ng_e, aep.data(), aop.data(), asp.data(),
-                                          n + 4 <= fc, tmp.data(), nr);
-                if (nr > 8)
+                                              n + 12 <= fc, tmp.data(), 2);
+                    for (int m = 0; m < 6; ++m)
+                        for (int r = 0; r < 2; ++r)
+                            h[(size_t)(r0 + r) * fc + n + m] = mx_relu2c_f32(tmp[(size_t)m * 2 + r], limit, round);
+                    n += 6;
+                } else if (rcnt >= 17) {
+                    if (rcnt <= 24)
+                        dot_mx_i16_r24_1w_avx512bw(w1 + (int64_t)n * ws1, ws1, w1s + (int64_t)n * ss1, ss1,
+                                                   ng_e, aep.data() + r0, aop.data() + r0, asp.data() + r0,
+                                                   rcnt, n + 2 <= fc, tmp.data());
+                    else
+                        dot_mx_i16_rn_1w_avx512bw(w1 + (int64_t)n * ws1, ws1, w1s + (int64_t)n * ss1, ss1,
+                                                  ng_e, aep.data() + r0, aop.data() + r0, asp.data() + r0,
+                                                  rcnt, n + 2 <= fc, tmp.data());
+                    for (int r = 0; r < rcnt; ++r)
+                        h[(size_t)(r0 + r) * fc + n] = mx_relu2c_f32(tmp[(size_t)r], limit, round);
+                    ++n;
+                } else if (rcnt >= 9) {
+                    dot_mx_i16_r16_1w_pad_avx512bw(w1 + (int64_t)n * ws1, ws1, w1s + (int64_t)n * ss1, ss1,
+                                                   ng_e, aep.data() + r0, aop.data() + r0, asp.data() + r0,
+                                                   rcnt, n + 2 <= fc, tmp.data());
+                    for (int r = 0; r < rcnt; ++r)
+                        h[(size_t)(r0 + r) * fc + n] = mx_relu2c_f32(tmp[(size_t)r], limit, round);
+                    ++n;
+                } else if (rcnt >= 5 && n + 2 <= fc) {
+                    dot_mx_i16_r8_2w_pad_avx512bw(w1 + (int64_t)n * ws1, ws1, w1s + (int64_t)n * ss1, ss1,
+                                                  ng_e, aep.data() + r0, aop.data() + r0, asp.data() + r0,
+                                                  rcnt, n + 4 <= fc, tmp.data(), rcnt);
+                    for (int m = 0; m < 2; ++m)
+                        for (int r = 0; r < rcnt; ++r)
+                            h[(size_t)(r0 + r) * fc + n + m] = mx_relu2c_f32(tmp[(size_t)m * rcnt + r], limit, round);
+                    n += 2;
+                } else if (ng_e <= ct_wrows4_max_ng() && n + 4 <= fc) {
+                    dot_mx_i16_nw_avx512bw<4>(w1 + (int64_t)n * ws1, ws1, w1s + (int64_t)n * ss1, ss1,
+                                              ng_e, aep.data() + r0, aop.data() + r0, asp.data() + r0, rcnt,
+                                              n + 8 <= fc, tmp.data(), rcnt);
+                    for (int m = 0; m < 4; ++m)
+                        for (int r = 0; r < rcnt; ++r)
+                            h[(size_t)(r0 + r) * fc + n + m] = mx_relu2c_f32(tmp[(size_t)m * rcnt + r], limit, round);
+                    n += 4;
+                } else if (n + 2 <= fc) {
                     dot_mx_i16_nw_avx512bw<2>(w1 + (int64_t)n * ws1, ws1, w1s + (int64_t)n * ss1, ss1,
-                                              ng_e, aep.data() + 8, aop.data() + 8, asp.data() + 8,
-                                              nr - 8, n + 4 <= fc, tmp.data() + 8, nr);
-                for (int m = 0; m < 2; ++m)
-                    for (int r = 0; r < nr; ++r)
-                        h[(size_t)r * fc + n + m] = mx_relu2c_f32(tmp[(size_t)m * nr + r], limit, round);
-                n += 2;
-            } else if (ng_e <= ct_wrows4_max_ng() && n + 4 <= fc) {
-                dot_mx_i16_nw_avx512bw<4>(w1 + (int64_t)n * ws1, ws1, w1s + (int64_t)n * ss1, ss1,
-                                          ng_e, aep.data(), aop.data(), asp.data(), nr,
-                                          n + 8 <= fc, tmp.data(), nr);
-                for (int m = 0; m < 4; ++m)
-                    for (int r = 0; r < nr; ++r)
-                        h[(size_t)r * fc + n + m] = mx_relu2c_f32(tmp[(size_t)m * nr + r], limit, round);
-                n += 4;
-            } else if (n + 2 <= fc) {
-                dot_mx_i16_nw_avx512bw<2>(w1 + (int64_t)n * ws1, ws1, w1s + (int64_t)n * ss1, ss1,
-                                          ng_e, aep.data(), aop.data(), asp.data(), nr,
-                                          n + 4 <= fc, tmp.data(), nr);
-                for (int m = 0; m < 2; ++m)
-                    for (int r = 0; r < nr; ++r)
-                        h[(size_t)r * fc + n + m] = mx_relu2c_f32(tmp[(size_t)m * nr + r], limit, round);
-                n += 2;
-            } else {
-                dot_mx_i16_nw_avx512bw<1>(w1 + (int64_t)n * ws1, ws1, w1s + (int64_t)n * ss1, ss1,
-                                          ng_e, aep.data(), aop.data(), asp.data(), nr,
-                                          n + 2 <= fc, tmp.data(), nr);
-                for (int r = 0; r < nr; ++r)
-                    h[(size_t)r * fc + n] = mx_relu2c_f32(tmp[(size_t)r], limit, round);
-                ++n;
+                                              ng_e, aep.data() + r0, aop.data() + r0, asp.data() + r0, rcnt,
+                                              n + 4 <= fc, tmp.data(), rcnt);
+                    for (int m = 0; m < 2; ++m)
+                        for (int r = 0; r < rcnt; ++r)
+                            h[(size_t)(r0 + r) * fc + n + m] = mx_relu2c_f32(tmp[(size_t)m * rcnt + r], limit, round);
+                    n += 2;
+                } else {
+                    dot_mx_i16_nw_avx512bw<1>(w1 + (int64_t)n * ws1, ws1, w1s + (int64_t)n * ss1, ss1,
+                                              ng_e, aep.data() + r0, aop.data() + r0, asp.data() + r0, rcnt,
+                                              n + 2 <= fc, tmp.data(), rcnt);
+                    for (int r = 0; r < rcnt; ++r)
+                        h[(size_t)(r0 + r) * fc + n] = mx_relu2c_f32(tmp[(size_t)r], limit, round);
+                    ++n;
+                }
             }
         }
         std::vector<int16_t> qe16((size_t)nr * (fc / 2)), qo16((size_t)nr * (fc / 2));
@@ -1469,61 +1756,74 @@ void ct_mxfp4_expert_test(const uint8_t* w1, const uint8_t* w1s, const uint8_t* 
             qsp[(size_t)r] = qsc16.data() + (size_t)r * ng_f;
         }
         const int64_t ws2 = fc / 2, ss2 = ng_f;
-        for (int n = 0; n < n_embd;) {
-            if (nr == 1 && ng_f <= ct_wrows4_max_ng() && n + 8 <= n_embd) {
-                dot_mx_i16_r1_8w_avx512bw<0>(w2 + (int64_t)n * ws2, ws2, w2s + (int64_t)n * ss2, ss2,
-                                             ng_f, qep[0], qop[0], qsp[0], n + 16 <= n_embd, 2, tmp.data());
-                for (int m = 0; m < 8; ++m)
-                    out_bf16[n + m] = rad_f32_to_bf16(tmp[(size_t)m]);
-                n += 8;
-            } else if (nr >= 16) {
-                int r0 = 0;
-                for (; r0 + 16 <= nr; r0 += 16)
-                    dot_mx_i16_r16_1w_avx512bw(w2 + (int64_t)n * ws2, ws2, w2s + (int64_t)n * ss2, ss2,
-                                               ng_f, qep.data() + r0, qop.data() + r0, qsp.data() + r0,
-                                               n + 2 <= n_embd, tmp.data() + r0);
-                if (r0 < nr)
-                    dot_mx_i16_nw_avx512bw<1>(w2 + (int64_t)n * ws2, ws2, w2s + (int64_t)n * ss2, ss2,
+        for (int r0 = 0; r0 < nr; r0 += 32) {
+            const int rcnt = std::min(nr - r0, 32);
+            for (int n = 0; n < n_embd;) {
+                if (rcnt == 1 && ng_f <= ct_wrows4_max_ng() && n + 8 <= n_embd) {
+                    dot_mx_i16_r1_8w_avx512bw<0>(w2 + (int64_t)n * ws2, ws2, w2s + (int64_t)n * ss2, ss2,
+                                                 ng_f, qep[r0], qop[r0], qsp[r0], n + 16 <= n_embd, 2, tmp.data());
+                    for (int m = 0; m < 8; ++m)
+                        out_bf16[(size_t)r0 * n_embd + n + m] = rad_f32_to_bf16(tmp[(size_t)m]);
+                    n += 8;
+                } else if (rcnt == 2 && ng_f <= ct_wrows4_max_ng() && n + 6 <= n_embd) {
+                    dot_mx_i16_r2_6w_avx512bw(w2 + (int64_t)n * ws2, ws2, w2s + (int64_t)n * ss2, ss2,
                                               ng_f, qep.data() + r0, qop.data() + r0, qsp.data() + r0,
-                                              nr - r0, n + 2 <= n_embd, tmp.data() + r0, nr - r0);
-                for (int r = 0; r < nr; ++r)
-                    out_bf16[(size_t)r * n_embd + n] = rad_f32_to_bf16(tmp[(size_t)r]);
-                ++n;
-            } else if (nr >= 8 && n + 2 <= n_embd) {
-                dot_mx_i16_r8_2w_avx512bw(w2 + (int64_t)n * ws2, ws2, w2s + (int64_t)n * ss2, ss2,
-                                          ng_f, qep.data(), qop.data(), qsp.data(),
-                                          n + 4 <= n_embd, tmp.data(), nr);
-                if (nr > 8)
+                                              n + 12 <= n_embd, tmp.data(), 2);
+                    for (int m = 0; m < 6; ++m)
+                        for (int r = 0; r < 2; ++r)
+                            out_bf16[(size_t)(r0 + r) * n_embd + n + m] = rad_f32_to_bf16(tmp[(size_t)m * 2 + r]);
+                    n += 6;
+                } else if (rcnt >= 17) {
+                    if (rcnt <= 24)
+                        dot_mx_i16_r24_1w_avx512bw(w2 + (int64_t)n * ws2, ws2, w2s + (int64_t)n * ss2, ss2,
+                                                   ng_f, qep.data() + r0, qop.data() + r0, qsp.data() + r0,
+                                                   rcnt, n + 2 <= n_embd, tmp.data());
+                    else
+                        dot_mx_i16_rn_1w_avx512bw(w2 + (int64_t)n * ws2, ws2, w2s + (int64_t)n * ss2, ss2,
+                                                  ng_f, qep.data() + r0, qop.data() + r0, qsp.data() + r0,
+                                                  rcnt, n + 2 <= n_embd, tmp.data());
+                    for (int r = 0; r < rcnt; ++r)
+                        out_bf16[(size_t)(r0 + r) * n_embd + n] = rad_f32_to_bf16(tmp[(size_t)r]);
+                    ++n;
+                } else if (rcnt >= 9) {
+                    dot_mx_i16_r16_1w_pad_avx512bw(w2 + (int64_t)n * ws2, ws2, w2s + (int64_t)n * ss2, ss2,
+                                                   ng_f, qep.data() + r0, qop.data() + r0, qsp.data() + r0,
+                                                   rcnt, n + 2 <= n_embd, tmp.data());
+                    for (int r = 0; r < rcnt; ++r)
+                        out_bf16[(size_t)(r0 + r) * n_embd + n] = rad_f32_to_bf16(tmp[(size_t)r]);
+                    ++n;
+                } else if (rcnt >= 5 && n + 2 <= n_embd) {
+                    dot_mx_i16_r8_2w_pad_avx512bw(w2 + (int64_t)n * ws2, ws2, w2s + (int64_t)n * ss2, ss2,
+                                                  ng_f, qep.data() + r0, qop.data() + r0, qsp.data() + r0,
+                                                  rcnt, n + 4 <= n_embd, tmp.data(), rcnt);
+                    for (int m = 0; m < 2; ++m)
+                        for (int r = 0; r < rcnt; ++r)
+                            out_bf16[(size_t)(r0 + r) * n_embd + n + m] = rad_f32_to_bf16(tmp[(size_t)m * rcnt + r]);
+                    n += 2;
+                } else if (ng_f <= ct_wrows4_max_ng() && n + 4 <= n_embd) {
+                    dot_mx_i16_nw_avx512bw<4>(w2 + (int64_t)n * ws2, ws2, w2s + (int64_t)n * ss2, ss2,
+                                              ng_f, qep.data() + r0, qop.data() + r0, qsp.data() + r0, rcnt,
+                                              n + 8 <= n_embd, tmp.data(), rcnt);
+                    for (int m = 0; m < 4; ++m)
+                        for (int r = 0; r < rcnt; ++r)
+                            out_bf16[(size_t)(r0 + r) * n_embd + n + m] = rad_f32_to_bf16(tmp[(size_t)m * rcnt + r]);
+                    n += 4;
+                } else if (n + 2 <= n_embd) {
                     dot_mx_i16_nw_avx512bw<2>(w2 + (int64_t)n * ws2, ws2, w2s + (int64_t)n * ss2, ss2,
-                                              ng_f, qep.data() + 8, qop.data() + 8, qsp.data() + 8,
-                                              nr - 8, n + 4 <= n_embd, tmp.data() + 8, nr);
-                for (int m = 0; m < 2; ++m)
-                    for (int r = 0; r < nr; ++r)
-                        out_bf16[(size_t)r * n_embd + n + m] = rad_f32_to_bf16(tmp[(size_t)m * nr + r]);
-                n += 2;
-            } else if (ng_f <= ct_wrows4_max_ng() && n + 4 <= n_embd) {
-                dot_mx_i16_nw_avx512bw<4>(w2 + (int64_t)n * ws2, ws2, w2s + (int64_t)n * ss2, ss2,
-                                          ng_f, qep.data(), qop.data(), qsp.data(), nr,
-                                          n + 8 <= n_embd, tmp.data(), nr);
-                for (int m = 0; m < 4; ++m)
-                    for (int r = 0; r < nr; ++r)
-                        out_bf16[(size_t)r * n_embd + n + m] = rad_f32_to_bf16(tmp[(size_t)m * nr + r]);
-                n += 4;
-            } else if (n + 2 <= n_embd) {
-                dot_mx_i16_nw_avx512bw<2>(w2 + (int64_t)n * ws2, ws2, w2s + (int64_t)n * ss2, ss2,
-                                          ng_f, qep.data(), qop.data(), qsp.data(), nr,
-                                          n + 4 <= n_embd, tmp.data(), nr);
-                for (int m = 0; m < 2; ++m)
-                    for (int r = 0; r < nr; ++r)
-                        out_bf16[(size_t)r * n_embd + n + m] = rad_f32_to_bf16(tmp[(size_t)m * nr + r]);
-                n += 2;
-            } else {
-                dot_mx_i16_nw_avx512bw<1>(w2 + (int64_t)n * ws2, ws2, w2s + (int64_t)n * ss2, ss2,
-                                          ng_f, qep.data(), qop.data(), qsp.data(), nr,
-                                          n + 2 <= n_embd, tmp.data(), nr);
-                for (int r = 0; r < nr; ++r)
-                    out_bf16[(size_t)r * n_embd + n] = rad_f32_to_bf16(tmp[(size_t)r]);
-                ++n;
+                                              ng_f, qep.data() + r0, qop.data() + r0, qsp.data() + r0, rcnt,
+                                              n + 4 <= n_embd, tmp.data(), rcnt);
+                    for (int m = 0; m < 2; ++m)
+                        for (int r = 0; r < rcnt; ++r)
+                            out_bf16[(size_t)(r0 + r) * n_embd + n + m] = rad_f32_to_bf16(tmp[(size_t)m * rcnt + r]);
+                    n += 2;
+                } else {
+                    dot_mx_i16_nw_avx512bw<1>(w2 + (int64_t)n * ws2, ws2, w2s + (int64_t)n * ss2, ss2,
+                                              ng_f, qep.data() + r0, qop.data() + r0, qsp.data() + r0, rcnt,
+                                              n + 2 <= n_embd, tmp.data(), rcnt);
+                    for (int r = 0; r < rcnt; ++r)
+                        out_bf16[(size_t)(r0 + r) * n_embd + n] = rad_f32_to_bf16(tmp[(size_t)r]);
+                    ++n;
+                }
             }
         }
         return;
@@ -1909,8 +2209,8 @@ void ct_worker(CtState& x, int id) {
             x.item0[0][x.n_jobs] = ia;
             x.item0[2][x.n_jobs] = ic;
             x.n_tail = ti;
-            /* The activation rows, once (parallelized across workers when rows > 8). */
-            x.par_prep = (x.rows > 8 && n_thr > 1);
+            /* The activation rows, once (parallelized across workers when rows >= 2). */
+            x.par_prep = (x.rows >= 2 && n_thr > 1);
             if (!x.par_prep) {
                 const int nas = x.n_embd / x.a_group;
                 if (x.fmt == kCtFmtMxfp4) {
@@ -2132,37 +2432,57 @@ void ct_worker(CtState& x, int id) {
                             for (int64_t m = 0; m < n1 - n0; ++m)
                                 dst[m] = mx_relu2c_f32(dst[m], x.relu2_limit, x.relu2_round);
                         }
-                    } else if (x.wide_r && nr >= 8) {
-                        constexpr int kPackGu = 16;
+                    } else if (x.wide_r && nr >= 2) {
+                        constexpr int kPackGu = 32;
                         alignas(64) float pack_gu[kPackGu][32];
                         const int blk_idx = (int)(n0 / 32);
                         for (int r0 = 0; r0 < nr; r0 += kPackGu) {
                             const int rcnt = std::min(nr - r0, kPackGu);
-                            if (rcnt == 16) {
+                            if (rcnt >= 17) {
                                 for (int64_t n = n0; n < n1; ++n) {
                                     const int64_t col = n - n0;
-                                    dot_mx_i16_r16_1w_avx512bw(
+                                    if (rcnt <= 24)
+                                        dot_mx_i16_r24_1w_avx512bw(
+                                            W + n * ws1, ws1, S + n * ss1, ss1, ng_e,
+                                            tl_ae16p.data() + r0, tl_ao16p.data() + r0,
+                                            tl_as16p.data() + r0, rcnt, n + 2 <= n1, tl_tmp4.data());
+                                    else
+                                        dot_mx_i16_rn_1w_avx512bw(
+                                            W + n * ws1, ws1, S + n * ss1, ss1, ng_e,
+                                            tl_ae16p.data() + r0, tl_ao16p.data() + r0,
+                                            tl_as16p.data() + r0, rcnt, n + 2 <= n1, tl_tmp4.data());
+                                    for (int r = 0; r < rcnt; ++r)
+                                        pack_gu[r][col] = tl_tmp4[(size_t)r];
+                                }
+                            } else if (rcnt >= 9) {
+                                for (int64_t n = n0; n < n1; ++n) {
+                                    const int64_t col = n - n0;
+                                    dot_mx_i16_r16_1w_pad_avx512bw(
                                         W + n * ws1, ws1, S + n * ss1, ss1, ng_e,
                                         tl_ae16p.data() + r0, tl_ao16p.data() + r0,
-                                        tl_as16p.data() + r0, n + 2 <= n1, tl_tmp4.data());
-                                    for (int r = 0; r < 16; ++r)
+                                        tl_as16p.data() + r0, rcnt, n + 2 <= n1, tl_tmp4.data());
+                                    for (int r = 0; r < rcnt; ++r)
                                         pack_gu[r][col] = tl_tmp4[(size_t)r];
                                 }
                             } else {
                                 for (int64_t n = n0; n < n1;) {
                                     const int64_t col = n - n0;
-                                    if (rcnt >= 8 && n + 2 <= n1) {
-                                        dot_mx_i16_r8_2w_avx512bw(
+                                    if (rcnt == 2 && ng_e <= ct_wrows4_max_ng() && n + 6 <= n1) {
+                                        dot_mx_i16_r2_6w_avx512bw(
                                             W + n * ws1, ws1, S + n * ss1, ss1, ng_e,
                                             tl_ae16p.data() + r0, tl_ao16p.data() + r0,
-                                            tl_as16p.data() + r0, n + 4 <= n1,
+                                            tl_as16p.data() + r0, n + 12 <= n1,
+                                            tl_tmp4.data(), 2);
+                                        for (int m = 0; m < 6; ++m)
+                                            for (int r = 0; r < 2; ++r)
+                                                pack_gu[r][col + m] = tl_tmp4[(size_t)m * 2 + r];
+                                        n += 6;
+                                    } else if (rcnt >= 5 && n + 2 <= n1) {
+                                        dot_mx_i16_r8_2w_pad_avx512bw(
+                                            W + n * ws1, ws1, S + n * ss1, ss1, ng_e,
+                                            tl_ae16p.data() + r0, tl_ao16p.data() + r0,
+                                            tl_as16p.data() + r0, rcnt, n + 4 <= n1,
                                             tl_tmp4.data(), rcnt);
-                                        if (rcnt > 8)
-                                            dot_mx_i16_nw_avx512bw<2>(
-                                                W + n * ws1, ws1, S + n * ss1, ss1, ng_e,
-                                                tl_ae16p.data() + r0 + 8, tl_ao16p.data() + r0 + 8,
-                                                tl_as16p.data() + r0 + 8, rcnt - 8, n + 4 <= n1,
-                                                tl_tmp4.data() + 8, rcnt);
                                         for (int r = 0; r < rcnt; ++r) {
                                             pack_gu[r][col]     = tl_tmp4[(size_t)0 * rcnt + r];
                                             pack_gu[r][col + 1] = tl_tmp4[(size_t)1 * rcnt + r];
@@ -2466,36 +2786,56 @@ void ct_worker(CtState& x, int id) {
                     } else {
                         /* Stage BF16 outputs into an L1-resident contiguous tile before memcpy to
                          * pinned `x.plane`, avoiding 11.26 KiB-strided 2-byte stores. */
-                        constexpr int kPackRows = 16;
+                        constexpr int kPackRows = 32;
                         alignas(64) uint16_t pack[kPackRows][128];
                         const size_t copy_bytes = (size_t)(n1 - n0) * sizeof(uint16_t);
                         for (int r0 = 0; r0 < nr; r0 += kPackRows) {
                             const int rcnt = std::min(nr - r0, kPackRows);
-                            if (x.wide_r && rcnt == 16) {
+                            if (x.wide_r && rcnt >= 17) {
                                 for (int64_t n = n0; n < n1; ++n) {
                                     const int64_t col = n - n0;
-                                    dot_mx_i16_r16_1w_avx512bw(
+                                    if (rcnt <= 24)
+                                        dot_mx_i16_r24_1w_avx512bw(
+                                            W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
+                                            tl_ae16p.data() + r0, tl_ao16p.data() + r0,
+                                            tl_as16p.data() + r0, rcnt, n + 2 <= n1, tl_tmp4.data());
+                                    else
+                                        dot_mx_i16_rn_1w_avx512bw(
+                                            W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
+                                            tl_ae16p.data() + r0, tl_ao16p.data() + r0,
+                                            tl_as16p.data() + r0, rcnt, n + 2 <= n1, tl_tmp4.data());
+                                    for (int r = 0; r < rcnt; ++r)
+                                        pack[r][col] = rad_f32_to_bf16(tl_tmp4[(size_t)r]);
+                                }
+                            } else if (x.wide_r && rcnt >= 9) {
+                                for (int64_t n = n0; n < n1; ++n) {
+                                    const int64_t col = n - n0;
+                                    dot_mx_i16_r16_1w_pad_avx512bw(
                                         W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
                                         tl_ae16p.data() + r0, tl_ao16p.data() + r0,
-                                        tl_as16p.data() + r0, n + 2 <= n1, tl_tmp4.data());
-                                    for (int r = 0; r < 16; ++r)
+                                        tl_as16p.data() + r0, rcnt, n + 2 <= n1, tl_tmp4.data());
+                                    for (int r = 0; r < rcnt; ++r)
                                         pack[r][col] = rad_f32_to_bf16(tl_tmp4[(size_t)r]);
                                 }
                             } else {
                                 for (int64_t n = n0; n < n1;) {
                                     const int64_t col = n - n0;
-                                    if (x.wide_r && rcnt >= 8 && n + 2 <= n1) {
-                                        dot_mx_i16_r8_2w_avx512bw(
+                                    if (x.wide_r && rcnt == 2 && ng_f <= ct_wrows4_max_ng() && n + 6 <= n1) {
+                                        dot_mx_i16_r2_6w_avx512bw(
                                             W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
                                             tl_ae16p.data() + r0, tl_ao16p.data() + r0,
-                                            tl_as16p.data() + r0, n + 4 <= n1,
+                                            tl_as16p.data() + r0, n + 12 <= n1,
+                                            tl_tmp4.data(), 2);
+                                        for (int m = 0; m < 6; ++m)
+                                            for (int r = 0; r < 2; ++r)
+                                                pack[r][col + m] = rad_f32_to_bf16(tl_tmp4[(size_t)m * 2 + r]);
+                                        n += 6;
+                                    } else if (x.wide_r && rcnt >= 5 && n + 2 <= n1) {
+                                        dot_mx_i16_r8_2w_pad_avx512bw(
+                                            W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
+                                            tl_ae16p.data() + r0, tl_ao16p.data() + r0,
+                                            tl_as16p.data() + r0, rcnt, n + 4 <= n1,
                                             tl_tmp4.data(), rcnt);
-                                        if (rcnt > 8)
-                                            dot_mx_i16_nw_avx512bw<2>(
-                                                W + n * ws2, ws2, S + n * ss2, ss2, ng_f,
-                                                tl_ae16p.data() + r0 + 8, tl_ao16p.data() + r0 + 8,
-                                                tl_as16p.data() + r0 + 8, rcnt - 8, n + 4 <= n1,
-                                                tl_tmp4.data() + 8, rcnt);
                                         for (int r = 0; r < rcnt; ++r) {
                                             pack[r][col]     = rad_f32_to_bf16(tl_tmp4[(size_t)0 * rcnt + r]);
                                             pack[r][col + 1] = rad_f32_to_bf16(tl_tmp4[(size_t)1 * rcnt + r]);
@@ -2818,6 +3158,14 @@ void Ctx::ct_open(const uint64_t* lo, const uint64_t* hi, int n) {
     x->cap = std::clamp(env_int("RADIANCE_CPU_TAIL_MAX", kCtMaxJobs), 0, kCtMaxJobs);
     x->gpu_share = std::clamp(env_int("RADIANCE_CPU_TAIL_GPU_SHARE", 0), 0, 4);
     x->gpu_min_host = std::max(1, env_int("RADIANCE_CPU_TAIL_GPU_MIN_HOST", 5));
+    x->bal = ct_balance_defaults();
+    x->bal.balance = env_int("RADIANCE_CPU_TAIL_BALANCE", 1) != 0 ? 1 : 0;
+    x->bal.c_exp_us = std::max(0.0f, env_float("RADIANCE_CT_BAL_C_EXP", x->bal.c_exp_us));
+    x->bal.c_row_us = std::max(0.0f, env_float("RADIANCE_CT_BAL_C_ROW", x->bal.c_row_us));
+    x->bal.g_exp_us = std::max(0.0f, env_float("RADIANCE_CT_BAL_G_EXP", x->bal.g_exp_us));
+    x->bal.g_row_us = std::max(0.0f, env_float("RADIANCE_CT_BAL_G_ROW", x->bal.g_row_us));
+    x->bal.g_vram_exp_us = std::max(0.0f, env_float("RADIANCE_CT_BAL_V_EXP", x->bal.g_vram_exp_us));
+    x->bal.g_vram_row_us = std::max(0.0f, env_float("RADIANCE_CT_BAL_V_ROW", x->bal.g_vram_row_us));
     {
         const int dc = env_int("RADIANCE_CPUTAIL_DN_CHUNK", 32);
         x->dn_chunk = (dc == 16 || dc == 32 || dc == 64 || dc == 128) ? dc : 32;
@@ -2857,13 +3205,19 @@ void Ctx::ct_open(const uint64_t* lo, const uint64_t* hi, int n) {
     x->hst   = (CtStats*)rad_dev_alloc((int64_t)sizeof(CtStats), RAD_MEM_HOST_PINNED);
     rad_dev_set_pinned_numa_override(-1);
     x->ctl   = (CtCtl*)rad_dev_alloc((int64_t)sizeof(CtCtl), RAD_MEM_DEVICE);
-    const size_t fb_floats = std::max((size_t)kCtMaxSlots * 2 * kCtFbFf, (size_t)16 * kCtMaxFf);
-    x->fb    = (float*)rad_dev_alloc((int64_t)(fb_floats * sizeof(float)), RAD_MEM_DEVICE);
+    /* Start fb sized for MXFP4 (16 * kCtMaxFf * 4 = 448 KiB); grow lazily to
+     * kCtMaxSlots * 2 * kCtFbFf floats (32 MiB) only if an i8 layer actually binds. */
+    const size_t init_fb_floats = (size_t)16 * kCtMaxFf;
+    x->fb    = (float*)rad_dev_alloc((int64_t)(init_fb_floats * sizeof(float)), RAD_MEM_DEVICE);
+    x->fb_floats = x->fb ? init_fb_floats : 0;
+    x->d_maps = (uint8_t*)rad_dev_alloc((int64_t)kCtMaxLayers * kCtMaxNe, RAD_MEM_DEVICE);
     const bool ok = x->box && x->done && x->plane && x->maps && x->hst && x->ctl && x->fb &&
+                    x->d_maps &&
                     rad_dev_device_ptr(x->box) == (void*)x->box &&
                     rad_dev_device_ptr((void*)(uintptr_t)x->pools.lo[0]) ==
                         (void*)(uintptr_t)x->pools.lo[0] &&
                     rad_memset_async(x->ctl, 0, sizeof(CtCtl), stream_) >= 0 &&
+                    rad_memset_async(x->d_maps, 0, (int64_t)kCtMaxLayers * kCtMaxNe, stream_) >= 0 &&
                     rad_stream_sync(stream_) >= 0;
     if (!ok) {
         RAD_WARN("rank %d: cpu tail off: no pinned memory for it, or the card does not address "
@@ -2876,6 +3230,7 @@ void Ctx::ct_open(const uint64_t* lo, const uint64_t* hi, int n) {
     std::memset(x->plane, 0, (size_t)kCtMaxSlots * kCtMaxEmbd * 2);
     std::memset((void*)x->maps, 0, (size_t)kCtMaxLayers * kCtMaxNe * 4 * 8);
     std::memset((void*)x->hst, 0, sizeof(CtStats));
+    x->h_dmaps.assign((size_t)kCtMaxLayers * kCtMaxNe, 0u);
     x->layers.resize(kCtMaxLayers);
     /* Bind scratch buffers to this rank's NUMA node via raw SYS_mbind, and defer zeroing
      * (first-touch) to ct_worker thread 0 right after pthread_setaffinity_np. */
@@ -2926,6 +3281,8 @@ void Ctx::ct_free(CtState& x) {
         if (p) rad_dev_free(p, RAD_MEM_HOST_PINNED);
     if (x.ctl) rad_dev_free(x.ctl, RAD_MEM_DEVICE);
     if (x.fb) rad_dev_free(x.fb, RAD_MEM_DEVICE);
+    if (x.d_maps) rad_dev_free(x.d_maps, RAD_MEM_DEVICE);
+    x.fb_floats = 0;
 }
 
 void Ctx::ct_close() {
@@ -3166,6 +3523,8 @@ bool Ctx::ct_bind(int layer, const RadCpuTail& d, int64_t* n_ok) {
         }
         for (int k = 0; k < 4; ++k)
             __atomic_store_n(&map[e * 4 + k], usable ? (void*)ent[k] : nullptr, __ATOMIC_RELAXED);
+        if ((size_t)layer * kCtMaxNe + (size_t)e < x.h_dmaps.size())
+            x.h_dmaps[(size_t)layer * kCtMaxNe + (size_t)e] = usable ? 1u : 0u;
     }
     /* A table not made yet is no reason: the layer binds at a later issue and is counted then. */
     if (all && off_no && ct_first(x, off_no)) {
@@ -3343,6 +3702,36 @@ int Ctx::ct_post(const RadCpuTail* d) {
     /* No expert of this layer can be served (ct_bind said why): the layer stays on the card as if
      * the tail were off, its routed GEMM in whichever form it would take. */
     if (!ct_layer_posts(L)) return 0;
+    /* Sync the 512 B/layer VRAM servability bitmap once per bound layer (off tape). */
+    if (!L.d_maps_ok && x.d_maps && !x.h_dmaps.empty()) {
+        if (rec_) { tape_cut(); tape_pause(true); }
+        const int rc = rad_memcpy_async(x.d_maps + (size_t)d->layer * kCtMaxNe,
+                                        x.h_dmaps.data() + (size_t)d->layer * kCtMaxNe,
+                                        (int64_t)kCtMaxNe, cur_stream());
+        if (rc == RAD_OK && rad_stream_sync(cur_stream()) == RAD_OK) L.d_maps_ok = true;
+        if (rec_) tape_pause(false);
+    }
+    /* Grow device fb lazily only if an i8 layer actually binds (MXFP4 keeps 448 KiB). */
+    if (d->fmt == kCtFmtI8) {
+        const size_t need_fb = std::max((size_t)kCtMaxSlots * 2 * kCtFbFf, (size_t)16 * kCtMaxFf);
+        if (x.fb_floats < need_fb) {
+            if (rec_) { tape_cut(); tape_pause(true); }
+            float* new_fb = (float*)rad_dev_alloc((int64_t)(need_fb * sizeof(float)), RAD_MEM_DEVICE);
+            if (new_fb) {
+                rad_stream_sync(cur_stream());
+                if (x.fb) rad_dev_free(x.fb, RAD_MEM_DEVICE);
+                x.fb = new_fb;
+                x.fb_floats = need_fb;
+            }
+            if (rec_) tape_pause(false);
+            if (x.fb_floats < need_fb) {
+                if (ct_first(x, kCtWhyBufs))
+                    RAD_WARN("rank %d: cpu tail: layer %d stays on the card: failed to grow i8 fb buffer",
+                             rank_, d->layer);
+                return 0;
+            }
+        }
+    }
     /* The card's entries as the mover has them now, not as the last pass left them (an expert
      * promoted out of the pool since may have its old slot refilled): a table is otherwise
      * refreshed only at its GEMM's issue, after this post. A host step on a tape (kTapeCtTable).
@@ -3366,11 +3755,13 @@ int Ctx::ct_post(const RadCpuTail* d) {
         eff_cap = std::min(eff_cap, std::min(prefill_cap, kCtMaxJobs));
     const int64_t n_as = d->n_embd / d->a_group;
     if (rad_ct_post_launch(eoff, sorted, inv, (int)(d->rows * d->top_k), (int)d->n_reg,
-                           (void* const*)(x.maps + (size_t)d->layer * kCtMaxNe * 4), x.pools,
+                           (void* const*)(x.maps + (size_t)d->layer * kCtMaxNe * 4),
+                           L.d_maps_ok ? (x.d_maps + (size_t)d->layer * kCtMaxNe) : nullptr,
+                           x.pools,
                            (const int8_t*)(aq + d->r0 * d->n_embd),
                            (const float*)(as + d->r0 * n_as * 4), (int)d->rows, (int)d->n_embd,
                            (int)n_as, (int)d->top_k, eff_cap, x.gpu_share, x.gpu_min_host,
-                           x.prefill_max_exp_rows, x.check, x.box, x.done, x.ctl, d->layer,
+                           x.prefill_max_exp_rows, x.bal, x.check, x.box, x.done, x.ctl, d->layer,
                            (int)d->wq[0], (int)d->wq[1], (int)d->wmax, (int)d->fmt,
                            d->relu2_limit, (int)d->relu2_round, (int)d->ue8m0,
                            (void*)cur_stream()))

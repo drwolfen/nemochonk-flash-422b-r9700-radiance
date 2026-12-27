@@ -40,6 +40,7 @@
 #include "r4d_q8.h"
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 
 namespace {
@@ -1070,7 +1071,7 @@ __device__ __forceinline__ void arwi_rows_par(
  * S loads into the PCIe RTT, and performs S update + collapse + bit-exact RMSNorm + 16-lane DPP
  * FWHT + int8 quantisation directly from registers without staging U in LDS. */
 template <int PORTS, int SUB, int WPT, bool PRELOAD_S, class CH>
-__global__ __launch_bounds__(768) void ar_wres_i8g_reg_direct_kernel(ArwiKargs K_arg) {
+__global__ __launch_bounds__(1024) void ar_wres_i8g_reg_direct_kernel(ArwiKargs K_arg) {
     (void)K_arg;
     {
         const ArwiKarg Kw = arwi_karg();
@@ -1078,8 +1079,9 @@ __global__ __launch_bounds__(768) void ar_wres_i8g_reg_direct_kernel(ArwiKargs K
     }
     if (CH::on) r4d_chain_wait();
 
+    constexpr int kRedCols = (SUB == 1) ? 64 : 32;
     __shared__ float s_cf[4][R4D_ARWRES_MAX];
-    __shared__ alignas(16) float s_red[2][PORTS][4][32];
+    __shared__ alignas(16) float s_red[2][PORTS][4][kRedCols];
     __shared__ unsigned int s_seq, s_slot;
     __shared__ long long s_gate_word;
 
@@ -1139,7 +1141,7 @@ __global__ __launch_bounds__(768) void ar_wres_i8g_reg_direct_kernel(ArwiKargs K
         const r4d_u32x4* const ms =
             reinterpret_cast<const r4d_u32x4*>(Kh->my_base + (size_t)slot * Kh->slot_stride16);
 
-        arwi_word_handshake_prefetch<24u>(
+        arwi_word_handshake_prefetch<32u>(
             Kh->peer_flags, Kh->my_flags, Kh->nbw, slot, (unsigned)b, sq, Kh->drain, nw_blk,
             [&](unsigned int& hh) {
 #pragma unroll
@@ -1458,8 +1460,9 @@ __global__ __launch_bounds__(1024) void ar_wres_i8g_coded_direct_kernel(ArwiKarg
     }
     if (CH::on) r4d_chain_wait();
 
+    constexpr int kRedCols = (SUB == 1) ? 64 : 32;
     __shared__ float s_cf[4][R4D_ARWRES_MAX];
-    __shared__ alignas(16) float s_red[2][PORTS][8][32];
+    __shared__ alignas(16) float s_red[2][PORTS][8][kRedCols];
     __shared__ unsigned int s_seqv[S], s_slot;
     __shared__ unsigned int s_ck_put[2][32], s_ck_chk[32], s_ck_ok;
     __shared__ long long s_gate_word;
@@ -2027,7 +2030,15 @@ extern "C" int r4d_ar_wres_write_read_had_quant_i8g(
     K.use_nt_s      = ((size_t)A.M * (size_t)A.ns * (size_t)A.n * 2u >= (24u << 20)) ? 1 : 0;
 
     const bool wide = (group == 256);
-    const bool reg_cache = (A.n <= 4096);
+    static const int reg_max_n = [] {
+        const char* ev = std::getenv("RADIANCE_AR_WRES_REG_MAX_N");
+        if (ev && *ev) {
+            const int v = std::atoi(ev);
+            if (v > 0) return v;
+        }
+        return 8192;
+    }();
+    const bool reg_cache = (A.n <= reg_max_n) && ((A.n >> 8) <= 32);
     const int max_rpb = (A.M + nb - 1) / nb;
     const int max_words = max_rpb * wpr;
     const RadStream st = (RadStream)(uintptr_t)stream;
@@ -2150,7 +2161,7 @@ extern "C" int r4d_ar_wres_write_read_had_quant_i8g(
                            : (A.nkb <= 16 && max_rpb == 1) ? 512u
                                                            : 1024u;
     const size_t reg_shmem = (size_t)max_rpb * (size_t)A.n * sizeof(uint16_t);
-    if (!stage && reg_cache && (!wide || reg_thr == 256u) &&
+    if (!stage && reg_cache && A.nkb <= 32 && (!wide || reg_thr == 256u) &&
         max_words <= 4 * (int)reg_thr && reg_shmem <= kMaxDynLds) {
         const int wpt = (max_words + (int)reg_thr - 1) / (int)reg_thr;
         const int reg_nw = (int)(reg_thr / kWave);
@@ -2202,13 +2213,14 @@ extern "C" int r4d_ar_wres_write_read_had_quant_i8g(
     if (plain_batch > max_rpb) plain_batch = max_rpb;
     K.batch_rows = plain_batch;
     const size_t plain_shmem = (size_t)plain_batch * (size_t)A.n * sizeof(uint16_t);
-    const bool ch_p = (chain != 0 && reg_cache);
+    const bool plain_reg_cache = reg_cache && (A.nkb <= (int)(plain_thr / kWave));
+    const bool ch_p = (chain != 0 && plain_reg_cache);
 #define R4D_ARWI_PL(P_, SUB_, THR_, RC_, CH_)                                                      \
     emit_rc = R4D_EMIT(st, (ar_wres_i8g_plain_kernel<P_, SUB_, THR_, RC_, CH_>),                   \
                        dim3((uint32_t)nb), dim3(THR_), plain_shmem, K)
 #define R4D_ARWI_PLS(P_, SUB_)                                                                     \
     do {                                                                                           \
-        if (reg_cache) {                                                                           \
+        if (plain_reg_cache) {                                                                     \
             if (plain_thr == 1024u) {                                                              \
                 if (ch_p) R4D_ARWI_PL(P_, SUB_, 1024u, true, r4dchain);                            \
                 else      R4D_ARWI_PL(P_, SUB_, 1024u, true, R4dUnchained);                        \

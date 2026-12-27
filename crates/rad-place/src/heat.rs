@@ -297,6 +297,7 @@ where
 #[derive(Clone, Debug, Default)]
 pub struct HeatEngine {
     params_: HeatParams,
+    draft_mult_: f32,
     enabled_: bool,
     has_ssd_: bool,
     n_layer_: i32,
@@ -321,6 +322,7 @@ pub struct HeatEngine {
     movable_: Vec<u8>,
     pinned_: Vec<u8>,
     layer_of_: Vec<i32>,
+    layer_is_draft_: Vec<u8>,
     ever_: Vec<u8>,
 
     // Per-layer and per-(class, layer) residency tracking.
@@ -371,7 +373,23 @@ impl HeatEngine {
                 }
             }
         }
+        if let Ok(s) = std::env::var("RADIANCE_HEAT_LAYER_FLOOR_FRAC") {
+            if let Ok(v) = s.trim().parse::<f32>() {
+                if v.is_finite() && (0.0..=1.0).contains(&v) {
+                    params.layer_floor_frac = v;
+                }
+            }
+        }
+        let mut draft_mult = 3.0f32;
+        if let Ok(s) = std::env::var("RADIANCE_HEAT_DRAFT_MULT") {
+            if let Ok(v) = s.trim().parse::<f32>() {
+                if v.is_finite() && (0.0..=1e6).contains(&v) {
+                    draft_mult = v;
+                }
+            }
+        }
         self.params_ = params;
+        self.draft_mult_ = draft_mult;
         self.stats_ = HeatCounters::default();
 
         let n = units.len();
@@ -422,6 +440,7 @@ impl HeatEngine {
         }
         let nl = self.n_layer_ as usize;
         self.res_count_ = vec![0; nl];
+        self.layer_is_draft_ = vec![0; nl];
         self.cls_layer_res_ = vec![0; nc * nl];
         self.cls_layer_busy_res_ = vec![0; nc * nl];
         self.cls_total_res_ = vec![0; nc];
@@ -563,6 +582,14 @@ impl HeatEngine {
         self.enabled_
     }
 
+    /// Marks whether `layer` belongs to a draft head (e.g. MTP layer 92) so its heat credits
+    /// are boosted by `RADIANCE_HEAT_DRAFT_MULT` (default `3.0`).
+    pub fn set_draft_layer(&mut self, layer: i32, is_draft: bool) {
+        if layer >= 0 && (layer as usize) < self.layer_is_draft_.len() {
+            self.layer_is_draft_[layer as usize] = u8::from(is_draft);
+        }
+    }
+
     /// Credits a dense routing histogram for `layer`, decaying the layer's plane first.
     pub fn observe(&mut self, layer: i32, counts: &[i32], weight: f32) {
         self.observe_ex(layer, counts, weight, false);
@@ -618,10 +645,15 @@ impl HeatEngine {
             }
         }
         let cap = self.params_.credit_cap;
-        let w = if cap > 0.0 && (total as f32) > cap {
+        let base_w = if cap > 0.0 && (total as f32) > cap {
             weight * cap / (total as f32)
         } else {
             weight
+        };
+        let w = if self.layer_is_draft_.get(l).copied().unwrap_or(0) != 0 && self.draft_mult_ > 0.0 {
+            base_w * self.draft_mult_
+        } else {
+            base_w
         };
 
         // Padded 16-lane decay loop for clean auto-vectorization without global AVX2 flags.
@@ -722,14 +754,27 @@ impl HeatEngine {
             return;
         }
         let n_ex = self.n_ex_[layer as usize] as usize;
-        let mut dense = vec![0i32; n_ex];
-        for (i, &e) in experts.iter().enumerate() {
-            if e >= 0 && (e as usize) < n_ex {
-                let c = counts.map_or(1, |s| s.get(i).copied().unwrap_or(1));
-                dense[e as usize] += c;
+        const STACK_CAP: usize = 512;
+        if n_ex <= STACK_CAP {
+            let mut stack_dense = [0i32; STACK_CAP];
+            let dense = &mut stack_dense[..n_ex];
+            for (i, &e) in experts.iter().enumerate() {
+                if e >= 0 && (e as usize) < n_ex {
+                    let c = counts.map_or(1, |s| s.get(i).copied().unwrap_or(1));
+                    dense[e as usize] += c;
+                }
             }
+            self.observe(layer, dense, 1.0);
+        } else {
+            let mut dense = vec![0i32; n_ex];
+            for (i, &e) in experts.iter().enumerate() {
+                if e >= 0 && (e as usize) < n_ex {
+                    let c = counts.map_or(1, |s| s.get(i).copied().unwrap_or(1));
+                    dense[e as usize] += c;
+                }
+            }
+            self.observe(layer, &dense, 1.0);
         }
-        self.observe(layer, &dense, 1.0);
     }
 
     /// Updates a unit's tier, residency counts, atomic mirror, and promotion/readmit stats.
@@ -2392,5 +2437,32 @@ mod tests {
         assert_eq!(swaps.len(), 2);
         assert_eq!(swaps[0].demote, 0);
         assert_eq!(swaps[1].demote, 4);
+    }
+
+    #[test]
+    fn draft_layer_credits_use_draft_mult() {
+        let mut units = Vec::new();
+        for l in 0..2i32 {
+            for e in 0..2i32 {
+                units.push(MoveUnitInfo {
+                    tier: Tier::VRAM,
+                    layer: l,
+                    expert: e,
+                    slab_class: 0,
+                    bytes: 4096,
+                    movable: true,
+                    pinned: false,
+                });
+            }
+        }
+        let mut h = HeatEngine::new();
+        assert_eq!(h.init(true, &units, HeatParams::default()), RAD_OK);
+        h.set_draft_layer(1, true);
+        h.observe_ids(0, &[0], Some(&[4]));
+        h.observe_ids(1, &[0], Some(&[4]));
+        let trunk_h = h.heat(0);
+        let draft_h = h.heat(2);
+        assert!((trunk_h - 4.0).abs() < 1e-5);
+        assert!((draft_h - 12.0).abs() < 1e-5);
     }
 }

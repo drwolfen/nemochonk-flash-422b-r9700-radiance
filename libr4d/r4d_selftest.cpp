@@ -23610,6 +23610,154 @@ inline void fill(std::vector<uint16_t>& v, int64_t rows, int64_t n, int64_t ld, 
 
 }  /* namespace nc_elem */
 
+static void mx_experts_relu2_fp8_check(const Plugin& pl, int M, int N, int K, int NE, int top,
+                                       double limit = 16.0, int round = 1, int a_group = 32,
+                                       bool holes = false) {
+    const std::string hdr =
+        fmt("MXFP4 relu2_fp8 M=%d N=%d K=%d T=%d experts=%d top=%d limit=%g round=%d holes=%d",
+            M, N, K, M * top, NE, top, limit, round, (int)holes);
+    const auto* row = find(pl, "moe_gemm_q_relu2_fp8");
+    const RadKernelInfo* o_mm = find_libref_row("moe_gemm_q");
+    const RadKernelInfo* o_act = find_libref_row("relu2_clamped_quant_fp8");
+    if (!row || !g_plugin || !o_mm || !o_act) {
+        ok(hdr.c_str(), false, "row or libref oracle absent");
+        return;
+    }
+    const int T0 = M * top, AR = T0, ng_out = N / 32;
+    const int ap = K + 16, asp = K / a_group + 3;
+    std::vector<uint8_t> av((size_t)AR * ap, 0x7f);
+    std::vector<float> asc((size_t)AR * asp, 0.0f);
+    for (int r = 0; r < AR; ++r) {
+        for (int k = 0; k < K; ++k)
+            av[(size_t)r * ap + k] =
+                rad_f32_to_fp8e4m3((float)((int)(st_mix32((uint32_t)(r * K + k)) % 33) - 16) / 4);
+        for (int g = 0; g < K / a_group; ++g)
+            asc[(size_t)r * asp + g] = 0.005f * (float)(1 + (r + g) % 5);
+    }
+    std::vector<int> sorted((size_t)T0, -1), offsets((size_t)NE + 1, 0);
+    std::vector<std::vector<int>> by((size_t)NE);
+    for (int i = 0; i < T0 - (T0 > 2 ? 2 : 0); ++i)
+        by[(size_t)((i * 17 + i / 2) % NE)].push_back(i);
+    int next = 0;
+    for (int e = 0; e < NE; ++e) {
+        offsets[(size_t)e] = next;
+        for (size_t j = 0; j < by[(size_t)e].size(); ++j)
+            sorted[(size_t)next++] = holes && (j + (size_t)e) % 7 == 3 ? -1 : by[(size_t)e][j];
+    }
+    offsets[(size_t)NE] = next;
+    std::vector<std::vector<uint8_t>> weights((size_t)NE), scales((size_t)NE);
+    std::vector<void*> hw[2], hs[2], dw[2], ds[2];
+    for (int e = 0; e < NE; ++e) {
+        const int qi = e & 1;
+        weights[(size_t)e].resize((size_t)N * K / 2);
+        scales[(size_t)e].resize((size_t)N * K / 32);
+        for (size_t i = 0; i < weights[(size_t)e].size(); ++i)
+            weights[(size_t)e][i] = (uint8_t)st_mix32((uint32_t)(i + e * 1879));
+        for (size_t i = 0; i < scales[(size_t)e].size(); ++i)
+            scales[(size_t)e][i] = (uint8_t)(122 + st_mix32((uint32_t)(i + e * 271)) % 8);
+        hw[qi].push_back(weights[(size_t)e].data());
+        hs[qi].push_back(scales[(size_t)e].data());
+        dw[qi].push_back(dput(weights[(size_t)e]));
+        ds[qi].push_back(dput(scales[(size_t)e]));
+    }
+    std::vector<uint16_t> mid((size_t)T0 * N, h_to_bf16(0.0f));
+    std::vector<RadTensor> ht_mm = {
+        T(av.data(), RAD_F8E4M3, { AR, K }),
+        T(asc.data(), RAD_F32, { AR, K / a_group }),
+        T(hw[0].data(), RAD_FP4E2M1, { (NE + 1) / 2, N, K }),
+        T(hs[0].data(), RAD_E8M0, { (NE + 1) / 2, N, K / 32 }),
+        T(sorted.data(), RAD_I32, { T0 }),
+        T(offsets.data(), RAD_I32, { NE + 1 }),
+        T(hw[1].data(), RAD_FP4E2M1, { NE / 2, N, K }),
+        T(hs[1].data(), RAD_E8M0, { NE / 2, N, K / 32 }),
+        T(mid.data(), RAD_BF16, { T0, N })
+    };
+    ht_mm[0].stride[0] = ap;
+    ht_mm[1].stride[0] = asp;
+    for (int i : { 2, 3, 6, 7 }) ht_mm[(size_t)i].stride[0] = 0;
+    std::vector<RadParam> ps_mm = { PI("M", M), PI("N", N), PI("K", K), PI("N_odd", N),
+        PI("K_odd", K), PI("n_expert", NE), PI("top_k", top), PI("parts", 1),
+        PI("group", 128), PI("a_group", a_group), PS("a_order", "sorted"),
+        PS("dtype", "mxfp4a8") };
+    RadArgs a_mm{};
+    a_mm.t = ht_mm.data(); a_mm.n_t = 9; a_mm.p = ps_mm.data(); a_mm.n_p = (int)ps_mm.size();
+    a_mm.world_size = 1;
+    if (o_mm->launch(&a_mm, nullptr) != RAD_OK) {
+        ok(hdr.c_str(), false, "moe_gemm_q oracle failed");
+        dfree_all();
+        return;
+    }
+    std::vector<uint8_t> ref_q((size_t)T0 * N, 0x5a);
+    std::vector<float> ref_s((size_t)T0 * ng_out, -7.0f);
+    std::vector<RadParam> ps_act = { PI("M", T0), PI("n", N), PF("limit", limit),
+        PI("group", 32), PS("dtype", "bf16"), PI("ue8m0", 1), PI("round", round) };
+    std::vector<RadTensor> ht_act = { T(mid.data(), RAD_BF16, { T0, N }),
+        T(ref_q.data(), RAD_F8E4M3, { T0, N }), T(ref_s.data(), RAD_F32, { T0, ng_out }) };
+    RadArgs a_act{};
+    a_act.t = ht_act.data(); a_act.n_t = 3; a_act.p = ps_act.data(); a_act.n_p = (int)ps_act.size();
+    a_act.world_size = 1;
+    if (o_act->launch(&a_act, nullptr) != RAD_OK) {
+        ok(hdr.c_str(), false, "relu2_clamped_quant_fp8 oracle failed");
+        dfree_all();
+        return;
+    }
+    std::vector<RadTensor> dt = {
+        T(dput(av), RAD_F8E4M3, { AR, K }),
+        T(dput(asc), RAD_F32, { AR, K / a_group }),
+        T(dput(dw[0]), RAD_FP4E2M1, { (NE + 1) / 2, N, K }),
+        T(dput(ds[0]), RAD_E8M0, { (NE + 1) / 2, N, K / 32 }),
+        T(dput(sorted), RAD_I32, { T0 }),
+        T(dput(offsets), RAD_I32, { NE + 1 }),
+        T(dput(dw[1]), RAD_FP4E2M1, { NE / 2, N, K }),
+        T(dput(ds[1]), RAD_E8M0, { NE / 2, N, K / 32 }),
+        T(nullptr, RAD_F8E4M3, { T0, N }),
+        T(nullptr, RAD_F32, { T0, ng_out })
+    };
+    dt[0].stride[0] = ap;
+    dt[1].stride[0] = asp;
+    for (int i : { 2, 3, 6, 7 }) dt[(size_t)i].stride[0] = 0;
+    const int qp = N + 16, qsp = ng_out + 4;
+    std::vector<uint8_t> init_q((size_t)T0 * qp, 0x5a);
+    std::vector<float> init_s((size_t)T0 * qsp, -7.0f);
+    dt[8].data = dput(init_q);
+    dt[9].data = dput(init_s);
+    dt[8].stride[0] = qp;
+    dt[9].stride[0] = qsp;
+    std::vector<RadParam> ps = { PI("M", M), PI("N", N), PI("K", K), PI("N_odd", N),
+        PI("K_odd", K), PI("n_expert", NE), PI("top_k", top), PI("parts", 1),
+        PI("group", 128), PI("a_group", a_group), PI("out_group", 32),
+        PF("limit", limit), PI("round", round), PI("ue8m0", 1),
+        PS("a_order", "sorted"), PS("dtype", "mxfp4a8") };
+    run_case(row, dt, ps);
+    const auto got_q = dget<uint8_t>(dt[8].data, init_q.size());
+    const auto got_s = dget<float>(dt[9].data, init_s.size());
+    bool match = true, guards = true;
+    int64_t bad = 0;
+    float worst = 0.0f;
+    for (int r = 0; r < T0; ++r) {
+        for (int c = 0; c < qp; ++c) {
+            if (c >= N) { guards = guards && got_q[(size_t)r * qp + c] == 0x5a; continue; }
+            const int g = c >> 5;
+            const float want =
+                rad_load_f32(ref_q.data(), RAD_F8E4M3, (int64_t)r * N + c) *
+                ref_s[(size_t)r * ng_out + g];
+            const float got =
+                rad_load_f32(got_q.data(), RAD_F8E4M3, (int64_t)r * qp + c) *
+                got_s[(size_t)r * qsp + g];
+            const float diff = std::fabs(got - want);
+            if (!std::isfinite(got) || diff > 0.02f + 0.08f * std::fabs(want)) {
+                match = false;
+                ++bad;
+                if (diff > worst) worst = diff;
+            }
+        }
+        for (int g = ng_out; g < qsp; ++g)
+            guards = guards && got_s[(size_t)r * qsp + g] == -7.0f;
+    }
+    ok(hdr.c_str(), match && guards, fmt("bad=%lld worst=%.4g guards=%d", (long long)bad, worst, (int)guards));
+    dfree_all();
+}
+
 static void relu2_clamped_check(const Plugin& pl, int64_t M, int64_t n, int round, double limit,
                                 int64_t pad, int iters = 0) {
     const std::string nm = fmt("relu2_clamped_bf16 M=%lld n=%lld round=%d limit=%g pad=%lld",
@@ -36789,6 +36937,8 @@ static void ar_nc_coded_case(const Plugin& pl, const std::vector<int>& devs, con
         for (const int64_t M : { 4, 31, 85, 86, 200, 513, 1024, 2048 })
             shapes.push_back({ M, 3072, (int)(M % 3), M % 2 ? one : two, M % 4 == 0 });
         shapes.push_back({ 512, 4096, 1, two, true });
+        shapes.push_back({ 4, 5632, 0, two, false });     /* reg_cache up to 8192: reg_direct */
+        shapes.push_back({ 300, 5632, 1, two, true });    /* reg_cache up to 8192: coded_direct */
         shapes.push_back({ 300, 5120, 0, two, false });   /* past 4096: the LDS-staged kernels */
     }
     static const char* const kPat[] = { "uniform", "rough", "paths" };
@@ -43823,6 +43973,13 @@ static void device_phase(const Plugin& pl) {
         mx_experts_check(pl, 1, 1, false, "sorted", 8, false, 512, 10, false, 32);
         mx_experts_check(pl, 4, 1, true, "sorted", 8, false, 512, 10, true, 32);
         mx_experts_check(pl, 64, 1, false, "sorted", 8, false, 512, 10, false, 32);
+    }
+    if (sel("moe_gemm_q_relu2_fp8") || sel("moe_gemm_mxfp4a8")) {
+        /* Flash-422B gate_up (N=3584, K=1536): exercises moe_mxfp4_run_k512_relu2_fp8_kernel<3>
+         * across M=1 (T=10), M=4 verify (T=40), and M=8 suffix verify (T=80). */
+        mx_experts_relu2_fp8_check(pl, 1, 3584, 1536, 256, 10, 16.0, 1, 32, false);
+        mx_experts_relu2_fp8_check(pl, 4, 3584, 1536, 256, 10, 16.0, 1, 32, true);
+        mx_experts_relu2_fp8_check(pl, 8, 3584, 1536, 256, 10, 16.0, 1, 32, false);
     }
     if (sel("relu2_clamped_bf16")) {
         for (int round : { 0, 1 }) {

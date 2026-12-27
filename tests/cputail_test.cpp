@@ -827,9 +827,9 @@ TEST(a_layer_the_tail_cannot_serve_names_the_limit_and_the_values) {
     CHECK(ct_post_refusal(d, &why) == 7);
     CHECK(why.find("a_group 64") != std::string::npos);
     d = layer(2048, 256, 256, 256);
-    d.rows = 2048; d.top_k = 32;
+    d.rows = 4096; d.top_k = 32;
     CHECK(ct_post_refusal(d, &why) == 3);
-    CHECK(why.find("2048 x top_k 32 = 65536 > kCtMaxPostSlots 40960") != std::string::npos);
+    CHECK(why.find("4096 x top_k 32 = 131072 > kCtMaxPostSlots 81920") != std::string::npos);
     d = layer(2048, 256, 256, 256);
     d.parts = nullptr;
     CHECK(ct_post_refusal(d, nullptr) == 11);
@@ -1067,7 +1067,7 @@ TEST(pass4_mxfp4_i16_vpmaddwd_accuracy_across_shapes) {
         for (int mask_mode = 0; mask_mode < 2; ++mask_mode) {
             const uint8_t amask = mask_mode == 0 ? 0xbfu : 0xffu;
             const double max_rel = is_leg ? 1e-4 : (mask_mode == 0 ? 5e-4 : 5e-3);
-            for (int nr : { 1, 2, 3, 4, 5, 8, 9, 15, 16, 17, 24, 32 }) {
+            for (int nr : { 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 15, 16, 17, 20, 24, 31, 32 }) {
                 std::vector<uint8_t> aq((size_t)nr * n_embd);
                 std::vector<float> as((size_t)nr * ng_e);
                 for (auto& b : aq) {
@@ -1130,22 +1130,22 @@ TEST(pass4_mxfp4_i16_vpmaddwd_accuracy_across_shapes) {
 }
 
 TEST(v230_pool_handles_rows_above_2048_up_to_4096) {
-    CHECK_EQ(kCtMaxRows, 4096);
-    CHECK_EQ(kCtMaxSlots, 4096);
-    CHECK_EQ(kCtMaxPostSlots, 40960);
+    CHECK_EQ(kCtMaxRows, 8192);
+    CHECK_EQ(kCtMaxSlots, 8192);
+    CHECK_EQ(kCtMaxPostSlots, 81920);
     const rad_weight parts[4] = { 1, 2, 3, 4 };
     RadCpuTail d{};
-    d.layer = 0; d.rows = 4096; d.top_k = 10; d.n_reg = 256; d.a_group = 32;
+    d.layer = 0; d.rows = 8192; d.top_k = 10; d.n_reg = 256; d.a_group = 32;
     d.n_embd = 1536; d.wq[0] = 3584; d.wq[1] = 3584; d.wmax = 3584;
     d.parts = parts; d.fmt = kCtFmtMxfp4;
     std::string why;
     CHECK_EQ(ct_post_refusal(d, &why), 0);
-    d.rows = 4097;
+    d.rows = 8193;
     CHECK_EQ(ct_post_refusal(d, &why), 2);
-    d.rows = 4096; d.top_k = 11;
+    d.rows = 8192; d.top_k = 11;
     CHECK_EQ(ct_post_refusal(d, &why), 3);
     if (!have_tail_isa()) SKIP("the host has no CPU tail level (AVX2 + FMA)");
-    /* Exercise a 3500-token pass (> old 2048 limit) through the real pool (i8 format). */
+    /* Exercise a 7000-token pass (> old 4096 limit) through the real pool (i8 format). */
     const int64_t E = 256;
     std::vector<Expert> ex = { make_expert(128, E), make_expert(128, E) };
     Pool p(2);
@@ -1153,14 +1153,150 @@ TEST(v230_pool_handles_rows_above_2048_up_to_4096) {
     p.x.layers[(size_t)layer].wq[0] = p.x.layers[(size_t)layer].wq[1] = p.x.layers[(size_t)layer].wmax = 128;
     p.start();
     Pass ps;
-    ps.rows = 3500; ps.top_k = 10; ps.a_group = 128;
+    ps.rows = 7000; ps.top_k = 10; ps.a_group = 128;
     ps.aq.assign((size_t)ps.rows * E, 1);
     ps.as.assign((size_t)ps.rows * (E / ps.a_group), 0.01f);
-    ps.jobs.push_back({ 0, 0, { 0, 10, 3499 * 10 + 3 } });
+    ps.jobs.push_back({ 0, 0, { 0, 10, 6999 * 10 + 3 } });
     double rel = 1.0;
     run_pass(p, ps, ex, layer, 1, &rel);
     p.stop();
     CHECK(rel < 1e-2);
+}
+
+TEST(v240_quant_zmm_pair_bit_exact) {
+    auto check_case = [&](const float ev[16], const float od[16], float am, float sc_in) {
+        int16_t ge[16], go[16], re[16], ro[16];
+        float gsc = 123.0f, rsc = 456.0f;
+        if (!ct_mx_avx512_quant_zmm_pair_test(ev, od, am, sc_in, ge, go, &gsc)) {
+            return false;
+        }
+        if (!(am > 1e-30f) || sc_in == 0.0f) {
+            std::memset(re, 0, sizeof(re));
+            std::memset(ro, 0, sizeof(ro));
+            rsc = 0.0f;
+        } else {
+            int ex = 0;
+            std::frexpf(am, &ex);
+            const float inv = std::ldexpf(1.0f, 15 - ex);
+            rsc = std::ldexpf(1.0f, ex - 16) * sc_in;
+            for (int i = 0; i < 16; ++i) {
+                re[i] = (int16_t)std::nearbyint(ev[i] * inv);
+                ro[i] = (int16_t)std::nearbyint(od[i] * inv);
+            }
+        }
+        uint32_t gb, rb;
+        std::memcpy(&gb, &gsc, 4);
+        std::memcpy(&rb, &rsc, 4);
+        CHECK_EQ(gb, rb);
+        for (int i = 0; i < 16; ++i) {
+            CHECK_EQ(ge[i], re[i]);
+            CHECK_EQ(go[i], ro[i]);
+        }
+        return true;
+    };
+
+    float z[16] = {};
+    if (!check_case(z, z, 0.0f, 1.0f)) {
+        SKIP("the host lacks AVX-512BW");
+        return;
+    }
+    check_case(z, z, -0.0f, 1.0f);
+    check_case(z, z, -1.0f, 1.0f);
+    check_case(z, z, 1.0f, 0.0f);
+    check_case(z, z, std::numeric_limits<float>::denorm_min(), 1.0f);
+    check_case(z, z, 1e-42f, 2.0f);
+    check_case(z, z, std::nextafter(std::numeric_limits<float>::min(), 0.0f), 2.0f);
+    check_case(z, z, 1e-30f, 1.0f);
+
+    /* Powers of 2 across wide dynamic range, negatives, and large finite floats. */
+    for (int p : { -98, -90, -50, -10, -1, 0, 1, 2, 8, 9, 20, 60, 120 }) {
+        const float am = std::ldexpf(1.0f, p);
+        float ev[16], od[16];
+        for (int i = 0; i < 16; ++i) {
+            const float frac = (float)(i - 8) / 16.0f;
+            ev[i] = frac * am;
+            od[i] = -frac * am;
+        }
+        check_case(ev, od, am, 0.125f);
+        check_case(ev, od, am, -0.375f);
+    }
+    {
+        /* Boundary values near 448 and huge floats. */
+        const float ams[] = {
+            std::nextafter(1e-30f, 1.0f), 0.015625f, 448.0f, 1.0e20f, 1.0e37f
+        };
+        for (float am : ams) {
+            float ev[16], od[16];
+            for (int i = 0; i < 16; ++i) {
+                ev[i] = ((i & 1) ? -0.5f : 0.75f) * am * (float)(i + 1) / 16.0f;
+                od[i] = ((i & 2) ? 0.25f : -0.9f) * am * (float)(16 - i) / 16.0f;
+            }
+            check_case(ev, od, am, 0.25f);
+        }
+    }
+    std::mt19937 rng(0xB17E5u);
+    std::uniform_real_distribution<float> d_m(-1.0f, 1.0f);
+    std::uniform_int_distribution<int> d_e(-95, 110);
+    for (int iter = 0; iter < 500; ++iter) {
+        const float scale = std::ldexpf(1.0f, d_e(rng));
+        float ev[16], od[16], am = 0.0f;
+        for (int i = 0; i < 16; ++i) {
+            ev[i] = d_m(rng) * scale;
+            od[i] = d_m(rng) * scale;
+            am = std::max(am, std::max(std::fabs(ev[i]), std::fabs(od[i])));
+        }
+        check_case(ev, od, am, 0.05f + 0.5f * std::fabs(d_m(rng)));
+    }
+}
+
+TEST(v240_dynamic_balancer_makespan_selector) {
+    const CtBalanceCfg cfg = ct_balance_defaults();
+    auto pack = [](int cnt, int tid) -> uint32_t {
+        return ((uint32_t)cnt << 9) | (uint32_t)(tid & 511);
+    };
+
+    /* 1. Empty host set and all-VRAM case always pick 0. */
+    uint32_t dummy[1] = { pack(1, 0) };
+    CHECK_EQ(ct_balance_pick_k(dummy, 0, 0.0f, 512, kCtMaxSlots, cfg), 0);
+    CHECK_EQ(ct_balance_pick_k(dummy, 0, 5000.0f, 512, kCtMaxSlots, cfg), 0);
+    CHECK_EQ(ct_balance_pick_k(dummy, 1, 0.0f, 0, kCtMaxSlots, cfg), 0);
+    CHECK_EQ(ct_balance_pick_k(dummy, 1, 0.0f, 512, 0, cfg), 0);
+
+    /* 2. Low-T drops cutoff vs mid/high-T (higher VRAM time raises cutoff monotonically). */
+    std::vector<uint32_t> keys;
+    for (int i = 0; i < 40; ++i) keys.push_back(pack(1, i));
+    const int k_low  = ct_balance_pick_k(keys.data(), (int)keys.size(), 0.0f, 512, kCtMaxSlots, cfg);
+    const int k_mid  = ct_balance_pick_k(keys.data(), (int)keys.size(), 1500.0f, 512, kCtMaxSlots, cfg);
+    const int k_high = ct_balance_pick_k(keys.data(), (int)keys.size(), 4000.0f, 512, kCtMaxSlots, cfg);
+    CHECK(k_low > 0 && k_low < (int)keys.size());
+    CHECK(k_mid > k_low);
+    CHECK(k_high >= k_mid);
+    CHECK_EQ(k_high, 40);
+
+    /* 3. Respects cap strictly. */
+    CHECK_EQ(ct_balance_pick_k(keys.data(), (int)keys.size(), 4000.0f, 7, kCtMaxSlots, cfg), 7);
+
+    /* 4. Respects kCtMaxSlots strictly (10 experts of 1000 rows each -> at most 8 fit in 8192). */
+    std::vector<uint32_t> big;
+    for (int i = 0; i < 10; ++i) big.push_back(pack(1000, i));
+    const int k_slots = ct_balance_pick_k(big.data(), (int)big.size(), 1e6f, 512, kCtMaxSlots, cfg);
+    CHECK_EQ(k_slots, 8);
+    CHECK(k_slots * 1000 <= kCtMaxSlots);
+
+    /* 5. Single huge host expert stays on GPU zero-copy when CPU cost > GPU cost. */
+    uint32_t huge[1] = { pack(100, 3) };
+    CHECK_EQ(ct_balance_pick_k(huge, 1, 0.0f, 512, kCtMaxSlots, cfg), 0);
+
+    /* 6. Exact tie breaks toward smaller k. */
+    CtBalanceCfg tie_cfg = cfg;
+    tie_cfg.c_exp_us = 100.0f; tie_cfg.c_row_us = 0.0f;
+    tie_cfg.g_exp_us = 100.0f; tie_cfg.g_row_us = 0.0f;
+    uint32_t two[2] = { pack(1, 0), pack(1, 1) };
+    /* k=0 -> max(0,200)=200; k=1 -> max(100,100)=100; k=2 -> max(200,0)=200. */
+    CHECK_EQ(ct_balance_pick_k(two, 2, 0.0f, 512, kCtMaxSlots, tie_cfg), 1);
+    uint32_t one_tie[1] = { pack(1, 0) };
+    /* k=0 -> max(0,100)=100; k=1 -> max(100,0)=100 -> tie picks k=0. */
+    CHECK_EQ(ct_balance_pick_k(one_tie, 1, 0.0f, 512, kCtMaxSlots, tie_cfg), 0);
 }
 
 TEST(v230_avx512_mx_prep_relu2c_and_quant_match_scalar) {

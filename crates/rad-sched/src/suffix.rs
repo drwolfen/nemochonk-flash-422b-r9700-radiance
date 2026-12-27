@@ -27,9 +27,19 @@ pub struct DigitVocabTable {
 }
 
 impl DigitVocabTable {
-    /// Constructs a validated `'0'..'9'` digit token table.
+    /// Constructs a validated `'0'..'9'` digit token table, rejecting negative or duplicate IDs.
     pub fn from_digits(digit_ids: [i32; 10]) -> Self {
-        let valid = digit_ids.iter().all(|&id| id >= 0);
+        let mut valid = digit_ids.iter().all(|&id| id >= 0);
+        if valid {
+            'outer: for i in 0..10 {
+                for j in (i + 1)..10 {
+                    if digit_ids[i] == digit_ids[j] {
+                        valid = false;
+                        break 'outer;
+                    }
+                }
+            }
+        }
         Self { digit_ids, valid }
     }
 
@@ -937,5 +947,46 @@ mod tests {
         let res_auto = propose_stride1_progression(&seq, None, 4, 4, &mut out);
         assert_eq!(res_auto.n, 4);
         assert_eq!(out, [10, 104, 20, 30]);
+    }
+
+    #[test]
+    fn digit_vocab_rejects_duplicates_negatives_and_progresses_past_7_steps() {
+        let neg = DigitVocabTable::from_digits([100, 101, 102, 103, 104, 105, 106, -1, 108, 109]);
+        assert!(!neg.valid);
+        assert_eq!(neg.digit_value(100), None);
+        assert_eq!(neg.next_digit(100), None);
+
+        let dup = DigitVocabTable::from_digits([100, 101, 102, 103, 104, 105, 106, 107, 108, 100]);
+        assert!(!dup.valid);
+        assert_eq!(dup.digit_value(100), None);
+        assert_eq!(dup.next_digit(108), None);
+
+        let digits = DigitVocabTable::from_digits([100, 101, 102, 103, 104, 105, 106, 107, 108, 109]);
+        assert!(digits.valid);
+
+        // '7','8','9' stops at '9' instead of proposing id('9') + 1 (110, e.g. ':').
+        let tail_789 = [10, 107, 20, 30, 10, 108, 20, 30, 10, 109, 20, 30];
+        let mut out = [0i32; 4];
+        let res_stop = propose_stride1_progression(
+            &TokenSeq::from_slice(&tail_789),
+            Some(&digits),
+            4,
+            4,
+            &mut out,
+        );
+        assert_eq!(res_stop.n, 0);
+
+        // 9-element run '0'..'8' exceeds the 7-step fallback cap: rejected without table,
+        // advances cleanly to '9' with DigitVocabTable.
+        let mut long_run = Vec::new();
+        for d in 100..=108 {
+            long_run.extend_from_slice(&[10, d, 20, 30]);
+        }
+        let seq_long = TokenSeq::from_slice(&long_run);
+        let res_no_tbl = propose_stride1_progression(&seq_long, None, 4, 4, &mut out);
+        assert_eq!(res_no_tbl.n, 0);
+        let res_with_tbl = propose_stride1_progression(&seq_long, Some(&digits), 4, 4, &mut out);
+        assert_eq!(res_with_tbl.n, 4);
+        assert_eq!(out, [10, 109, 20, 30]);
     }
 }

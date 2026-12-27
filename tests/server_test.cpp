@@ -2625,9 +2625,9 @@ TEST(ending_streams_ends_a_stream_the_engine_no_longer_feeds) {
     std::string last;
     const bool more = r.next(last);
     CHECK(!more);
-    /* Not a silent end: the client sees why, and the stream still closes the OpenAI way. */
+    /* Not a silent end: the client sees why, without a misleading trailing [DONE]. */
     CHECK(last.find("leaving its cards") != std::string::npos);
-    CHECK(last.find("[DONE]") != std::string::npos);
+    CHECK(last.find("[DONE]") == std::string::npos);
     r.on_close(true);
 
     CHECK(f.sched.saw_cancel());

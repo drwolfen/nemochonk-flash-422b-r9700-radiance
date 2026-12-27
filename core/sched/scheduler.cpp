@@ -1705,12 +1705,45 @@ int Scheduler::draft_ngram(SchedReq& s, int depth, int* match) const {
                               LookupGate::kLongMatch);
 }
 
+namespace {
+std::mutex      g_suffix_digits_mu;
+DigitVocabTable g_suffix_digits;
+std::atomic<bool> g_suffix_digits_set{ false };
+
+bool load_suffix_digits(DigitVocabTable* out) {
+    if (!g_suffix_digits_set.load(std::memory_order_acquire)) return false;
+    std::lock_guard<std::mutex> lk(g_suffix_digits_mu);
+    if (!g_suffix_digits.valid) return false;
+    *out = g_suffix_digits;
+    return true;
+}
+}  /* namespace */
+
+void rad_sched_set_suffix_digits(const int32_t ids[10]) {
+    DigitVocabTable t;
+    if (ids) {
+        t = DigitVocabTable::from_digits(ids);
+        if (t.valid) {
+            for (int i = 0; i < 10 && t.valid; ++i)
+                for (int j = i + 1; j < 10; ++j)
+                    if (t.digit_ids[i] == t.digit_ids[j]) { t.valid = false; break; }
+        }
+    }
+    std::lock_guard<std::mutex> lk(g_suffix_digits_mu);
+    g_suffix_digits = t;
+    g_suffix_digits_set.store(t.valid, std::memory_order_release);
+}
+
 /* --draft-suffix: SuffixDecoding's chain for the sequence's committed history (suffix.h). */
 int Scheduler::suffix_propose(SchedReq& s, int32_t* out, int* match, float* expect) {
     if (match) *match = -1;
     if (expect) *expect = 0.0f;
     if (!s.req) return 0;
     const Request& r = *s.req;
+    if (s.suffix_ix.owner() != r.id) {
+        DigitVocabTable dt;
+        if (load_suffix_digits(&dt)) s.suffix_ix.set_digits(dt);
+    }
     const TokenSeq seq = history_of(r);
     const SuffixIndex::Out o =
         s.suffix_ix.propose(seq, r.id, cfg_.draft_suffix_min_match,

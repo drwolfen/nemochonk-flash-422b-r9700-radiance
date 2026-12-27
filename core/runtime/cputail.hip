@@ -9,6 +9,7 @@
 namespace {
 
 constexpr int kPostThreads = 512;
+constexpr int kPostSortChunk = 4096;  /* bounds s_sorted LDS to 16 KiB (total LDS ~28.8 KiB <= 48 KiB) */
 
 /* Exclusive prefix of `v` over the block, every thread calling; `*tot` gets the sum. */
 __device__ int ct_scan(int v, int* s_w, int* tot) {
@@ -42,13 +43,20 @@ __device__ bool ct_in_pool(uint64_t p, const rad::CtPools& pl) {
 
 __global__ __launch_bounds__(kPostThreads) void ct_post_k(
     int32_t* __restrict__ eoff, int32_t* __restrict__ sorted, int32_t* __restrict__ inv, int T,
-    int ne, void* const* map, rad::CtPools pools, const int8_t* __restrict__ aq,
-    const float* __restrict__ as, int rows, int n_embd, int n_as, int top_k, int cap, int gpu_share,
-    int gpu_min_host, int prefill_max_exp_rows, int check, rad::CtBox* box, const uint32_t* done,
+    int ne, void* const* map, const uint8_t* __restrict__ d_maps, rad::CtPools pools,
+    const int8_t* __restrict__ aq, const float* __restrict__ as, int rows, int n_embd, int n_as,
+    int top_k, int cap, int gpu_share, int gpu_min_host, int prefill_max_exp_rows,
+    rad::CtBalanceCfg bal, int check, rad::CtBox* box, const uint32_t* done,
     rad::CtCtl* ctl, int layer, int wq0, int wq1, int wmax, int fmt, float relu2_limit,
     int relu2_round, int ue8m0) {
-    __shared__ int s_sorted[rad::kCtMaxSlots];
+    /* Static LDS budget (with kCtMaxPostSlots=81920):
+     *   s_sorted[4096] (16,384 B) + s_is_host[2560] (10,240 B) + s_key[512] (2,048 B)
+     *   + s_assign[512] (512 B) + s_w[33] (132 B) + s_best_{cnt,id}[16] (128 B)
+     *   + scalars (16 B) = 29,460 B (~28.8 KiB). */
+    __shared__ int s_sorted[kPostSortChunk];
     __shared__ uint32_t s_is_host[rad::kCtMaxPostSlots / 32];
+    __shared__ uint32_t s_key[kPostThreads];
+    __shared__ uint8_t s_assign[kPostThreads];
     __shared__ int s_w[33];
     __shared__ int s_best_cnt[16];
     __shared__ int s_best_id[16];
@@ -73,63 +81,119 @@ __global__ __launch_bounds__(kPostThreads) void ct_post_k(
         const int n_words = (live + 31) >> 5;
         for (int i = tid; i < n_words; i += blockDim.x) s_is_host[i] = 0u;
     }
-    int c0 = 0, cnt = 0, host = 0;
+    int c0 = 0, cnt = 0, host = 0, in_pool = 0;
     uint64_t p[4] = { 0, 0, 0, 0 };
     if (tid < ne) {
         c0 = eoff[tid];
         cnt = eoff[tid + 1] - c0;
         if (cnt > 0 && map) {
-            host = 1;
-            for (int k = 0; k < 4; ++k) {
-                void* const* ent = (void* const*)__hip_atomic_load(
-                    (uint64_t*)&map[(size_t)tid * 4 + k], __ATOMIC_RELAXED, __HIP_MEMORY_SCOPE_SYSTEM);
-                if (!ent) { host = 0; break; }
-                p[k] = (uint64_t)(uintptr_t)*ent;
-                if (!ct_in_pool(p[k], pools)) { host = 0; break; }
+            /* Read immutable servability bitmap from VRAM `d_maps` when available to avoid
+             * system-scope PCIe atomic loads from pinned host memory. */
+            const uint8_t map_ok = d_maps ? d_maps[tid] : 1u;
+            if (map_ok) {
+                in_pool = 1;
+                for (int k = 0; k < 4; ++k) {
+                    void* const* ent = d_maps
+                        ? (void* const*)map[(size_t)tid * 4 + k]
+                        : (void* const*)__hip_atomic_load(
+                              (uint64_t*)&map[(size_t)tid * 4 + k], __ATOMIC_RELAXED,
+                              __HIP_MEMORY_SCOPE_SYSTEM);
+                    if (!ent) { in_pool = 0; break; }
+                    p[k] = (uint64_t)(uintptr_t)*ent;
+                    if (!ct_in_pool(p[k], pools)) { in_pool = 0; break; }
+                }
             }
         }
     }
     __syncthreads();
-    if (!s_ok) host = 0;
-    /* Opt-in medium-prefill heterogeneous row-split: keep cold experts with more than
-     * `prefill_max_exp_rows` rows on GPU zero-copy in parallel with CPU-TAIL. */
-    if (prefill_max_exp_rows > 0 && cnt > prefill_max_exp_rows) host = 0;
-    int n_host = 0;
-    int hpos = ct_scan(host, s_w, &n_host);
-    /* Hybrid CPU+GPU host-expert split: when RADIANCE_CPU_TAIL_GPU_SHARE > 0 and enough host
-     * experts exist, steer the top-G highest-row-count host experts back to GPU zero-copy over
-     * PCIe so GPU HBM/PCIe run concurrently with CPU-TAIL on the remaining single-row experts. */
-    if (gpu_share > 0 && n_host >= gpu_min_host && n_host > 1) {
-        const int g_drop = gpu_share < (n_host - 1) ? gpu_share : (n_host - 1);
-        const int lane = tid % warpSize, wave = tid / warpSize;
-        const int nw = (blockDim.x + warpSize - 1) / warpSize;
-        for (int g = 0; g < g_drop; ++g) {
-            int my_c = (tid < ne && host) ? cnt : -1;
-            int my_i = (tid < ne && host) ? tid : kPostThreads;
-            for (int d = warpSize >> 1; d > 0; d >>= 1) {
-                const int oc = __shfl_xor(my_c, d, warpSize);
-                const int oi = __shfl_xor(my_i, d, warpSize);
-                if (oc > my_c || (oc == my_c && oi < my_i)) { my_c = oc; my_i = oi; }
-            }
-            if (lane == 0) { s_best_cnt[wave] = my_c; s_best_id[wave] = my_i; }
-            __syncthreads();
-            if (tid == 0) {
-                int bc = -1, bi = kPostThreads;
-                for (int w = 0; w < nw; ++w) {
-                    if (s_best_cnt[w] > bc || (s_best_cnt[w] == bc && s_best_id[w] < bi)) {
-                        bc = s_best_cnt[w];
-                        bi = s_best_id[w];
+    if (!s_ok) in_pool = 0;
+    host = in_pool;
+    if (bal.balance != 0) {
+        /* Dynamic CPU/GPU makespan balancer: sort host-pool candidates by ascending row count
+         * in LDS, compute VRAM + forced-GPU baseline time via ct_scan, and assign the cheapest
+         * prefix k* <= min(cap, kCtMaxJobs) with pre_slots(k*) <= kCtMaxSlots to CPU-TAIL. */
+        const int eff_cap = cap < rad::kCtMaxJobs ? cap : rad::kCtMaxJobs;
+        const int active = (s_ok && tid < ne && cnt > 0) ? 1 : 0;
+        const int forced_gpu = (in_pool && prefill_max_exp_rows > 0 && cnt > prefill_max_exp_rows) ? 1 : 0;
+        const int host_cand = (in_pool && !forced_gpu) ? 1 : 0;
+        const int vram_act = (active && !in_pool) ? 1 : 0;
+        int n_vram_exp = 0, n_vram_rows = 0, n_fg_exp = 0, n_fg_rows = 0, n_host = 0;
+        ct_scan(vram_act, s_w, &n_vram_exp);
+        ct_scan(vram_act ? cnt : 0, s_w, &n_vram_rows);
+        if (prefill_max_exp_rows > 0) {
+            ct_scan(forced_gpu, s_w, &n_fg_exp);
+            ct_scan(forced_gpu ? cnt : 0, s_w, &n_fg_rows);
+        }
+        ct_scan(host_cand, s_w, &n_host);
+        s_assign[tid] = 0u;
+        s_key[tid] = (tid < ne && host_cand) ? (((uint32_t)cnt << 9) | (uint32_t)tid) : 0xFFFFFFFFu;
+        __syncthreads();
+        if (n_host > 0 && eff_cap > 0) {
+            for (int k = 2; k <= kPostThreads; k <<= 1) {
+                for (int j = k >> 1; j > 0; j >>= 1) {
+                    const int ixj = tid ^ j;
+                    if (ixj > tid) {
+                        const bool asc = ((tid & k) == 0);
+                        const uint32_t a = s_key[tid];
+                        const uint32_t b = s_key[ixj];
+                        if ((asc && a > b) || (!asc && a < b)) {
+                            s_key[tid] = b;
+                            s_key[ixj] = a;
+                        }
                     }
+                    __syncthreads();
                 }
-                s_best_id[0] = bi;
+            }
+            if (tid == 0) {
+                const float t_vram = bal.g_vram_exp_us * (float)n_vram_exp +
+                                     bal.g_vram_row_us * (float)n_vram_rows +
+                                     bal.g_exp_us * (float)n_fg_exp +
+                                     bal.g_row_us * (float)n_fg_rows;
+                s_best_id[0] = rad::ct_balance_pick_k(s_key, n_host, t_vram, eff_cap,
+                                                      rad::kCtMaxSlots, bal);
             }
             __syncthreads();
-            if (tid == s_best_id[0]) host = 0;
+            if (tid < s_best_id[0]) s_assign[s_key[tid] & 511u] = 1u;
             __syncthreads();
         }
-        hpos = ct_scan(host, s_w, &n_host);
+        host = (tid < ne && s_assign[tid] != 0u) ? 1 : 0;
+    } else {
+        /* Legacy PM / gpu_share path (balance == 0) kept exact for clean A/B comparison. */
+        if (prefill_max_exp_rows > 0 && cnt > prefill_max_exp_rows) host = 0;
+        int n_host = 0;
+        int hpos = ct_scan(host, s_w, &n_host);
+        if (gpu_share > 0 && n_host >= gpu_min_host && n_host > 1) {
+            const int g_drop = gpu_share < (n_host - 1) ? gpu_share : (n_host - 1);
+            const int lane = tid % warpSize, wave = tid / warpSize;
+            const int nw = (blockDim.x + warpSize - 1) / warpSize;
+            for (int g = 0; g < g_drop; ++g) {
+                int my_c = (tid < ne && host) ? cnt : -1;
+                int my_i = (tid < ne && host) ? tid : kPostThreads;
+                for (int d = warpSize >> 1; d > 0; d >>= 1) {
+                    const int oc = __shfl_xor(my_c, d, warpSize);
+                    const int oi = __shfl_xor(my_i, d, warpSize);
+                    if (oc > my_c || (oc == my_c && oi < my_i)) { my_c = oc; my_i = oi; }
+                }
+                if (lane == 0) { s_best_cnt[wave] = my_c; s_best_id[wave] = my_i; }
+                __syncthreads();
+                if (tid == 0) {
+                    int bc = -1, bi = kPostThreads;
+                    for (int w = 0; w < nw; ++w) {
+                        if (s_best_cnt[w] > bc || (s_best_cnt[w] == bc && s_best_id[w] < bi)) {
+                            bc = s_best_cnt[w];
+                            bi = s_best_id[w];
+                        }
+                    }
+                    s_best_id[0] = bi;
+                }
+                __syncthreads();
+                if (tid == s_best_id[0]) host = 0;
+                __syncthreads();
+            }
+            hpos = ct_scan(host, s_w, &n_host);
+        }
+        if (hpos >= cap || hpos >= rad::kCtMaxJobs) host = 0;
     }
-    if (hpos >= cap || hpos >= rad::kCtMaxJobs) host = 0;
     /* Bound offloaded tail slots to kCtMaxSlots; overflow experts remain on GPU zero-copy. */
     int n_hslots = 0;
     const int slot_pre = ct_scan(host ? cnt : 0, s_w, &n_hslots);
@@ -154,12 +218,12 @@ __global__ __launch_bounds__(kPostThreads) void ct_post_k(
     __syncthreads();
     if (nj > 0 && !check) {
         /* Compact VRAM/GPU-retained slots leftwards in-place using chunked LDS passes of
-         * kCtMaxSlots so live up to kCtMaxPostSlots (40960) compacts with bounded LDS while
-         * preserving inv[]. */
+         * kPostSortChunk (4096) so live up to kCtMaxPostSlots (81920) compacts with bounded LDS
+         * while preserving inv[]. */
         if (tid == 0) s_wbase = 0;
         __syncthreads();
-        for (int base = 0; base < live; base += rad::kCtMaxSlots) {
-            const int clen = (live - base < rad::kCtMaxSlots) ? (live - base) : rad::kCtMaxSlots;
+        for (int base = 0; base < live; base += kPostSortChunk) {
+            const int clen = (live - base < kPostSortChunk) ? (live - base) : kPostSortChunk;
             for (int i = tid; i < clen; i += blockDim.x)
                 s_sorted[i] = sorted[base + i];
             __syncthreads();
@@ -605,10 +669,12 @@ extern "C" int rad_ct_pci_bus_id(int device, char* buf, int n) {
 }
 
 extern "C" int rad_ct_post_launch(int32_t* eoff, int32_t* sorted, int32_t* inv, int T,
-                                  int ne, void* const* map, rad::CtPools pools, const int8_t* aq,
+                                  int ne, void* const* map, const uint8_t* d_maps,
+                                  rad::CtPools pools, const int8_t* aq,
                                   const float* as, int rows, int n_embd, int n_as, int top_k,
                                   int cap, int gpu_share, int gpu_min_host,
-                                  int prefill_max_exp_rows, int check, rad::CtBox* box,
+                                  int prefill_max_exp_rows, rad::CtBalanceCfg bal,
+                                  int check, rad::CtBox* box,
                                   const uint32_t* done, rad::CtCtl* ctl, int layer, int wq0,
                                   int wq1, int wmax, int fmt, float relu2_limit, int relu2_round,
                                   int ue8m0, void* stream) {
@@ -616,9 +682,9 @@ extern "C" int rad_ct_post_launch(int32_t* eoff, int32_t* sorted, int32_t* inv, 
         n_embd > rad::kCtMaxEmbd || n_embd % 16)
         return -1;
     hipLaunchKernelGGL(ct_post_k, dim3(1), dim3(kPostThreads), 0, (hipStream_t)stream, eoff, sorted,
-                       inv, T, ne, map, pools, aq, as, rows, n_embd, n_as, top_k, cap, gpu_share,
-                       gpu_min_host, prefill_max_exp_rows, check, box, done, ctl, layer, wq0, wq1,
-                       wmax, fmt, relu2_limit, relu2_round, ue8m0);
+                       inv, T, ne, map, d_maps, pools, aq, as, rows, n_embd, n_as, top_k, cap,
+                       gpu_share, gpu_min_host, prefill_max_exp_rows, bal, check, box, done, ctl,
+                       layer, wq0, wq1, wmax, fmt, relu2_limit, relu2_round, ue8m0);
     return hipGetLastError() == hipSuccess ? 0 : -1;
 }
 

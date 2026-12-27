@@ -461,8 +461,12 @@ struct Model {
     bool    trunk_i8 = false;
     bool    dual_lane = false;
     bool    shexp_overlap = true;
+    int     shexp_overlap_mode = 2; /* 0=off, 1=always, 2=narrow only (T <= dl_max_t) */
+    int     early_routed_prep = 1;  /* 0=off, 1=before mixer, 2=dual-lane beside mixer (T<=64) */
     bool    mtp_shexp_overlap = false;
     int64_t dl_min_t = 1;
+    int64_t dl_max_t = 64;
+    int64_t moe_pass_rows = 4096;
     int64_t trunk_g8 = RAD_SCALE_GROUP;
     rad_buf embd = 0, S = 0, rd = 0, y = 0, final_hidden = 0, logit_input = 0, logits = 0;
     ActQ    act{}, route{};
@@ -1098,6 +1102,15 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
 
     m.gdp_cfg = s.gdp;
     m.gdp_cfg.n_head = s.gdp.n_head_all / world;
+    {
+        int64_t gdp_pass = 4096;
+        if (const char* ev = std::getenv("RADIANCE_ML5_GDP_PASS_ROWS")) {
+            char* endp = nullptr;
+            const long long v = std::strtoll(ev, &endp, 10);
+            if (endp != ev && v >= 0) gdp_pass = (int64_t)v;
+        }
+        m.gdp_cfg.pass_rows = gdp_pass;
+    }
     m.moe_shape = s.moe;
     const uint32_t kv_dt = rad_kv_cache_dtype(ctx, RAD_BF16);
     if (kv_dt != RAD_BF16 && kv_dt != RAD_F8E4M3) {
@@ -1150,10 +1163,22 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
         }
         if (pass_rows_cap > 0 && g.max_tok > pass_rows_cap)
             m.moe_cfg.rows = pass_rows_cap;
+        m.moe_pass_rows = m.moe_cfg.rows > 0 ? m.moe_cfg.rows : g.max_tok;
     }
     {
         const char* ev = std::getenv("RADIANCE_ML5_SHEXP_OVERLAP");
-        m.shexp_overlap = !ev || !*ev || std::strcmp(ev, "0") != 0;
+        if (!ev || !*ev) m.shexp_overlap_mode = 2;
+        else if (std::strcmp(ev, "0") == 0) m.shexp_overlap_mode = 0;
+        else if (std::strcmp(ev, "1") == 0) m.shexp_overlap_mode = 1;
+        else m.shexp_overlap_mode = 2;
+        m.shexp_overlap = (m.shexp_overlap_mode != 0);
+    }
+    {
+        const char* ev = std::getenv("RADIANCE_ML5_EARLY_ROUTED_PREP");
+        if (!ev || !*ev) m.early_routed_prep = 1;
+        else m.early_routed_prep = (int)std::atoi(ev);
+        if (m.early_routed_prep < 0) m.early_routed_prep = 0;
+        if (m.early_routed_prep > 2) m.early_routed_prep = 2;
     }
     {
         const char* ev = std::getenv("RADIANCE_ML5_MTP_SHEXP_OVERLAP");
@@ -1163,6 +1188,10 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
         const char* ev = std::getenv("RADIANCE_ML5_DL_MIN_T");
         m.dl_min_t = (ev && *ev) ? (int64_t)std::atoll(ev)
                                  : (m.shexp_overlap ? (int64_t)1 : (int64_t)65);
+    }
+    {
+        const char* ev = std::getenv("RADIANCE_ML5_DL_MAX_T");
+        m.dl_max_t = (ev && *ev) ? (int64_t)std::atoll(ev) : (int64_t)64;
     }
 
     m.layers.resize(s.blocks.size());
@@ -1370,6 +1399,8 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
     }
     if (lane1_win && !extend_lane1_mtp) RAD_ARCH_TRY(rad_lane1_window_end(b));
     if (m.dual_lane) {
+        const bool erp = m.early_routed_prep > 0;
+        const bool erp2 = m.early_routed_prep == 2;
         const rad_buf cbufs[] = {
             m.S, m.y, m.act.x, m.act.cq(), m.act.cs(),
             !m.shexp_overlap ? m.moe_wire.moe.edn : (rad_buf)0,
@@ -1385,6 +1416,19 @@ static int declare(RadBuilder* b, const RadModelMeta* meta, const RadBuildCtx* c
             m.shexp_overlap ? m.moe_wire.sff.cq() : (rad_buf)0,
             m.shexp_overlap ? m.moe_wire.sff.cs() : (rad_buf)0,
             m.shexp_overlap ? m.moe_wire.sout : (rad_buf)0,
+            erp ? m.moe_wire.lat.x : (rad_buf)0,
+            erp ? m.moe_wire.lat.q : (rad_buf)0,
+            erp ? m.moe_wire.lat.s : (rad_buf)0,
+            erp ? m.moe_wire.moe.logits : (rad_buf)0,
+            erp ? m.moe_wire.moe.ids : (rad_buf)0,
+            erp ? m.moe_wire.moe.ew : (rad_buf)0,
+            erp ? m.moe_wire.moe.sorted : (rad_buf)0,
+            erp ? m.moe_wire.moe.eoff : (rad_buf)0,
+            erp ? m.moe_wire.moe.ecnt : (rad_buf)0,
+            erp ? m.moe_wire.moe.inv : (rad_buf)0,
+            erp2 ? m.route.x : (rad_buf)0,
+            erp2 ? m.route.cq() : (rad_buf)0,
+            erp2 ? m.route.cs() : (rad_buf)0,
         };
         for (rad_buf cb : cbufs)
             if (cb) RAD_ARCH_TRY(rad_buf_concurrent(b, cb));
@@ -1527,11 +1571,37 @@ static void step(RadCtx* c, const RadBatch* batch) {
                     RAD_ISSUE_N(c, m.op_tap_copy, T, brows(m.act.x, T),
                                 bcol(m.b_dfsrc, (int64_t)ti * E, E, T));
         }
-        if (l.bl.mixer == 'M') l.gdp.step(c, batch);
-        else                   l.sdsa.step(c, batch);
+        const bool can_early_prep =
+            l.bl.ffn == 'E' && m.early_routed_prep > 0 && m.dual_lane &&
+            T <= m.moe_pass_rows && l.ffn_junc.op_arw && l.moe.can_overlap();
+        bool early_ct_posted = false;
+        if (can_early_prep) {
+            if (m.early_routed_prep == 2 && T <= m.dl_max_t) {
+                /* Variant B: wake CPU-TAIL on lane 1 beside the mixer on lane 0 (0 collectives). */
+                rad_lane_join(c, 0, 1);
+                rad_lane(c, 1);
+                early_ct_posted = l.moe.step_routed_prep(c, batch, T);
+                rad_lane(c, 0);
+                if (l.bl.mixer == 'M') l.gdp.step(c, batch);
+                else                   l.sdsa.step(c, batch);
+                rad_lane_join(c, 1, 0);
+            } else {
+                /* Variant A: run routed prep + ct_post_k before mixer so CPU-TAIL overlaps mixer. */
+                early_ct_posted = l.moe.step_routed_prep(c, batch, T);
+                if (l.bl.mixer == 'M') l.gdp.step(c, batch);
+                else                   l.sdsa.step(c, batch);
+            }
+        } else {
+            if (l.bl.mixer == 'M') l.gdp.step(c, batch);
+            else                   l.sdsa.step(c, batch);
+        }
         if (!l.bl.ffn) continue;
-        if (l.bl.ffn == 'E' && m.dual_lane && T >= m.dl_min_t && l.ffn_junc.op_arw && l.moe.can_overlap()) {
-            if (m.shexp_overlap) {
+        const bool use_dl =
+            l.bl.ffn == 'E' && m.dual_lane && T >= m.dl_min_t && l.ffn_junc.op_arw && l.moe.can_overlap();
+        if (use_dl) {
+            const bool allow_shexp_ovl =
+                m.shexp_overlap_mode == 1 || (m.shexp_overlap_mode == 2 && T <= m.dl_max_t);
+            if (m.shexp_overlap && allow_shexp_ovl) {
                 /* Hide shared expert compute directly behind routed CPU-TAIL compute on lane 0:
                  * lane 1 runs ffn_junc (AR #1) then shared expert, then joins BEFORE AR #2
                  * (step_routed_ar_norm) so collectives remain strictly serialized. */
@@ -1540,8 +1610,18 @@ static void step(RadCtx* c, const RadBatch* batch) {
                 l.ffn_junc.step(c, T);
                 l.moe.step_shared(c, T);
                 rad_lane(c, 0);
-                l.moe.step_routed_compute(c, batch, T);
+                if (can_early_prep) l.moe.step_routed_gemms(c, T, early_ct_posted);
+                else                l.moe.step_routed_compute(c, batch, T);
                 rad_lane_join(c, 1, 0);
+                l.moe.step_routed_ar_norm(c, T);
+                l.moe.step_routed_finish(c, T);
+            } else if (m.shexp_overlap) {
+                /* Prefill gate (mode=2, T > dl_max_t): run ffn_junc serially before MoE so lane-1
+                 * ar_wres never starves WGPs/PCIe behind lane-0 moe_mxfp4_p64. */
+                l.ffn_junc.step(c, T);
+                l.moe.step_shared(c, T);
+                if (can_early_prep) l.moe.step_routed_gemms(c, T, early_ct_posted);
+                else                l.moe.step_routed_compute(c, batch, T);
                 l.moe.step_routed_ar_norm(c, T);
                 l.moe.step_routed_finish(c, T);
             } else {
@@ -1553,7 +1633,8 @@ static void step(RadCtx* c, const RadBatch* batch) {
                 rad_lane(c, 1);
                 l.ffn_junc.step(c, T);
                 rad_lane(c, 0);
-                l.moe.step_routed_compute(c, batch, T);
+                if (can_early_prep) l.moe.step_routed_gemms(c, T, early_ct_posted);
+                else                l.moe.step_routed_compute(c, batch, T);
                 rad_lane_join(c, 1, 0);
                 rad_lane_join(c, 0, 1);
                 rad_lane(c, 1);

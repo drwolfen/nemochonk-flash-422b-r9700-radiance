@@ -605,7 +605,10 @@ constexpr uint32_t kpar_waves(uint32_t sb, uint32_t nt, uint32_t kw = 4u, bool s
 }
 
 /* Waves per SIMD for paired 2-tile-per-wave K-parallel blocks (gemm_i8_kpar2_kernel). */
-constexpr uint32_t kpar2_waves(uint32_t kw, uint32_t nt) {
+constexpr uint32_t kpar2_waves(uint32_t kw, uint32_t nt, uint32_t sb = kBlock) {
+    if (sb == 256u) {
+        return kw >= 11u ? 4u : 6u;
+    }
     if (kw >= 24u) return 6u;
     if (kw >= 16u) return nt <= 2u ? 8u : 6u;
     if (kw >= 12u) return nt == 1u ? 9u : 6u;
@@ -859,17 +862,21 @@ __device__ __forceinline__ void gemm_i8_kpar_accum(
     }
 }
 
-/* Paired 2-tile-per-wave K-parallel accumulation (SB == 128): one wave computes two consecutive
- * 16-row weight tiles `rt0` and `rt0 + 1` against the same activation fragments and scales,
- * halving activation L1/L2 traffic and sharing one v_permlanex16 unpack across both tiles while
- * ping-ponging `abuf[0..1]` between tiles with continuous HBM prefetch overlap. */
-template <uint32_t KW, uint32_t NT, bool SINGLE = false, class CH = R4dUnchained>
+/* Paired 2-tile-per-wave K-parallel accumulation (SB == 128 or 256): one wave computes two
+ * consecutive 16-row weight tiles `rt0` and `rt0 + 1` against the same activation fragments and
+ * scales, halving activation L1/L2 traffic and sharing one v_permlanex16 unpack across both tiles
+ * while ping-ponging `abuf[0..1]` between tiles with continuous HBM prefetch overlap. */
+template <uint32_t KW, uint32_t NT, bool SINGLE = false, class CH = R4dUnchained,
+          uint32_t SB = kBlock>
 __device__ __forceinline__ void gemm_i8_kpar2_accum(
     const uint8_t* __restrict__ Ap, const uint16_t* __restrict__ Sa,
     const int8_t* __restrict__ Bp, const float* __restrict__ Sb,
     uint32_t cols, uint32_t M, uint32_t b_ld, uint32_t sb_ld,
     uint32_t rt0, uint32_t kw_id, uint32_t lane, f8v (&out0)[NT], f8v (&out1)[NT]) {
-    const uint32_t ngrp = cols / kBlock;
+    static_assert(!SINGLE || SB == kBlock, "single-group kpar2 requires SB == 128");
+    static_assert(SB == kBlock || SB == 256u, "kpar2 supports SB == 128 or 256");
+    constexpr uint32_t kUG = SB / kBlock;
+    const uint32_t ngrp = cols / SB;
     const uint32_t ksuper = cols / r4d_fp8::kSuperK;
     const uint32_t col = frag_c(lane);
     const uint32_t h = lane >> 4;
@@ -954,6 +961,101 @@ __device__ __forceinline__ void gemm_i8_kpar2_accum(
     for (uint32_t j = 0u; j < NT; ++j) {
         out0[j] = acc_zero();
         out1[j] = acc_zero();
+    }
+
+    if constexpr (kUG == 2u) {
+        Stage8 abuf[2][2];
+        r4d_u32x4 bq[2][4];
+        r4d_u32x4 qbuf[2][2];
+        float asbuf[2][NT];
+        aload(abase0, kw_id * 2u, abuf[0]);
+        qbuf[0][0] = saload(sabase0, kw_id);
+        if constexpr (CH::on) r4d_chain_wait_vec();
+        bload(0u, kw_id * 2u, bq[0]);
+        sbload(kw_id, asbuf[0]);
+        aload(abase1, kw_id * 2u, abuf[1]);
+        qbuf[0][1] = saload(sabase1, kw_id);
+
+        auto step2_wide = [&](auto par_c, uint32_t g, uint32_t gn, auto has_next_c) {
+            constexpr uint32_t P = decltype(par_c)::value;
+            constexpr uint32_t PN = P ^ 1u;
+            constexpr bool kHasNext = decltype(has_next_c)::value;
+            f8v r0[NT], r1[NT];
+#pragma unroll
+            for (uint32_t j = 0u; j < NT; ++j) {
+                r0[j] = acc_zero();
+                r1[j] = acc_zero();
+            }
+            auto do_unit = [&](auto hu_c, auto load_next_c, uint32_t u, uint32_t un) {
+                constexpr uint32_t HU = decltype(hu_c)::value;
+                constexpr bool kLoadNext = decltype(load_next_c)::value;
+#pragma unroll
+                for (uint32_t j = 0u; j < NT; ++j) {
+                    const uint32_t bj = ((P * 2u + HU) * NT + j) & 1u;
+                    const uint32_t bjn = bj ^ 1u;
+                    if constexpr (NT > 1u) {
+                        if (j + 1u < NT) bload(j + 1u, u, bq[bjn]);
+                    }
+                    i2v bf[8];
+                    kpar_unpack_b(bq[bj], h, bf);
+#pragma unroll
+                    for (uint32_t ks = 0u; ks < 8u; ++ks)
+                        r0[j] = mma_i8(frag_of(abuf[0][ks >> 2], ks & 3u), bf[ks], r0[j]);
+                    if constexpr (kLoadNext) {
+                        if (j + 1u == NT) {
+                            aload(abase0, un, abuf[0]);
+                            bload(0u, un, bq[bjn]);
+                            if constexpr (HU == 1u && kHasNext) {
+                                qbuf[PN][0] = saload(sabase0, gn);
+                                sbload(gn, asbuf[PN]);
+                            }
+                        }
+                    }
+#pragma unroll
+                    for (uint32_t ks = 0u; ks < 8u; ++ks)
+                        r1[j] = mma_i8(frag_of(abuf[1][ks >> 2], ks & 3u), bf[ks], r1[j]);
+                    if constexpr (kLoadNext) {
+                        if (j + 1u == NT) {
+                            aload(abase1, un, abuf[1]);
+                            if constexpr (HU == 1u && kHasNext)
+                                qbuf[PN][1] = saload(sabase1, gn);
+                        }
+                    }
+                }
+            };
+            do_unit(std::integral_constant<uint32_t, 0u>{}, std::true_type{},
+                    g * 2u, g * 2u + 1u);
+            do_unit(std::integral_constant<uint32_t, 1u>{}, has_next_c,
+                    g * 2u + 1u, gn * 2u);
+#pragma unroll
+            for (uint32_t j = 0u; j < NT; ++j) {
+                const float as = asbuf[P][j];
+#pragma unroll
+                for (uint32_t t = 0u; t < 4u; ++t) {
+                    const float w0_lo = __uint_as_float(qbuf[P][0][t] << 16) * as;
+                    const float w0_hi = __uint_as_float(qbuf[P][0][t] & 0xFFFF0000u) * as;
+                    out0[j][2u * t]      = __builtin_fmaf(acc_i32(r0[j][2u * t]),      w0_lo, out0[j][2u * t]);
+                    out0[j][2u * t + 1u] = __builtin_fmaf(acc_i32(r0[j][2u * t + 1u]), w0_hi, out0[j][2u * t + 1u]);
+                    const float w1_lo = __uint_as_float(qbuf[P][1][t] << 16) * as;
+                    const float w1_hi = __uint_as_float(qbuf[P][1][t] & 0xFFFF0000u) * as;
+                    out1[j][2u * t]      = __builtin_fmaf(acc_i32(r1[j][2u * t]),      w1_lo, out1[j][2u * t]);
+                    out1[j][2u * t + 1u] = __builtin_fmaf(acc_i32(r1[j][2u * t + 1u]), w1_hi, out1[j][2u * t + 1u]);
+                }
+            }
+        };
+
+        uint32_t g = kw_id;
+        for (; g + 2u * KW < ngrp; g += 2u * KW) {
+            step2_wide(std::integral_constant<uint32_t, 0u>{}, g, g + KW, std::true_type{});
+            step2_wide(std::integral_constant<uint32_t, 1u>{}, g + KW, g + 2u * KW, std::true_type{});
+        }
+        if (g + KW < ngrp) {
+            step2_wide(std::integral_constant<uint32_t, 0u>{}, g, g + KW, std::true_type{});
+            step2_wide(std::integral_constant<uint32_t, 1u>{}, g + KW, g + 2u * KW, std::false_type{});
+        } else {
+            step2_wide(std::integral_constant<uint32_t, 0u>{}, g, g + KW, std::false_type{});
+        }
+        return;
     }
 
     Stage8 abuf[2][2];
@@ -1135,11 +1237,11 @@ void gemm_i8_kpar_kernel(R4D_I8KPAR_PARAMS) {
     if constexpr (CH::on) r4d_chain_done();
 }
 
-/* Paired 2-tile-per-wave K-parallel kernel (SB == 128, unchained): each block owns 32 output rows
- * (`rt0 = 2 * blockIdx.x`, `rt0 + 1`) across KW waves (KW >= 8), halving activation L1/L2 traffic
- * and reducing both tiles and up to 2 token tiles per pass in parallel across 2..4 waves. */
-template <uint32_t KW, uint32_t NT>
-__global__ __launch_bounds__(KW * kWave) R4D_WAVES(kpar2_waves(KW, NT))
+/* Paired 2-tile-per-wave K-parallel kernel (SB == 128 or 256, unchained): each block owns 32
+ * output rows (`rt0 = 2 * blockIdx.x`, `rt0 + 1`) across KW waves (KW >= 4), halving activation
+ * L1/L2 traffic and reducing both tiles and up to 2 token tiles per pass in parallel. */
+template <uint32_t KW, uint32_t NT, uint32_t SB = kBlock>
+__global__ __launch_bounds__(KW * kWave) R4D_WAVES(kpar2_waves(KW, NT, SB))
 void gemm_i8_kpar2_kernel(R4D_I8KPAR_PARAMS) {
     const uint32_t bx = blockIdx.x;
     if (bx >= (rows >> 5)) return;
@@ -1150,8 +1252,8 @@ void gemm_i8_kpar2_kernel(R4D_I8KPAR_PARAMS) {
     const uint32_t rt0 = bx * 2u;
 
     f8v out0[NT], out1[NT];
-    gemm_i8_kpar2_accum<KW, NT, false, R4dUnchained>(Ap, Sa, Bp, Sb, cols, M, b_ld, sb_ld, rt0,
-                                                     wave, lane, out0, out1);
+    gemm_i8_kpar2_accum<KW, NT, false, R4dUnchained, SB>(Ap, Sa, Bp, Sb, cols, M, b_ld, sb_ld, rt0,
+                                                         wave, lane, out0, out1);
     const uint32_t col = frag_c(lane);
     const uint32_t r0base = rt0 * 16u + acc_row(lane, 0);
 
@@ -2403,6 +2505,29 @@ static int gemm_i8a8_nt_m16_emit(long a, long ascale, long wq, long ws, long c,
              else if (knt == 2u) R4D_I8K(kw_, sb_, 2u, sg_);                                   \
              else if (knt == 3u) R4D_I8K(kw_, sb_, 3u, sg_);                                   \
              else                R4D_I8K(kw_, sb_, 4u, sg_); } while (0)
+        static const bool wide_opt = [] {
+            const char* ev = std::getenv("RADIANCE_GEMM_I8A8_WIDE_OPT");
+            return !ev || !*ev || std::strcmp(ev, "0") != 0;
+        }();
+        if (wide && wide_opt && knt == 1u && N > 2048 && (N % 32) == 0 &&
+            ((ngrp >= 11u && (ngrp % 11u) == 0u) ||
+             (ngrp >= 7u && (ngrp % 7u) == 0u) ||
+             (ngrp >= 5u && (ngrp % 5u) == 0u))) {
+            const uint32_t nblk2 = (uint32_t)N / 32u;
+#define R4D_I8K2W_E(kw_, nt_)                                                                  \
+            emit_rc = R4D_EMIT(stream, (gemm_i8_kpar2_kernel<kw_, nt_, 256u>),                 \
+                               dim3(r4d_cliff_rows(nblk2, 1u, kw_)), dim3((kw_) * kWave), 0,   \
+                               (const uint8_t*)wq, (const uint16_t*)ws,                        \
+                               (const int8_t*)a, (const float*)ascale, (uint16_t*)c,           \
+                               (uint32_t)N, (uint32_t)K, (uint32_t)M,                          \
+                               (uint32_t)a_ld, (uint32_t)sa_ld)
+            if (ngrp >= 11u && (ngrp % 11u) == 0u)     R4D_I8K2W_E(11u, 1u);
+            else if (ngrp >= 7u && (ngrp % 7u) == 0u)  R4D_I8K2W_E(7u, 1u);
+            else                                       R4D_I8K2W_E(5u, 1u);
+#undef R4D_I8K2W_E
+            if (emit_rc != RAD_OK || hipGetLastError() != hipSuccess) return -6;
+            return 0;
+        }
         if (wide) {
             if (ngrp >= 4u)      R4D_I8K_NT(4u, 256u, false);
             else if (ngrp >= 2u) R4D_I8K_NT(2u, 256u, false);
