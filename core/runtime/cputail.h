@@ -115,13 +115,15 @@ struct CtPools {
 };
 
 struct CtBalanceCfg {
-    int32_t balance;        /* RADIANCE_CPU_TAIL_BALANCE (default 1) */
-    float   c_exp_us;       /* RADIANCE_CT_BAL_C_EXP (default 92.4f) */
-    float   c_row_us;       /* RADIANCE_CT_BAL_C_ROW (default 11.0f) */
-    float   g_exp_us;       /* RADIANCE_CT_BAL_G_EXP (default 443.0f) */
-    float   g_row_us;       /* RADIANCE_CT_BAL_G_ROW (default 1.0f) */
-    float   g_vram_exp_us;  /* RADIANCE_CT_BAL_V_EXP (default 4.0f) */
-    float   g_vram_row_us;  /* RADIANCE_CT_BAL_V_ROW (default 0.5f) */
+    int32_t balance;          /* RADIANCE_CPU_TAIL_BALANCE (default 1) */
+    int32_t min_rows;         /* RADIANCE_CT_BAL_MIN_ROWS (default 16; <=16 uses GPU_SHARE) */
+    float   c_exp_us;         /* RADIANCE_CT_BAL_C_EXP (default 92.4f) */
+    float   c_row_us;         /* RADIANCE_CT_BAL_C_ROW (default 11.0f) */
+    float   g_exp_us;         /* RADIANCE_CT_BAL_G_EXP (default 443.0f) */
+    float   g_row_us;         /* RADIANCE_CT_BAL_G_ROW (default 1.0f) */
+    float   g_vram_exp_us;    /* RADIANCE_CT_BAL_V_EXP (default 4.0f) */
+    float   g_vram_row_us;    /* RADIANCE_CT_BAL_V_ROW (default 0.5f) */
+    float   g_vram_row_p64_us;/* RADIANCE_CT_BAL_V_ROW_P64 (default 0.07f; n_vram_rows > 4096) */
 };
 
 #if defined(__HIPCC__)
@@ -133,12 +135,14 @@ struct CtBalanceCfg {
 RAD_CT_HD inline CtBalanceCfg ct_balance_defaults() {
     CtBalanceCfg c;
     c.balance = 1;
+    c.min_rows = 16;
     c.c_exp_us = 92.4f;
     c.c_row_us = 11.0f;
     c.g_exp_us = 443.0f;
     c.g_row_us = 1.0f;
     c.g_vram_exp_us = 4.0f;
     c.g_vram_row_us = 0.5f;
+    c.g_vram_row_p64_us = 0.07f;
     return c;
 }
 

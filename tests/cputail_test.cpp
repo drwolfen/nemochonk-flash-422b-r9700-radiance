@@ -1251,6 +1251,8 @@ TEST(v240_quant_zmm_pair_bit_exact) {
 
 TEST(v240_dynamic_balancer_makespan_selector) {
     const CtBalanceCfg cfg = ct_balance_defaults();
+    CHECK_EQ(cfg.min_rows, 16);
+    CHECK(std::fabs(cfg.g_vram_row_p64_us - 0.07f) < 1e-6f);
     auto pack = [](int cnt, int tid) -> uint32_t {
         return ((uint32_t)cnt << 9) | (uint32_t)(tid & 511);
     };

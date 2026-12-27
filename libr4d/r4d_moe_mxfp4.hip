@@ -3540,7 +3540,8 @@ int body(const RadArgs* a, RadStream stream) {
                                   s[0]->data, w[1]->data, s[1]->data, (const int*)sorted->data,
                                   (const int*)off->data, (uint16_t*)y->data, m);
         /* Flash-422B down-proj decode/verify run form (K = 3584 = 7 * 512, N <= 1536).
-         * Default MAX_T = 80 covers M=1 (T=10), M=4 verify (T=40), and M=8 suffix verify (T=80). */
+         * Default MAX_T = 32 covers M=1..3 (T=10..30) while M=4 (T=40) and C=2 M=8 (T=80)
+         * stay on the full-chip tiled MX_SMALL_AG32 kernel. */
         static const bool run_k3584 = [] {
             const char* ev = std::getenv("RADIANCE_MOE_RUN_K3584");
             return !ev || !*ev || std::strcmp(ev, "0") != 0;
@@ -3551,7 +3552,7 @@ int body(const RadArgs* a, RadStream stream) {
                 const long long v = std::strtoll(ev, nullptr, 10);
                 if (v > 0) return (int64_t)v;
             }
-            return (int64_t)80;
+            return (int64_t)32;
         }();
         if (run_k3584 && kk[0] == 3584 && m.N <= 1536 && m.N % 2 == 0 && m.sorted_a &&
             m.parts == 1 && m.T <= run_k3584_max_t && m.T <= m.experts && m.T <= INT16_MAX &&
@@ -3815,7 +3816,7 @@ int body_relu2_fp8(const RadArgs* a, RadStream stream) {
     if (ag32_fast && m.T < p64_min_T && kk[0] % 256 == 0) {
         static const bool run_gu_k1536 = [] {
             const char* ev = std::getenv("RADIANCE_MOE_RUN_GU_K1536");
-            return !ev || !*ev || std::strcmp(ev, "0") != 0;
+            return ev && *ev && std::strcmp(ev, "0") != 0;
         }();
         static const int64_t run_gu_k1536_max_t = [] {
             const char* ev = std::getenv("RADIANCE_MOE_RUN_GU_K1536_MAX_T");
@@ -3823,7 +3824,7 @@ int body_relu2_fp8(const RadArgs* a, RadStream stream) {
                 const long long v = std::strtoll(ev, nullptr, 10);
                 if (v > 0) return (int64_t)v;
             }
-            return (int64_t)80;
+            return (int64_t)32;
         }();
         if (run_gu_k1536 && kk[0] == 1536 && m.N % 32 == 0 && m.parts == 1 &&
             m.ag32 && m.ue8m0 == 1 && m.T <= run_gu_k1536_max_t && m.T <= m.experts &&

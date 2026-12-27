@@ -2507,7 +2507,7 @@ static int gemm_i8a8_nt_m16_emit(long a, long ascale, long wq, long ws, long c,
              else                R4D_I8K(kw_, sb_, 4u, sg_); } while (0)
         static const bool wide_opt = [] {
             const char* ev = std::getenv("RADIANCE_GEMM_I8A8_WIDE_OPT");
-            return !ev || !*ev || std::strcmp(ev, "0") != 0;
+            return ev && *ev && std::strcmp(ev, "0") != 0;
         }();
         if (wide && wide_opt && knt == 1u && N > 2048 && (N % 32) == 0 &&
             ((ngrp >= 11u && (ngrp % 11u) == 0u) ||

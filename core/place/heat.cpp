@@ -32,7 +32,7 @@ void apply_heat_env_overrides(HeatParams* p, float* draft_mult) {
 
 int HeatEngine::init(const Plan& plan, const HeatParams& params) {
     params_ = params;
-    draft_mult_ = 3.0f;
+    draft_mult_ = 1.0f;
     apply_heat_env_overrides(&params_, &draft_mult_);
     stats_ = HeatCounters{};
 

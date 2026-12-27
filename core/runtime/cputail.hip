@@ -108,7 +108,7 @@ __global__ __launch_bounds__(kPostThreads) void ct_post_k(
     __syncthreads();
     if (!s_ok) in_pool = 0;
     host = in_pool;
-    if (bal.balance != 0) {
+    if (bal.balance != 0 && rows > bal.min_rows) {
         /* Dynamic CPU/GPU makespan balancer: sort host-pool candidates by ascending row count
          * in LDS, compute VRAM + forced-GPU baseline time via ct_scan, and assign the cheapest
          * prefix k* <= min(cap, kCtMaxJobs) with pre_slots(k*) <= kCtMaxSlots to CPU-TAIL. */
@@ -145,8 +145,9 @@ __global__ __launch_bounds__(kPostThreads) void ct_post_k(
                 }
             }
             if (tid == 0) {
+                const float v_row_us = (n_vram_rows > 4096) ? bal.g_vram_row_p64_us : bal.g_vram_row_us;
                 const float t_vram = bal.g_vram_exp_us * (float)n_vram_exp +
-                                     bal.g_vram_row_us * (float)n_vram_rows +
+                                     v_row_us * (float)n_vram_rows +
                                      bal.g_exp_us * (float)n_fg_exp +
                                      bal.g_row_us * (float)n_fg_rows;
                 s_best_id[0] = rad::ct_balance_pick_k(s_key, n_host, t_vram, eff_cap,

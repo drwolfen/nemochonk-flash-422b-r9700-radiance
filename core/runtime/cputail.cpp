@@ -3160,12 +3160,14 @@ void Ctx::ct_open(const uint64_t* lo, const uint64_t* hi, int n) {
     x->gpu_min_host = std::max(1, env_int("RADIANCE_CPU_TAIL_GPU_MIN_HOST", 5));
     x->bal = ct_balance_defaults();
     x->bal.balance = env_int("RADIANCE_CPU_TAIL_BALANCE", 1) != 0 ? 1 : 0;
+    x->bal.min_rows = std::max(0, env_int("RADIANCE_CT_BAL_MIN_ROWS", x->bal.min_rows));
     x->bal.c_exp_us = std::max(0.0f, env_float("RADIANCE_CT_BAL_C_EXP", x->bal.c_exp_us));
     x->bal.c_row_us = std::max(0.0f, env_float("RADIANCE_CT_BAL_C_ROW", x->bal.c_row_us));
     x->bal.g_exp_us = std::max(0.0f, env_float("RADIANCE_CT_BAL_G_EXP", x->bal.g_exp_us));
     x->bal.g_row_us = std::max(0.0f, env_float("RADIANCE_CT_BAL_G_ROW", x->bal.g_row_us));
     x->bal.g_vram_exp_us = std::max(0.0f, env_float("RADIANCE_CT_BAL_V_EXP", x->bal.g_vram_exp_us));
     x->bal.g_vram_row_us = std::max(0.0f, env_float("RADIANCE_CT_BAL_V_ROW", x->bal.g_vram_row_us));
+    x->bal.g_vram_row_p64_us = std::max(0.0f, env_float("RADIANCE_CT_BAL_V_ROW_P64", x->bal.g_vram_row_p64_us));
     {
         const int dc = env_int("RADIANCE_CPUTAIL_DN_CHUNK", 32);
         x->dn_chunk = (dc == 16 || dc == 32 || dc == 64 || dc == 128) ? dc : 32;

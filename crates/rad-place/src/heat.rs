@@ -380,7 +380,7 @@ impl HeatEngine {
                 }
             }
         }
-        let mut draft_mult = 3.0f32;
+        let mut draft_mult = 1.0f32;
         if let Ok(s) = std::env::var("RADIANCE_HEAT_DRAFT_MULT") {
             if let Ok(v) = s.trim().parse::<f32>() {
                 if v.is_finite() && (0.0..=1e6).contains(&v) {
@@ -583,10 +583,17 @@ impl HeatEngine {
     }
 
     /// Marks whether `layer` belongs to a draft head (e.g. MTP layer 92) so its heat credits
-    /// are boosted by `RADIANCE_HEAT_DRAFT_MULT` (default `3.0`).
+    /// are boosted by `RADIANCE_HEAT_DRAFT_MULT` (default `1.0`).
     pub fn set_draft_layer(&mut self, layer: i32, is_draft: bool) {
         if layer >= 0 && (layer as usize) < self.layer_is_draft_.len() {
             self.layer_is_draft_[layer as usize] = u8::from(is_draft);
+        }
+    }
+
+    /// Overrides the draft-layer credit multiplier directly (primarily for tests).
+    pub fn set_draft_mult(&mut self, mult: f32) {
+        if mult.is_finite() && (0.0..=1e6).contains(&mult) {
+            self.draft_mult_ = mult;
         }
     }
 
@@ -2460,8 +2467,17 @@ mod tests {
         h.set_draft_layer(1, true);
         h.observe_ids(0, &[0], Some(&[4]));
         h.observe_ids(1, &[0], Some(&[4]));
-        let trunk_h = h.heat(0);
-        let draft_h = h.heat(2);
+        assert!((h.heat(0) - 4.0).abs() < 1e-5);
+        assert!((h.heat(2) - 4.0).abs() < 1e-5);
+
+        let mut h3 = HeatEngine::new();
+        assert_eq!(h3.init(true, &units, HeatParams::default()), RAD_OK);
+        h3.set_draft_layer(1, true);
+        h3.set_draft_mult(3.0);
+        h3.observe_ids(0, &[0], Some(&[4]));
+        h3.observe_ids(1, &[0], Some(&[4]));
+        let trunk_h = h3.heat(0);
+        let draft_h = h3.heat(2);
         assert!((trunk_h - 4.0).abs() < 1e-5);
         assert!((draft_h - 12.0).abs() < 1e-5);
     }
