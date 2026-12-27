@@ -286,3 +286,11 @@ Initial production release optimizing [`Blackfrost-Research/NemoChonk-Flash-422B
 - Container runs as unprivileged UID/GID `65532:65532`; **`docker run` must include `--group-add 44 --group-add 992`** (`video` and `render` groups) to access `/dev/kfd` and `/dev/dri`.
 - `max-num-batched-tokens: 32768` exceeds `31.86 GiB` VRAM per card and is unsupported on dual R9700; use `8192` (recommended balanced default) or `16384` (prefill-biased).
 - Under `temp=0` greedy determinism (`Suite 3`), all 3 runs returned the exact prime list and sum `197` (runs 1 & 2 bit-identical; run 0 differed in closing phrasing due to live async Mover promoting experts between CPU-TAIL and GPU).
+
+[2.4.0]: https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.4.0
+[2.3.0]: https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.3.0
+[2.2.0]: https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.2.0
+[2.1.0]: https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.1.0
+[2.0.0]: https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.0.0
+[1.1.0]: https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v1.1.0
+[1.0.0]: https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v1.0.0

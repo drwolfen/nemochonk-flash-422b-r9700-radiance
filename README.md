@@ -63,13 +63,13 @@ Forked from [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance
 1. [Measured Performance Progression (`Stock v2.13.0` → `v2.4.0`)](#measured-performance-progression-stock-v2130--v240)
    - [Master Release Progression Table](#master-release-progression-table)
 2. [Complete Patch Catalog (`v1.0.0` → `v2.4.0`)](#complete-patch-catalog-v100--v240)
-   - [`v2.4.0`: `8K` Dynamic `CPU-TAIL` Balancer, Fused Sigmoid Router, Early Routed Prep & `+2.05 GiB/card` VRAM Reclaim (`P2.4-1`–`P2.4-6`)](#v240-8k-dynamic-cpu-tail-balancer-fused-sigmoid-router-early-routed-prep--205-gibcard-vram-reclaim-p24-1p24-6)
-   - [`v2.3.0`: In-Step GDP Checkpointing, `4096`-Row `CPU-TAIL`, AVX-512BW Wide-R & Hesitation Floor (`P2.3-1`–`P2.3-4`)](#v230-in-step-gdp-checkpointing-4096-row-cpu-tail-avx-512bw-wide-r--hesitation-floor-p23-1p23-4)
-   - [`v2.2.0`: Tail-Prefill Split, VRAM Reclaim, Prefix Durability & Pixtral Cache (`P2.2-1`–`P2.2-8`)](#v220-tail-prefill-split-vram-reclaim-prefix-durability--pixtral-cache-p22-1p22-8)
-   - [`v2.1.0`: Decode Recovery, Scratch Cap, AVX-512BW R1/8W & Hermes Decisiveness (`P2.1-1`–`P2.1-9`)](#v210-decode-recovery-scratch-cap-avx-512bw-r18w--hermes-decisiveness-p21-1p21-9)
-   - [`v2.0.0`: 15-Crate Rust Workspace, `K=3584` MXFP4 & `32K` Prefill (`P2.0-1`–`P2.0-8`)](#v200-15-crate-rust-workspace-k3584-mxfp4--32k-prefill-p20-1p20-8)
-   - [`v1.1.0`: `pow2_raw` AVX-512BW `i16` MXFP4 & `16K` Spanned Prefill (`P1.1-1`–`P1.1-4`)](#v110-pow2_raw-avx-512bw-i16-mxfp4--16k-spanned-prefill-p11-1p11-4)
-   - [`v1.0.0`: Passes 1–3, Dual-NUMA `CPU-TAIL`, `kCtMaxPools=16` & Ling-3.2 Parity (`P1.0-1`–`P1.0-10`)](#v100-passes-13-dual-numa-cpu-tail-kctmaxpools16--ling-32-parity-p10-1p10-10)
+   - [`v2.4.0` — 8K Balancer, Early Prep & VRAM Reclaim](#v240--8k-balancer-early-prep--vram-reclaim)
+   - [`v2.3.0` — In-Step GDP Checkpoints & Wide-R AVX-512](#v230--in-step-gdp-checkpoints--wide-r-avx-512)
+   - [`v2.2.0` — Tail-Prefill Split, VRAM & Pixtral Cache](#v220--tail-prefill-split-vram--pixtral-cache)
+   - [`v2.1.0` — 32K Decode Recovery & Hermes Decisiveness](#v210--32k-decode-recovery--hermes-decisiveness)
+   - [`v2.0.0` — Rust Workspace, K=3584 MXFP4 & 32K Prefill](#v200--rust-workspace-k3584-mxfp4--32k-prefill)
+   - [`v1.1.0` — AVX-512BW MXFP4 & 16K Spanned Prefill](#v110--avx-512bw-mxfp4--16k-spanned-prefill)
+   - [`v1.0.0` — Dual-NUMA CPU-TAIL & Ling-3.2 Parity](#v100--dual-numa-cpu-tail--ling-32-parity)
    - [Complete Upstream Radiance PR Port Table (`20` Ported + `1` Skipped)](#complete-upstream-radiance-pr-port-table-20-ported--1-skipped)
    - [Empirically Rejected Experiments](#empirically-rejected-experiments)
 3. [Hardware Requirements, Memory Topology & Cache-Hierarchy Map](#hardware-requirements-memory-topology--cache-hierarchy-map)
@@ -154,7 +154,9 @@ Forked from [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance
 
 ## Complete Patch Catalog (`v1.0.0` → `v2.4.0`)
 
-### `v2.4.0`: `8K` Dynamic `CPU-TAIL` Balancer, Fused Sigmoid Router, Early Routed Prep & `+2.05 GiB/card` VRAM Reclaim (`P2.4-1`–`P2.4-6`) ([`compare v2.3.0...v2.4.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.3.0...v2.4.0) · [`Benchmarks`](docs/benchmarks-v2.4.0.md) · [`Retrospective`](docs/retrospective-v2.4.0.md))
+### v2.4.0 — 8K Balancer, Early Prep & VRAM Reclaim
+
+> **Links:** [Release `v2.4.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.4.0) · [Compare `v2.3.0...v2.4.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.3.0...v2.4.0) · [Benchmarks](docs/benchmarks-v2.4.0.md) · [Retrospective](docs/retrospective-v2.4.0.md)
 
 | Patch ID | Commit(s) | Files / Symbols | Technical Mechanism & Verified Result |
 |---|:---:|---|---|
@@ -167,7 +169,9 @@ Forked from [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance
 
 ---
 
-### `v2.3.0`: In-Step GDP Checkpointing, `4096`-Row `CPU-TAIL`, AVX-512BW Wide-R & Hesitation Floor (`P2.3-1`–`P2.3-4`) ([`compare v2.2.0...v2.3.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.2.0...v2.3.0) · [`Benchmarks`](docs/benchmarks-v2.3.0.md) · [`Retrospective`](docs/retrospective-v2.3.0.md))
+### v2.3.0 — In-Step GDP Checkpoints & Wide-R AVX-512
+
+> **Links:** [Release `v2.3.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.3.0) · [Compare `v2.2.0...v2.3.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.2.0...v2.3.0) · [Benchmarks](docs/benchmarks-v2.3.0.md) · [Retrospective](docs/retrospective-v2.3.0.md)
 
 | Patch ID | Commit(s) | Files / Symbols | Technical Mechanism & Verified Result |
 |---|:---:|---|---|
@@ -178,7 +182,9 @@ Forked from [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance
 
 ---
 
-### `v2.2.0`: Tail-Prefill Split, VRAM Reclaim, Prefix Durability & Pixtral Cache (`P2.2-1`–`P2.2-8`) ([`compare v2.1.0...v2.2.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.1.0...v2.2.0) · [`Benchmarks`](docs/benchmarks-v2.2.0.md) · [`Retrospective`](docs/retrospective-v2.2.0.md))
+### v2.2.0 — Tail-Prefill Split, VRAM & Pixtral Cache
+
+> **Links:** [Release `v2.2.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.2.0) · [Compare `v2.1.0...v2.2.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.1.0...v2.2.0) · [Benchmarks](docs/benchmarks-v2.2.0.md) · [Retrospective](docs/retrospective-v2.2.0.md)
 
 | Patch ID | Commit(s) | Files / Symbols | Technical Mechanism & Verified Result |
 |---|:---:|---|---|
@@ -193,7 +199,9 @@ Forked from [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance
 
 ---
 
-### `v2.1.0`: Decode Recovery, Scratch Cap, AVX-512BW R1/8W & Hermes Decisiveness (`P2.1-1`–`P2.1-9`) ([`compare v2.0.0...v2.1.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.0.0...v2.1.0) · [`Benchmarks`](docs/benchmarks-v2.1.0.md) · [`Retrospective`](docs/retrospective-v2.1.0.md))
+### v2.1.0 — 32K Decode Recovery & Hermes Decisiveness
+
+> **Links:** [Release `v2.1.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.1.0) · [Compare `v2.0.0...v2.1.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.0.0...v2.1.0) · [Benchmarks](docs/benchmarks-v2.1.0.md) · [Retrospective](docs/retrospective-v2.1.0.md)
 
 | Patch ID | Commit(s) | Files / Symbols | Technical Mechanism & Verified Result |
 |---|:---:|---|---|
@@ -209,7 +217,9 @@ Forked from [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance
 
 ---
 
-### `v2.0.0`: 15-Crate Rust Workspace, `K=3584` MXFP4 & `32K` Prefill (`P2.0-1`–`P2.0-8`) ([`compare v1.1.0...v2.0.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v1.1.0...v2.0.0))
+### v2.0.0 — Rust Workspace, K=3584 MXFP4 & 32K Prefill
+
+> **Links:** [Release `v2.0.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.0.0) · [Compare `v1.1.0...v2.0.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v1.1.0...v2.0.0)
 
 | Patch ID | Commit(s) | Files / Symbols | Technical Mechanism & Verified Result |
 |---|:---:|---|---|
@@ -224,7 +234,9 @@ Forked from [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance
 
 ---
 
-### `v1.1.0`: `pow2_raw` AVX-512BW `i16` MXFP4 & `16K` Spanned Prefill (`P1.1-1`–`P1.1-4`) ([`compare v1.0.0...v1.1.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v1.0.0...v1.1.0) · [`Benchmarks`](docs/benchmarks-v1.1.0.md) · [`Retrospective`](docs/retrospective-v1.1.0.md))
+### v1.1.0 — AVX-512BW MXFP4 & 16K Spanned Prefill
+
+> **Links:** [Release `v1.1.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v1.1.0) · [Compare `v1.0.0...v1.1.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v1.0.0...v1.1.0) · [Benchmarks](docs/benchmarks-v1.1.0.md) · [Retrospective](docs/retrospective-v1.1.0.md)
 
 | Patch ID | Commit | Files / Symbols | Technical Mechanism & Verified Result |
 |---|:---:|---|---|
@@ -235,7 +247,9 @@ Forked from [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance
 
 ---
 
-### `v1.0.0`: Passes 1–3, Dual-NUMA `CPU-TAIL`, `kCtMaxPools=16` & Ling-3.2 Parity (`P1.0-1`–`P1.0-10`) ([`Benchmarks`](docs/benchmarks-v1.0.0.md) · [`Retrospective`](docs/retrospective-v1.0.0.md))
+### v1.0.0 — Dual-NUMA CPU-TAIL & Ling-3.2 Parity
+
+> **Links:** [Release `v1.0.0`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v1.0.0) · [Benchmarks](docs/benchmarks-v1.0.0.md) · [Retrospective](docs/retrospective-v1.0.0.md)
 
 | Patch ID | Commit | Files / Symbols | Technical Mechanism & Verified Result |
 |---|:---:|---|---|
