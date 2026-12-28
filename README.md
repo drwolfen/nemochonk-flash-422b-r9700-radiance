@@ -42,7 +42,7 @@ Forked from [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance
 | **Draft Head Vocab** | `nemochonk-draft-vocab.txt` (`1,720,082 B`) | `49,152`-row narrowed vocabulary for the MTP speculative draft head |
 | **Expert Profile** | `nemochonk-expert-profile.json` (`174,477 B`) | Captured live Zipfian expert-popularity profile (`12,960` decode-hot entries over `93` layers + `1` draft-head layer) |
 | **Conversion Recipe** | `nemochonk-flash-tier0-iq8r-mxfp4.recipe` (`2,430 B`) | Exact `rad-convert` precision rules (`w8a8_fwht128`) |
-| **Production Config** | `radiance.yaml` | Reference Dual-R9700 `v2.4.0` serving config (`32K/16K`, `256K` ctx, `fp8` KV, `32 GiB` `keep-all` pcache, `lag=0`, `draft-suffix: on`) |
+| **Production Config** | `radiance.yaml` | Reference Dual-R9700 `v2.4.0` serving config (`32K/16K`, `384K` (`393216`) ctx recommended [`256K` benchmark baseline], `fp8` KV, `64 GiB` `keep-all` pcache, `256` ckpt slots, `lag=0`, `draft-suffix: on`) |
 | **License & Checksums** | `LICENSE.md` (`3,011 B`), `SHA256SUMS.parts` (`684 B`), `SHA256SUMS` (`557 B`) | Verbatim Mistral 5 Ecosystem Open-Weight License & integrity verification |
 
 #### Quantization Summary (`rad-convert` Measured Frobenius Error)
@@ -343,8 +343,8 @@ Every upstream PR ported from [`StillDeadcode/radiance`](https://codeberg.org/St
 
 ### Minimum & Recommended Hardware Requirements
 
-- **GPUs & VRAM:** **2 × `32 GiB` `gfx1201` (RDNA 4) GPUs** (TP=2) for `2 × 262,144` context (`fp8` KV) and `32K/16K` spanned prefill.
-- **Minimum RAM Floor:** **`>= 256 GiB` DDR4/DDR5** minimum (`226.72 GiB` model weights + OS); **`>= 384–512+ GiB` Dual-NUMA ECC RAM** strongly recommended for `--host-pool-mib 245760` (`240 GiB` pinned expert pool) + `8 GiB` prefix cache + OS/page-cache headroom.
+- **GPUs & VRAM:** **2 × `32 GiB` `gfx1201` (RDNA 4) GPUs** (TP=2) for `2 × 393,216` (`384K`) context recommended (`2 × 262,144` benchmark baseline, `fp8` KV) and `32K/16K` spanned prefill.
+- **Minimum RAM Floor:** **`>= 256 GiB` DDR4/DDR5** minimum (`226.72 GiB` model weights + OS); **`>= 512+ GiB` Dual-NUMA ECC RAM** strongly recommended for `--host-pool-mib 245760` (`240 GiB` pinned expert pool) + `64 GiB` prefix cache + `17.9 GiB` (`256` checkpoint slots) + OS/page-cache headroom (use `32 GiB` / `128` slots on `384 GiB` hosts).
 - **Storage:** **`>= 260 GiB` fast NVMe** for serving (`~500 GiB` temporarily during split-part download and reassembly).
 - **Host Kernel / ROCm Prerequisites:** `amdgpu.cwsr_enable=0`, `2 MiB` transparent hugepages (`THP`) enabled, `sudo sysctl -w vm.compact_unevictable_allowed=0`, `--ulimit memlock=-1 --ulimit stack=67108864`, `--ipc=host`, and `--group-add` matching host `video`/`render` GIDs (`44`/`992`).
 
@@ -432,7 +432,7 @@ models:
         max-tokens: 8192
       max:
         max-tokens: 16384
-    max-model-len: 262144
+    max-model-len: 393216
     max-num-seqs: 2
     max-num-batched-tokens: 32768
     prefill-span: 4
@@ -446,9 +446,9 @@ models:
     host-pool-mib: 245760
     embedding-placement: ram
     vision-tower-placement: ram
-    prefix-cache-mib: 32768
+    prefix-cache-mib: 65536
     checkpoint-policy: keep-all
-    checkpoint-slots: 128
+    checkpoint-slots: 256
     checkpoint-interval: 16384
     prefix-resume: nearest
     prefix-cache-save: /models/pcache-nemochonk-v220.bin
@@ -468,6 +468,8 @@ models:
         draft-vocab-rows: 49152
         shortcut-overlap: "auto"
 ```
+
+> **Context Sizing (`256K` vs `384K` vs `512K`):** **`384K` (`393216`, `max-num-seqs: 2`)** is the sweet spot for long-running agentic sessions on 2× 32 GiB R9700. With `40` constant-state Gated DeltaProduct layers and `12+1` FP8 SDSA layers (`8.86 KiB/tok/card`), raising context from `256K` to `384K` allocates `6.80 GiB` KV (`786,512` tok) while retaining `4.46 GiB/card` permanent experts (`819` slots), `5.06 GiB` staging, and `22.49 GiB/card` lent decode cap (vs `4.59` / `6.91` / `4.94` / `22.64 GiB` at `256K`). In live agentic runs, `262K–298K` turns sustained `50.6 tok/s` median (`66.5` peak) decode and `1.18–1.44K tok/s` warm prefill, extended compaction runway **`1.91×`** (`195K → 306K` trigger with `max_tokens: 32768` and `compression.threshold: 0.85`), and eliminated `no_snapshot` prefix-cache cuts (`checkpoint-slots: 256`, `prefix-cache-mib: 65536` = `7.57M` tokens). Keep `256K` (`262144`) for maximum cold/tail-prefill permanent experts (`6.91 GiB`) or `384 GiB` RAM hosts. Avoid `>= 512K` at `max-num-seqs: 2` unless longer runway outweighs dropping permanent experts to `2.47 GiB`, and avoid `--kv-streaming` on agentic workloads because it forces `prefix-cache-mib: 0`.
 
 ### 4. Run with Docker
 
@@ -525,10 +527,11 @@ These settings apply to any OpenAI-compatible agent or harness (Hermes Agent, La
 | `presence_penalty` | `0.0` | Avoids penalizing repeated identifiers, paths, and syntax. In the `9D` probe, `0.0` beat `0.1` on hesitation and latency. |
 | `dry_multiplier` | `0.0` | Disabled by default. Loop protection is handled instead by `RADIANCE_THINK_FREEZE_BREAKER=1` and `RADIANCE_THINK_SOFT_CLOSE_FRAC=0.70` (DRY guards stay active if a caller enables DRY). |
 | `repeat_last_n` | `128` | Window used if a caller opts into repetition penalties. |
-| `context_length` | `262144` | Matches the production FP8 KV serving window (`max-model-len: 262144`). |
+| `context_length` | `393216` | Matches the recommended `384K` FP8 KV serving window (`max-model-len: 393216`; use `262144` for the `256K` high-prefill-residency baseline). |
 | `max_tokens` | `32768` | Leaves ample room for final answers and large tool payloads above the `16,384`-token `max` reasoning budget. |
 | `supports_vision` / `image_input_mode` | `true` / `native` | Uses the built-in BF16 Pixtral vision tower with SHA-256 image embedding caching. |
-| `compression.threshold` | `0.85` | Delays compaction until 85% of context is used, avoiding premature summarization with `256K` ctx and prior-turn think stripping. |
+| `compression.threshold` | `0.85` | Delays compaction until 85% of usable input (`(393,216 - 32,768) × 0.85 = 306,380` tokens at `384K` — **`1.91×`** more runway than `194,969` at `256K`). |
+| `auxiliary.compression.context_length` | `>= 512000` (`1048576` rec.) | Prevents harnesses (e.g., Hermes Agent) from silently auto-lowering the compaction trigger down to a stale `262144` summarizer pin. |
 | `display.interim_assistant_messages` | `false` | Suppresses noisy mid-loop commentary between tool rounds. |
 
 > **Why `low` + `thinking_token_budget: 2048` for interactive loops (`9D` Probe):** Switching default interactive turns from unbounded/high reasoning (`high_b4096`) to `reasoning_effort: "low"`, `thinking_token_budget: 2048`, `presence_penalty: 0.0` cut reasoning characters by **`-61.8%`**, hesitation hits by **`-71.0%`**, and wall latency by **`2.11×`**, while improving probe accuracy **`3/4 → 4/4`**.
@@ -565,7 +568,7 @@ model:
   provider: custom
   base_url: http://<radiance-host>:8000/v1
   default: nemochonk-flash-422b-derisked
-  context_length: 262144
+  context_length: 393216
   max_tokens: 32768
   supports_vision: true
   temperature: 1.0
@@ -582,7 +585,7 @@ providers:
   local-heavy:
     api_key: not-needed
     base_url: http://<radiance-host>:8000/v1
-    context_length: 262144
+    context_length: 393216
     model: nemochonk-flash-422b-derisked
     extra_body:
       chat_template_kwargs:
@@ -599,7 +602,7 @@ providers:
   local-heavy-low:
     api_key: not-needed
     base_url: http://<radiance-host>:8000/v1
-    context_length: 262144
+    context_length: 393216
     model: nemochonk-flash-422b-derisked
     extra_body:
       chat_template_kwargs:
@@ -616,7 +619,7 @@ providers:
   local-heavy-high:
     api_key: not-needed
     base_url: http://<radiance-host>:8000/v1
-    context_length: 262144
+    context_length: 393216
     model: nemochonk-flash-422b-derisked
     extra_body:
       chat_template_kwargs:
@@ -633,7 +636,7 @@ providers:
   local-heavy-max:
     api_key: not-needed
     base_url: http://<radiance-host>:8000/v1
-    context_length: 262144
+    context_length: 393216
     model: nemochonk-flash-422b-derisked
     extra_body:
       chat_template_kwargs:
@@ -657,13 +660,20 @@ compression:
   enabled: true
   threshold: 0.85
 
+auxiliary:
+  compression:
+    provider: openrouter
+    model: <your-1m-capable-summarizer-model>
+    context_length: 1048576
+    max_tokens: 16384
+
 display:
   interim_assistant_messages: false
 
 delegation:
   model: nemochonk-flash-422b-derisked
   provider: local-heavy
-  context_length: 262144
+  context_length: 393216
   reasoning_effort: high
   child_timeout_seconds: 1200
   max_concurrent_children: 2
@@ -675,17 +685,17 @@ delegation:
       # Prepend optional smaller/faster routes (e.g., micro/light) before heavy-low.
       options:
         - name: heavy-low
-          description: "Fast NemoChonk-Flash-422B (effort low, thinking_token_budget 2048 / soft-close 1433): quick heavy edits, large-context (>60k) summaries, or native PNG/SVG vision on 262k ctx."
+          description: "Fast NemoChonk-Flash-422B (effort low, thinking_token_budget 2048 / soft-close 1433): quick heavy edits, large-context (>60k) summaries, or native PNG/SVG vision on 384k ctx."
           provider: local-heavy-low
           model: nemochonk-flash-422b-derisked
           reasoning_effort: low
         - name: heavy-high
-          description: "Default heavy NemoChonk-Flash-422B (effort high, thinking_token_budget 8192 / soft-close 5734): deep reasoning, architecture, root-cause debugging, security/RE review, multimodal analysis, and cross-file verification on 262k ctx."
+          description: "Default heavy NemoChonk-Flash-422B (effort high, thinking_token_budget 8192 / soft-close 5734): deep reasoning, architecture, root-cause debugging, security/RE review, multimodal analysis, and cross-file verification on 384k ctx."
           provider: local-heavy-high
           model: nemochonk-flash-422b-derisked
           reasoning_effort: high
         - name: heavy-max
-          description: "Exhaustive NemoChonk-Flash-422B (effort max / AA 40.4 peak tier, thinking_token_budget 16384 / soft-close 11468): hardest multi-hop root-cause traces, formal proofs/algorithms, and critical deep audits on 262k ctx (slow 1.5-4 min/turn; use selectively)."
+          description: "Exhaustive NemoChonk-Flash-422B (effort max / AA 40.4 peak tier, thinking_token_budget 16384 / soft-close 11468): hardest multi-hop root-cause traces, formal proofs/algorithms, and critical deep audits on 384k ctx (slow 1.5-4 min/turn; use selectively)."
           provider: local-heavy-max
           model: nemochonk-flash-422b-derisked
           reasoning_effort: max
@@ -699,6 +709,7 @@ delegation:
 4. **Separate orchestration from deep work:** Run the interactive loop at `low`, default delegated workers to `high`, and expose `low` / `high` / `max` routes ordered cheapest to strongest.
 5. **Preserve KV cache across tool loops:** Never toggle `reasoning_effort` mid-session; escalate by spawning a fresh worker. Strip prior-turn reasoning only at new user-turn boundaries.
 6. **Budget for long `high`/`max` turns:** Set `max_tokens >= 32768`, stream stale timeout `>= 900 s`, and worker/child timeout `>= 1200 s`. Match `max_concurrent_children` to `max-num-seqs: 2`.
+7. **Match summarizer context to the serving window:** When running `max-model-len: 393216`, set `auxiliary.compression.context_length >= 512000` (e.g., `1048576` with a 1M-capable model) so the harness does not silently auto-lower the compaction trigger to a stale `262144` pin, and pair with `checkpoint-slots: 256` and `prefix-cache-mib: 65536` to avoid `no_snapshot` cache cuts.
 
 ### 7. Build & Test from Source
 
