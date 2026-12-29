@@ -2,6 +2,23 @@
 
 All notable changes to `drwolfen/nemochonk-flash-422b-r9700-radiance` are documented in this file.
 
+## [v2.5.0] - 2026-12-29
+
+Ling-3.3 / cross-engine backports (`b423831e`) atop the verified `v2.4.0` baseline: proportional thinking budget cap (`RADIANCE_THINK_MAX_FRAC=0.75`), `!staging_` guard on `Ctx::ct_on()` / `ct_post()`, `kMaxMasks=4096` + `allow_trigger` GBNF lazy trigger deferral, think-freeze draft-window walk, generalized `QwenVL` / `(e.modalities & RAD_MM_IMAGE)` `VisionCache`, and `.dockerignore` build-context cleanup (`5bf080c7`). **Track-4 GPU verification pending** — all GPU throughput numbers remain verified `v2.4.0` measurements until Track-4 completes.
+
+### Added & Changed (`P2.5-1`)
+- **Proportional Thinking Safety Cap (`b423831e`):** Added `RADIANCE_THINK_MAX_FRAC=0.75` (`AFF_THINK_MAX_FRAC` alias, clamped to `[0.0, 0.95]`, baked into `Dockerfile`) and `effective_thinking_budget(thinking_budget, max_tokens, max_frac)` across C++ (`core/sample/sampler.{h,cpp}`) and Rust (`crates/rad-sample/src/{lib,sampler}.rs`, `core/sample/sample_rust_ffi.h`), capping `thinking_budget` to `floor(max_tokens * max_frac)` when `max_tokens >= 128` to reserve room for visible replies after `</think>`. Soft-close (`RADIANCE_THINK_SOFT_CLOSE_FRAC=0.70`) now scales against `eff_think_budget`.
+- **Think-Freeze Draft-Window Walk (`b423831e`):** Added `think_frozen` to `walk_think` in `Sampler::build_step()` (`core/sample/sampler.cpp`) so speculative drafts that already close `<think>` do not trigger duplicate `force_close` tokens.
+- **Staging `CPU-TAIL` Guard (`b423831e`):** Added `!staging_` guard on `Ctx::ct_on()` (`core/runtime/ctx.h`) and `Ctx::ct_post()` (`core/runtime/cputail.cpp`) so staged prefill passes never accidentally enter `CPU-TAIL`.
+- **GBNF Lazy Trigger Deferral & Cache Expansion (`b423831e`):** Raised `GbnfProgram::kMaxMasks` `512 → 4096` (`core/sample/gbnf.cpp`) to avoid thrashing on large multi-tool schemas across speculative rows, and added `allow_trigger = true` to `accept_token()` (`core/sample/{gbnf,grammar}.{h,cpp}`, `core/sample/sampler.cpp`) so gated lazy grammars ignore trigger tokens and words while inside a reasoning block.
+- **Generalized Multimodal `VisionCache` (`b423831e`):** Relaxed eligibility from `e.modalities == RAD_MM_IMAGE` to `(e.modalities & RAD_MM_IMAGE) != 0` (`core/engine_mm.cpp`, `core/vision_cache.h`), generalized untyped single-segment caching from `seg_at[0] == 0` to `seg_at[0] >= 0` with bounds checking (`seg_at[0] + seg_rows <= expand.size()`), and stored `seg0` in cache keys for multi-segment/non-zero-offset towers such as `QwenVL`.
+- **Docs & Docker Build Context (since `v2.4.0`):** Generic tiered reasoning & agent harness config ([`f9f03778`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/f9f03778)), standardized release titles & TOC links ([`7bf0073e`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/7bf0073e)), `384K` context / `64 GiB` pcache / `256` checkpoints / summarizer alignment ([`96a05df3`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/96a05df3)), and `.dockerignore` excluding docs/charts/logs/chart scripts from build context ([`5bf080c7`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/5bf080c7)).
+
+### Verification (`b423831e` Offline Suite)
+- **CTests (`8/8` passed):** Includes `gbnf_test` (`allow_trigger=false` suppression + immediate fire when `true`), `sample_test` (`think_freeze_walks_draft_window_and_stops_forcing_after_close_draft`, `effective_thinking_budget_clamps_to_max_tokens_fraction_above_128`, `sampler_clamps_thinking_budget_to_max_tokens_fraction`), and `vision_cache_test` (`vision_cache_round_trips_real_qwenvl_processor_output`), plus `runtime_test` and `engine_base_refill_test`.
+- **Rust Workspace:** **`243/243` tests passed** (incl. `effective_thinking_budget_and_think_max_frac`).
+- **Track-4 GPU Verification (Pending):** Live dual-R9700 `v2.5.0` GPU build, `CPU_TAIL_CHECK=1`, `r4d_selftest`, throughput/agentic benchmarks, and quality/determinism suite remain pending. No unmeasured `v2.5.0` GPU `tok/s` figures are reported.
+
 ## [2.4.0] - 2026-12-27
 
 `8192`-row `CPU-TAIL` with dynamic makespan balancer (`ct_balance_pick_k`, gated to `rows > 16` with `p64` `0.07 us/row` scaling), early routed MoE prep (`ERP=1`) + narrow-only shared-expert overlap (`SHEXP_OVERLAP=2`), `+2.05 GiB/card` free VRAM reclamation (`4.86 → 6.91 GiB` permanent experts, `already held 1.07 GiB → 552.94 MiB`, `arena 7.84 → 6.74 GiB`), fused Wave32 `router_sigmoid_gemm_topk_scatter` & register-resident `AR_WRES_REG_MAX_N=8192`, live `DigitVocabTable` wiring, and Rust/C++ `rad-mem`/`rad-place` parity. Shatters all-time records across **every** decode, concurrency, long-context, prefill, agentic, `CPU-TAIL`, and `profile-ops` metric.
@@ -287,6 +304,7 @@ Initial production release optimizing [`Blackfrost-Research/NemoChonk-Flash-422B
 - `max-num-batched-tokens: 32768` exceeds `31.86 GiB` VRAM per card and is unsupported on dual R9700; use `8192` (recommended balanced default) or `16384` (prefill-biased).
 - Under `temp=0` greedy determinism (`Suite 3`), all 3 runs returned the exact prime list and sum `197` (runs 1 & 2 bit-identical; run 0 differed in closing phrasing due to live async Mover promoting experts between CPU-TAIL and GPU).
 
+[v2.5.0]: https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/b423831e
 [2.4.0]: https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.4.0
 [2.3.0]: https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.3.0
 [2.2.0]: https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.2.0

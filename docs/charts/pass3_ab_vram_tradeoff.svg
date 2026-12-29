@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 470" width="980" height="470" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
-  <rect width="980" height="470" rx="12" fill="#0d1117"/>
-  <rect x="16" y="16" width="948" height="438" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 490" width="980" height="490" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <rect width="980" height="490" rx="12" fill="#0d1117"/>
+  <rect x="16" y="16" width="948" height="458" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
   <text x="42" y="54" fill="#e6edf3" font-size="21" font-weight="700">Pass 3 A/B Matrix: Decode Speed, 19K Prefill &amp; VRAM Expert Residency (Historical)</text>
-  <text x="42" y="77" fill="#8b949e" font-size="12.5">Balancing max-num-seqs, queue-reserve, balanced MTP placement &amp; batch size (p3_s2_q1_bal_32k rejected in v1.0.0)</text>
+  <text x="42" y="77" fill="#8b949e" font-size="12.2">Historical v1.0.0 Pass 3 matrix (s2 / bal / 8K winner; 32K rejected in v1.0.0) | v2.5.0* baseline continuity</text>
   <text x="42" y="114" fill="#8b949e" font-size="12" font-weight="700">CONFIG</text>
   <text x="235" y="114" fill="#8b949e" font-size="12" font-weight="700">WARM DECODE (tok/s)</text>
   <text x="510" y="114" fill="#8b949e" font-size="12" font-weight="700">19K PREFILL (tok/s)</text>
@@ -65,5 +65,6 @@
   <rect x="765" y="368" width="125" height="20" rx="4" fill="#0d1117"/>
   <rect x="765" y="368" width="107.5" height="20" rx="4" fill="#39c5cf"/>
   <text x="898" y="383" fill="#e6edf3" font-size="12" font-weight="700">9.46</text>
-  <text x="42" y="438" fill="#8b949e" font-size="11.5">v1.0.0 winner doubled VRAM expert pool (4.67 -&gt; 9.46 GiB/card, 2.03x) via max-num-seqs=2 + balanced MTP placement.</text>
+  <text x="42" y="436" fill="#8b949e" font-size="10.8">v1.0.0 winner doubled VRAM expert pool (4.67 -&gt; 9.46 GiB/card, 2.03x) via max-num-seqs=2 + balanced MTP placement.</text>
+  <text x="42" y="458" fill="#d29922" font-size="9.9">*v2.5.0 continuity (b423831e): historical v1.0.0 record unchanged; active baseline is v2.4.0 (6.91 GiB/card perm) + v2.5.0 backports (Track-4 pending).</text>
 </svg>

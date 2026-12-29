@@ -1,13 +1,21 @@
 # nemochonk-flash-422b-r9700-radiance
 
-[![Release](https://img.shields.io/badge/release-v2.4.0-brightgreen.svg)](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.4.0)
+[![Release](https://img.shields.io/badge/release-v2.5.0%20(Track--4%20pending)-yellow.svg)](CHANGELOG.md#v250---2026-12-29)
+[![Verified GPU](https://img.shields.io/badge/verified%20GPU-v2.4.0-brightgreen.svg)](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.4.0)
 [![HuggingFace RAD2](https://img.shields.io/badge/HuggingFace-IQ8R%2BMXFP4%20RAD2-yellow.svg)](https://huggingface.co/Muoniolalusta/NemoChonk-Flash-422B-A24B-Derisked-Radiance-IQ8R-MXFP4)
 [![Source Model](https://img.shields.io/badge/Base-Blackfrost%20Derisked-orange.svg)](https://huggingface.co/Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked)
 [![Docker](https://img.shields.io/badge/ghcr.io-nemochonk--flash--422b--r9700--radiance:v2.4.0-blue.svg)](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/pkgs/container/nemochonk-flash-422b-r9700-radiance)
 [![License](https://img.shields.io/badge/engine%20license-Apache--2.0-lightgrey.svg)](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/blob/v2.4.0/LICENSE)
 
 > [!IMPORTANT]
-> **Release `v2.4.0` — `66.10 med / 66.76 pk` (`68.65 / 69.13` probe) `c=1` Decode (`5.63×`), `79.97 tok/s` `c=2` (`6.23×`), `56.27 tok/s` `114.5K` Warm (`6.90×`, `+23.2%`), `1,808.8` `4.0K` (`3.09×`) / `2,044.5` `6.0K` (`2.46×`) / `2,046.5` `33.9K` (`+9.1%`) / `2,131.7` `67.7K` (`+10.7%`) / `2,148.8` `130.1K` (`+12.0%`) Prefill, `78.76s` 8-Turn Agentic Wall (`3.79×`, `57.82 med / 64.51 pk` Warm Decode), `549.2/550.5 us/L` `CPU-TAIL` (`1.3 us` skew, `0` timeouts), `88.22 ms/step` `profile-ops` (`-11.2%`, wait `-35.6%`), `6.91 GiB/card` Permanent Experts (`+2.05 GiB`), `10/10` IQ, `4/4` Cyber (`high` & `low`, `0` Refusals):**
+> **`v2.5.0` (Branch `feat/v2.5.0-ling33-backports`, [`b423831e`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/b423831e) — Track-4 GPU Verification Pending):**
+> - **Ling-3.3 / Cross-Engine Backports (`P2.5-1`):** Adds proportional thinking cap `RADIANCE_THINK_MAX_FRAC=0.75` (`effective_thinking_budget` C++/Rust parity, baked into `Dockerfile`), `think_frozen` draft-window walk, `!staging_` guard on `Ctx::ct_on()` / `ct_post()`, `GbnfProgram::kMaxMasks=4096` + `allow_trigger` lazy grammar trigger deferral inside `<think>`, and generalized `(e.modalities & RAD_MM_IMAGE) != 0` / `seg_at[0] >= 0` `VisionCache` (`QwenVL` round-trip tested).
+> - **Offline Test Suite (`b423831e`):** **`8/8` CTests** (incl. `runtime_test`, `engine_base_refill_test`, `gbnf_test`, `sample_test`, `vision_cache_test`) and **`243/243` Rust tests** passed.
+> - **Build Context Optimization ([`5bf080c7`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/5bf080c7)):** `.dockerignore` excludes docs, charts, logs, and chart scripts from the Docker build context.
+> - **Track-4 Status:** Live dual-R9700 GPU verification, `CPU_TAIL_CHECK=1`, `r4d_selftest`, throughput/agentic benchmarks, and quality/determinism suite remain **pending** — all GPU metrics below are verified **`v2.4.0`** records (zero fabricated `v2.5.0` `tok/s`).
+
+> [!NOTE]
+> **Verified GPU Baseline `v2.4.0` — `66.10 med / 66.76 pk` (`68.65 / 69.13` probe) `c=1` Decode (`5.63×`), `79.97 tok/s` `c=2` (`6.23×`), `56.27 tok/s` `114.5K` Warm (`6.90×`, `+23.2%`), `1,808.8` `4.0K` (`3.09×`) / `2,044.5` `6.0K` (`2.46×`) / `2,046.5` `33.9K` (`+9.1%`) / `2,131.7` `67.7K` (`+10.7%`) / `2,148.8` `130.1K` (`+12.0%`) Prefill, `78.76s` 8-Turn Agentic Wall (`3.79×`, `57.82 med / 64.51 pk` Warm Decode), `549.2/550.5 us/L` `CPU-TAIL` (`1.3 us` skew, `0` timeouts), `88.22 ms/step` `profile-ops` (`-11.2%`, wait `-35.6%`), `6.91 GiB/card` Permanent Experts (`+2.05 GiB`), `10/10` IQ, `4/4` Cyber (`high` & `low`, `0` Refusals):**
 > - **`8192`-Row `CPU-TAIL` & Dynamic Makespan Balancer (`P2.4-1`):** Raised `kCtMaxRows`/`kCtMaxSlots` `4096→8192` and `kCtMaxPostSlots` `40960→81920` (chunked `ct_post_k` `29,460 B` LDS, `0` spills; `d_maps` VRAM bitmap), with `ct_balance_pick_k` (`CT_BAL_MIN_ROWS=16`, `v_row_p64=0.07f`). Crushed `4.0K`/`6.0K` (`3.09×`/`2.46×`), cut `3.2K` `ar_wres` **`9.25×–9.61×`**, and lifted `33.9K–130.1K` **`+9.1%..+12.0%`** to **`2,148.8 tok/s`**.
 > - **Early Routed MoE Prep & Narrow-Only Shared-Expert Overlap (`P2.4-2`):** `RADIANCE_ML5_EARLY_ROUTED_PREP=1` wakes `CPU-TAIL` on Lane 0 before `gdp`/`sdsa` (beating `ERP=2` by `+4.91 tok/s` under `GPU_MAX_HW_QUEUES=1`), paired with `SHEXP_OVERLAP=2` (`T <= 64`): `profile-ops` wait **`53.47 → 34.45 ms/step` (`-35.6%`)**, `c=1` **`+13.9%`**, `c=2` **`+20.2%`**.
 > - **`+2.05 GiB/card` Free VRAM Reclamation (`P2.4-3`):** `Sdsa::kScoreMaxBytes 256→64 MiB`, `MM_PLANE_MAX_ROWS=4096`, `ARENA_MIN_LEVEL=256`, `GDP_PASS_ROWS=4096` zero-sync chunking, `PASS_ROWS=8192`, `STAGE_MIN_ROWS=8193` cut `already held` **`1.07 GiB → 552.94 MiB`** and `arena` **`7.84 → 6.74 GiB`**, raising permanent experts **`4.86 → 6.91 GiB/card`** (`22.64 GiB` decode cap, `+5.53 GiB` at `4097..8192`).
@@ -25,14 +33,14 @@ Forked from [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance
 - **Pre-Converted `RAD2` Model Weights (Hugging Face):** [**`Muoniolalusta/NemoChonk-Flash-422B-A24B-Derisked-Radiance-IQ8R-MXFP4`**](https://huggingface.co/Muoniolalusta/NemoChonk-Flash-422B-A24B-Derisked-Radiance-IQ8R-MXFP4) (`nemochonk-flash-derisked-iq8r-mxfp4.rad`, **`226.72 GiB` / `243,440,496,640 B`** across `6` split parts + `SHA256SUMS` + `SHA256SUMS.parts` + `radiance.yaml` + `nemochonk-draft-vocab.txt` + `nemochonk-expert-profile.json` + `LICENSE.md`, built via [`data/recipes/nemochonk-flash-tier0-iq8r-mxfp4.recipe`](data/recipes/nemochonk-flash-tier0-iq8r-mxfp4.recipe))
 - **Upstream Source Checkpoints:** [`Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked`](https://huggingface.co/Blackfrost-Research/NemoChonk-Flash-422B-A24B-Derisked) (`8ab2dd94`) · [`mistralai/NemoChonk-Flash-422B-A24B-Preview`](https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview) (`5941d164`)
 - **Container Registry (GHCR):** [`ghcr.io/drwolfen/nemochonk-flash-422b-r9700-radiance`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/pkgs/container/nemochonk-flash-422b-r9700-radiance) — tags: `:v2.4.0` (`:latest`, `sha256:2d33bfd0b43cf4675619f48c090bf25ea407da5f19e490cc2669c3aee0dee8c0`) · `:v2.3.0` · `:v2.2.0` · `:v2.1.0` · `:v2.0.0` · `:v1.1.0` · `:v1.0.0`
-- **Releases & Git Tags:** [**`v2.4.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.4.0) (Latest, [`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.3.0...v2.4.0)) · [**`v2.3.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.3.0) ([`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.2.0...v2.3.0)) · [**`v2.2.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.2.0) ([`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.1.0...v2.2.0)) · [**`v2.1.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.1.0) ([`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.0.0...v2.1.0)) · [**`v2.0.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.0.0) ([`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v1.1.0...v2.0.0)) · [**`v1.1.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v1.1.0) ([`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v1.0.0...v1.1.0)) · [**`v1.0.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v1.0.0)
+- **Releases & Git Tags:** **`v2.5.0`** *(Track-4 pending, [`b423831e`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/b423831e), [`CHANGELOG`](CHANGELOG.md#v250---2026-12-29))* · [**`v2.4.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.4.0) (Latest Verified GPU, [`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.3.0...v2.4.0)) · [**`v2.3.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.3.0) ([`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.2.0...v2.3.0)) · [**`v2.2.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.2.0) ([`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.1.0...v2.2.0)) · [**`v2.1.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.1.0) ([`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v2.0.0...v2.1.0)) · [**`v2.0.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v2.0.0) ([`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v1.1.0...v2.0.0)) · [**`v1.1.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v1.1.0) ([`compare`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/compare/v1.0.0...v1.1.0)) · [**`v1.0.0`**](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/releases/tag/v1.0.0)
 - **Reports & Docs:** [**`CHANGELOG.md`**](CHANGELOG.md) · [**`v2.4.0` Benchmarks**](docs/benchmarks-v2.4.0.md) · [**`v2.4.0` Retrospective**](docs/retrospective-v2.4.0.md) · [**`v2.3.0` Benchmarks**](docs/benchmarks-v2.3.0.md) · [**`v2.3.0` Retrospective**](docs/retrospective-v2.3.0.md) · [**`v2.2.0` Benchmarks**](docs/benchmarks-v2.2.0.md) · [**`v2.2.0` Retrospective**](docs/retrospective-v2.2.0.md) · [**`v2.2.0` Plan**](docs/PLAN-v2.2.0.md) · [**`v2.1.0` Benchmarks**](docs/benchmarks-v2.1.0.md) · [**`v2.1.0` Retrospective**](docs/retrospective-v2.1.0.md) · [**`v1.1.0` Benchmarks**](docs/benchmarks-v1.1.0.md) · [**`v1.1.0` Retrospective**](docs/retrospective-v1.1.0.md) · [**`v1.0.0` Benchmarks**](docs/benchmarks-v1.0.0.md) · [**`v1.0.0` Retrospective**](docs/retrospective-v1.0.0.md) · [**Stock Baseline**](docs/benchmarks-baseline.md) · [**Pass 1 Retro**](docs/retrospective-pass1.md) · [**Pass 2 Retro**](docs/retrospective-pass2.md)
 
 #### Engine Version to Model File Compatibility
 
 | Engine Version / Image | Container File (`RAD2`) | SHA-256 (Full Reassembled `.rad`) | Required Companion Files |
 |---|---|---|---|
-| **`v2.4.0`** *(Latest)* · `v2.3.0` · `v2.2.0` · `v2.1.0` · `v2.0.0` · `v1.1.0` · `v1.0.0` | `nemochonk-flash-derisked-iq8r-mxfp4.rad` (`226.72 GiB`) | `6cb2712c48e62a09e87eb10b808938d8e67eaa9d56312ab8c04abcbc334385f4` | `nemochonk-draft-vocab.txt`, `nemochonk-expert-profile.json`, `radiance.yaml` |
+| **`v2.5.0`** *(Track-4 pending)* · **`v2.4.0`** *(Latest Verified GPU)* · `v2.3.0` · `v2.2.0` · `v2.1.0` · `v2.0.0` · `v1.1.0` · `v1.0.0` | `nemochonk-flash-derisked-iq8r-mxfp4.rad` (`226.72 GiB`) | `6cb2712c48e62a09e87eb10b808938d8e67eaa9d56312ab8c04abcbc334385f4` | `nemochonk-draft-vocab.txt`, `nemochonk-expert-profile.json`, `radiance.yaml` |
 
 #### Anatomy of the Pre-Converted Model Bundle
 
@@ -62,7 +70,8 @@ Forked from [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance
 
 1. [Measured Performance Progression (`Stock v2.13.0` → `v2.4.0`)](#measured-performance-progression-stock-v2130--v240)
    - [Master Release Progression Table](#master-release-progression-table)
-2. [Complete Patch Catalog (`v1.0.0` → `v2.4.0`)](#complete-patch-catalog-v100--v240)
+2. [Complete Patch Catalog (`v1.0.0` → `v2.5.0`)](#complete-patch-catalog-v100---v250)
+   - [`v2.5.0` — Ling-3.3 Backports & Generalized Multimodal VisionCache](#v250--ling-33-backports--generalized-multimodal-visioncache)
    - [`v2.4.0` — 8K Balancer, Early Prep & VRAM Reclaim](#v240--8k-balancer-early-prep--vram-reclaim)
    - [`v2.3.0` — In-Step GDP Checkpoints & Wide-R AVX-512](#v230--in-step-gdp-checkpoints--wide-r-avx-512)
    - [`v2.2.0` — Tail-Prefill Split, VRAM & Pixtral Cache](#v220--tail-prefill-split-vram--pixtral-cache)
@@ -152,7 +161,18 @@ Forked from [StillDeadcode/radiance](https://codeberg.org/StillDeadcode/radiance
 
 ---
 
-## Complete Patch Catalog (`v1.0.0` → `v2.4.0`)
+## Complete Patch Catalog (v1.0.0 -> v2.5.0)
+
+### v2.5.0 — Ling-3.3 Backports & Generalized Multimodal VisionCache
+
+> **Links:** [Changelog `v2.5.0`](CHANGELOG.md#v250---2026-12-29) · [Backport Commit `b423831e`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/b423831e) · [Docker Context `5bf080c7`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/5bf080c7) · **Status:** Offline `8/8` CTests (`runtime_test`, `engine_base_refill_test`) + `243/243` Rust tests passed; **Track-4 GPU verification pending**.
+
+| Patch ID | Commit(s) | Files / Symbols | Technical Mechanism & Verified Result |
+|---|:---:|---|---|
+| **`P2.5-1`** | [`b423831e`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/b423831e) | `core/sample/{sampler,gbnf,grammar}.{h,cpp}`, `core/sample/sample_rust_ffi.h`, `crates/rad-sample/src/{lib,sampler}.rs`, `core/runtime/{ctx.h,cputail.cpp}`, `core/engine_mm.cpp`, `core/vision_cache.h`, `Dockerfile`, `tests/{gbnf,sample,vision_cache}_test.cpp` | **Ling-3.3 / Cross-Engine Backports:** Proportional `effective_thinking_budget` (`RADIANCE_THINK_MAX_FRAC=0.75`, `AFF_THINK_MAX_FRAC` alias, clamped `[0.0, 0.95]`, `max_tokens >= 128`, baked in `Dockerfile`) + `think_frozen` draft-window walk; `!staging_` guard on `Ctx::ct_on()` / `ct_post()`; `GbnfProgram::kMaxMasks=4096` + `allow_trigger` lazy trigger deferral inside `<think>`; generalized `(e.modalities & RAD_MM_IMAGE) != 0` & `seg_at[0] >= 0` `VisionCache` (`seg0` in key, `QwenVL` round-trip test); full C++/Rust FFI parity. **Offline suite: `8/8` CTests + `runtime_test` + `engine_base_refill_test`, `243/243` Rust tests passed.** *(Track-4 GPU verification pending.)* |
+| **`P2.5-D`** | [`f9f03778`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/f9f03778), [`7bf0073e`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/7bf0073e), [`96a05df3`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/96a05df3), [`5bf080c7`](https://github.com/drwolfen/nemochonk-flash-422b-r9700-radiance/commit/5bf080c7) | `README.md`, `CHANGELOG.md`, `.dockerignore` | **Docs & Build-Context Hygiene (since `v2.4.0`):** Generic tiered reasoning & agent harness config (`f9f03778`), standardized release titles & TOC links (`7bf0073e`), `384K` context / `64 GiB` pcache / `256` checkpoints / summarizer alignment (`96a05df3`), and `.dockerignore` excluding docs, charts, logs, and chart scripts (`5bf080c7`). |
+
+---
 
 ### v2.4.0 — 8K Balancer, Early Prep & VRAM Reclaim
 
@@ -510,7 +530,7 @@ docker run -d --name nemochonk-radiance \
 | `RADIANCE_SPEC_RECOVERY_V2` / `ADAPTIVE_COST_RESCALE` / `SPEC_QUAD_PRIOR` | `1` / `1` / `1` | Speculative step-cost calibration & quadratic draft prior |
 | `RADIANCE_SUFFIX_GATE_V2` / `SAM_PROGRESSION` | `1` / `1` | Adaptive suffix preemption gate & live `DigitVocabTable` progression (`92–103 tok/s`) |
 | `RADIANCE_DRY_{GEN_ONLY,RESET_ON_THINK_CLOSE,SKIP_CONSTRAINED,SKIP_THINK}` | `1` | DRY isolation + Hermes path-elision & `<think>` register-counting guards |
-| `RADIANCE_THINK_FREEZE_BREAKER` / `SOFT_CLOSE_FRAC` / `RECOVER_UNCLOSED_THINK_JSON` | `1` / `0.70` / `1` | Loop breaker, decisive `<think>` soft-close & stranded JSON recovery |
+| `RADIANCE_THINK_FREEZE_BREAKER` / `SOFT_CLOSE_FRAC` / `MAX_FRAC` / `RECOVER_UNCLOSED_THINK_JSON` | `1` / `0.70` / `0.75` / `1` | Loop breaker, `<think>` soft-close, proportional `max_tokens` thinking cap (`v2.5.0`) & stranded JSON recovery |
 
 ### 6. Recommended Sampling, Tiered Reasoning & Agent/Harness Settings
 
@@ -525,7 +545,7 @@ These settings apply to any OpenAI-compatible agent or harness (Hermes Agent, La
 | `top_k` | `0` | Disabled; avoids truncating rare code/symbol tokens. |
 | `min_p` | `0.005` | Native probability floor; prunes low-confidence drift without harming precision. |
 | `presence_penalty` | `0.0` | Avoids penalizing repeated identifiers, paths, and syntax. In the `9D` probe, `0.0` beat `0.1` on hesitation and latency. |
-| `dry_multiplier` | `0.0` | Disabled by default. Loop protection is handled instead by `RADIANCE_THINK_FREEZE_BREAKER=1` and `RADIANCE_THINK_SOFT_CLOSE_FRAC=0.70` (DRY guards stay active if a caller enables DRY). |
+| `dry_multiplier` | `0.0` | Disabled by default. Loop protection is handled instead by `RADIANCE_THINK_FREEZE_BREAKER=1`, `RADIANCE_THINK_SOFT_CLOSE_FRAC=0.70`, and `RADIANCE_THINK_MAX_FRAC=0.75` (DRY guards stay active if a caller enables DRY). |
 | `repeat_last_n` | `128` | Window used if a caller opts into repetition penalties. |
 | `context_length` | `393216` | Matches the recommended `384K` FP8 KV serving window (`max-model-len: 393216`; use `262144` for the `256K` high-prefill-residency baseline). |
 | `max_tokens` | `32768` | Leaves ample room for final answers and large tool payloads above the `16,384`-token `max` reasoning budget. |
@@ -538,7 +558,7 @@ These settings apply to any OpenAI-compatible agent or harness (Hermes Agent, La
 
 #### Native Reasoning Ladder & Server-Side Budgets
 
-NemoChonk-Flash uses Mistral's Tekken v15 `[MODEL_SETTINGS]` template, which accepts strictly **`low`**, **`high`** (model default), and **`max`**. There is no thinking-off mode: `none`, `minimal`, and `enable_thinking: false` all render `low`. Radiance maps OpenAI aliases via `reasoning-effort-map` (`medium → high`, `auto → high`, `xhigh → max`) and enforces per-effort caps via `reasoning-effort-budgets` together with `RADIANCE_THINK_SOFT_CLOSE_FRAC=0.70` (closes on the next newline once 70% of budget is reached) and `RADIANCE_THINK_FREEZE_BREAKER=1`:
+NemoChonk-Flash uses Mistral's Tekken v15 `[MODEL_SETTINGS]` template, which accepts strictly **`low`**, **`high`** (model default), and **`max`**. There is no thinking-off mode: `none`, `minimal`, and `enable_thinking: false` all render `low`. Radiance maps OpenAI aliases via `reasoning-effort-map` (`medium → high`, `auto → high`, `xhigh → max`) and enforces per-effort caps via `reasoning-effort-budgets` together with `RADIANCE_THINK_MAX_FRAC=0.75` (caps `thinking_budget` to `floor(max_tokens × 0.75)` when `max_tokens >= 128`, reserving room for the visible reply after `</think>` in `v2.5.0`), `RADIANCE_THINK_SOFT_CLOSE_FRAC=0.70` (closes on the next newline once 70% of effective budget is reached), and `RADIANCE_THINK_FREEZE_BREAKER=1`:
 
 | Effective Effort | Server Budget (`max-tokens`) | Soft-Close (`70%`) | Typical Turn Time (`58–66 tok/s`) | Recommended Role |
 |---|---:|---:|---:|---|

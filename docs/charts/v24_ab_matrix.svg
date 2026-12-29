@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 476" width="1000" height="476" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
-  <rect width="1000" height="476" rx="12" fill="#0d1117"/>
-  <rect x="16" y="16" width="968" height="444" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 496" width="1000" height="496" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <rect width="1000" height="496" rx="12" fill="#0d1117"/>
+  <rect x="16" y="16" width="968" height="464" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
   <text x="42" y="54" fill="#e6edf3" font-size="21" font-weight="700">v2.4.0 Pass 1 -&gt; Pass 2 A/B &amp; Probe Sweep: 8K Balancer, ERP=1 &amp; Guardrails</text>
-  <text x="42" y="77" fill="#8b949e" font-size="12.5">Pass 2 fixed Pass 1 regressions (bal&gt;16, p64=0.07, d_mult=1.0, ERP=1, MAX_T=32, WIDE=0) | Winner: p2_erp1_sh2 (v2.4.0)</text>
+  <text x="42" y="77" fill="#8b949e" font-size="12.2">Historical v2.4.0 sweep (bal&gt;16, p64=0.07, d_mult=1.0, ERP=1, MAX_T=32, WIDE=0) | Active v2.5.0* baseline (Track-4 pending)</text>
   <text x="42" y="112" fill="#8b949e" font-size="11.0" font-weight="700">CONFIG</text>
   <text x="242" y="112" fill="#8b949e" font-size="11.0" font-weight="700">c=1 WARM (tok/s ↑)</text>
   <text x="466" y="112" fill="#8b949e" font-size="11.0" font-weight="700">c=2 AGG (tok/s ↑)</text>
@@ -84,5 +84,6 @@
   <rect x="682" y="377" width="37.7" height="18" rx="4" fill="#d29922"/>
   <text x="788" y="390" fill="#e6edf3" font-size="10.0" font-weight="600">1786 / ~830</text>
   <text x="875" y="390" fill="#e6edf3" font-size="10.2" font-weight="700">1918 (130K)</text>
-  <text x="42" y="452" fill="#8b949e" font-size="10.4">†v2.4.0 Window #14 (governor=performance) vs Step-1 isolated probe (governor=powersave, bit_identical=True [71,71,71]). 8K balancer cuts 3.2K ar_wres 9.3x.</text>
+  <text x="42" y="446" fill="#8b949e" font-size="10.0">†v2.4.0 Window #14 (governor=performance) vs Step-1 isolated probe (governor=powersave, bit_identical=True [71,71,71]). 8K balancer cuts 3.2K ar_wres 9.3x.</text>
+  <text x="42" y="467" fill="#d29922" font-size="9.9">*v2.5.0 continuity (b423831e): retains p2_erp1_sh2 defaults + THINK_MAX_FRAC=0.75, !staging_, kMaxMasks=4096/allow_trigger, QwenVL VisionCache | Track-4 pending.</text>
 </svg>

@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 470" width="1000" height="470" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
-  <rect width="1000" height="470" rx="12" fill="#0d1117"/>
-  <rect x="16" y="16" width="968" height="438" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 492" width="1000" height="492" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <rect width="1000" height="492" rx="12" fill="#0d1117"/>
+  <rect x="16" y="16" width="968" height="460" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
   <text x="42" y="54" fill="#e6edf3" font-size="21" font-weight="700">VRAM Recovery (32K) &amp; AVX-512BW MXFP4 CPU-TAIL Progression</text>
-  <text x="42" y="77" fill="#8b949e" font-size="12.5">Per-card 31.86 GiB R9700 footprint (left, scratch ↓ / experts ↑) and CPU-TAIL latency (right, lower ↓)</text>
+  <text x="42" y="77" fill="#8b949e" font-size="12.2">Per-card 31.86 GiB R9700 footprint (left) &amp; CPU-TAIL latency (right) | v2.4.0 active baseline; v2.5.0* Track-4 pending</text>
   <text x="280.5" y="112" fill="#e6edf3" font-size="13.5" font-weight="700" text-anchor="middle">VRAM: Perm Experts vs Arena+Scratch (GiB/card)</text>
   <line x1="78" y1="366.0" x2="483" y2="366.0" stroke="#30363d" stroke-width="1"/>
   <text x="68" y="370.0" fill="#8b949e" font-size="11" text-anchor="end">0</text>
@@ -119,4 +119,5 @@
   <text x="924.1" y="414" fill="#3fb950" font-size="8.0" font-weight="600" text-anchor="middle">62.9 GB/s</text>
   <rect x="542" y="422" width="414" height="24" rx="6" fill="#172b20" stroke="#3fb950" stroke-width="1"/>
   <text x="749" y="438" fill="#3fb950" font-size="10.2" font-weight="700" text-anchor="middle">v2.4.0: 549.2/550.5 us/L | 62.9 GB/s | 1.3 us skew | 0 timeouts (447K L)</text>
+  <text x="78" y="464" fill="#d29922" font-size="9.8">*v2.5.0 (b423831e): !staging_ guard on Ctx::ct_on()/ct_post() retains v2.4.0 VRAM/CPU-TAIL budget (no unmeasured v2.5.0 GPU data) — Track-4 pending.</text>
 </svg>

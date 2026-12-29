@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 652" width="1000" height="652" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
-  <rect width="1000" height="652" rx="12" fill="#0d1117"/>
-  <rect x="16" y="16" width="968" height="620" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 672" width="1000" height="672" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <rect width="1000" height="672" rx="12" fill="#0d1117"/>
+  <rect x="16" y="16" width="968" height="640" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
   <text x="42" y="54" fill="#e6edf3" font-size="21" font-weight="700">Dual-Rank GPU Profile Balance &amp; Per-Step Wall Time (Pass 1 -&gt; v2.4.0)</text>
-  <text x="42" y="77" fill="#8b949e" font-size="12.5">Top: kCtMaxPools=16 collapsed ar_gather stall 58% -&gt; 7.2% (0.67% skew) | Bottom: v2.4.0 step 88.22 ms (-11.1% vs v2.3, wait -35.6%) ↓</text>
+  <text x="42" y="77" fill="#8b949e" font-size="12.2">Historical Pass 1-&gt;v2.4.0: ar_gather stall 58% -&gt; 7.2%, v2.4.0 step 88.22 ms (-11.1%, wait -35.6%) | v2.5.0* continuity ↓</text>
   <text x="42" y="127" fill="#e6edf3" font-size="12.5" font-weight="700">Pass 1 (Rank 0, broken)</text>
   <text x="42" y="142" fill="#8b949e" font-size="10.5">kCtMaxPools=4 truncated Rank 0</text>
   <rect x="278.0" y="114" width="386.4" height="32" rx="4" fill="#f85149" opacity="0.93"/>
@@ -94,11 +94,12 @@
   <rect x="498.9" y="560" width="140.3" height="26" rx="4" fill="#39c5cf"/>
   <text x="569.0" y="577" fill="#0d1117" font-size="10.5" font-weight="700" text-anchor="middle">34.4</text>
   <text x="647.2" y="577" fill="#3fb950" font-size="11.5" font-weight="700">88.22 ms</text>
-  <rect x="42" y="610" width="11" height="11" rx="2" fill="#58a6ff"/>
-  <text x="58" y="620" fill="#e6edf3" font-size="11">GPU Compute (gemm_nt_q / moe*)</text>
-  <rect x="275" y="610" width="11" height="11" rx="2" fill="#d29922"/>
-  <text x="291" y="620" fill="#e6edf3" font-size="11">Host / CPU-TAIL / AR Wait (v1.1–v2.3)</text>
-  <rect x="535" y="610" width="11" height="11" rx="2" fill="#39c5cf"/>
-  <text x="551" y="620" fill="#e6edf3" font-size="11">Wait (v2.4.0, -35.6% vs v2.3)</text>
-  <text x="948" y="620" fill="#3fb950" font-size="11" font-weight="700" text-anchor="end">v2.4 Step: 88.22 ms (-11.1% vs v2.3)</text>
+  <rect x="42" y="608" width="11" height="11" rx="2" fill="#58a6ff"/>
+  <text x="58" y="618" fill="#e6edf3" font-size="11">GPU Compute (gemm_nt_q / moe*)</text>
+  <rect x="275" y="608" width="11" height="11" rx="2" fill="#d29922"/>
+  <text x="291" y="618" fill="#e6edf3" font-size="11">Host / CPU-TAIL / AR Wait (v1.1–v2.3)</text>
+  <rect x="535" y="608" width="11" height="11" rx="2" fill="#39c5cf"/>
+  <text x="551" y="618" fill="#e6edf3" font-size="11">Wait (v2.4.0, -35.6% vs v2.3)</text>
+  <text x="948" y="618" fill="#3fb950" font-size="11" font-weight="700" text-anchor="end">v2.4 Step: 88.22 ms (-11.1% vs v2.3)</text>
+  <text x="42" y="642" fill="#d29922" font-size="9.9">*v2.5.0 continuity (b423831e): preserves v2.4.0 kernel/balance profile + !staging_ Ctx::ct_on()/ct_post() guard | Track-4 GPU verification pending.</text>
 </svg>

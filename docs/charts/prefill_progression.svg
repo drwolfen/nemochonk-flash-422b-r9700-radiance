@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 486" width="1000" height="486" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
-  <rect width="1000" height="486" rx="12" fill="#0d1117"/>
-  <rect x="16" y="16" width="968" height="454" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
-  <text x="42" y="54" fill="#e6edf3" font-size="21" font-weight="700">Cold Prefill Throughput by Context Length: v1.1.0 -&gt; v2.4.0</text>
-  <text x="42" y="77" fill="#8b949e" font-size="12.5">Dual R9700 gfx1201 TP=2 | v2.4.0 (8K dyn-bal, p64=0.07, fused router, ar8192): 33.9K +9.1%, 67.7K +10.7%, 130K 2,149 (+12.0%) ↑</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 506" width="1000" height="506" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <rect width="1000" height="506" rx="12" fill="#0d1117"/>
+  <rect x="16" y="16" width="968" height="474" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="42" y="54" fill="#e6edf3" font-size="21" font-weight="700">Cold Prefill Throughput by Context Length: v1.1.0 -&gt; v2.4.0 (v2.5.0* Pending)</text>
+  <text x="42" y="77" fill="#8b949e" font-size="12.2">Dual R9700 gfx1201 TP=2 | v2.4.0 baseline: 33.9K +9.1%, 67.7K +10.7%, 130K 2,149 (+12.0%) ↑ | v2.5.0* Track-4 pending</text>
   <line x1="86" y1="386.0" x2="948" y2="386.0" stroke="#30363d" stroke-width="1"/>
   <text x="74" y="390.0" fill="#8b949e" font-size="12" text-anchor="end">0</text>
   <line x1="86" y1="331.5" x2="948" y2="331.5" stroke="#30363d" stroke-width="1"/>
@@ -94,16 +94,17 @@
   <text x="876.2" y="410" fill="#e6edf3" font-size="13" font-weight="600" text-anchor="middle">130.1K</text>
   <rect x="466" y="95" width="482" height="24" rx="6" fill="#172b20" stroke="#3fb950" stroke-width="1"/>
   <text x="707" y="111" fill="#3fb950" font-size="10.8" font-weight="700" text-anchor="middle">19.6K Warm: 0.08s (131x) | 67.7K Warm: 0.12s (265x) | 130K: 0.17s (353x)</text>
-  <rect x="86" y="428" width="12" height="12" rx="3" fill="#484f58"/>
-  <text x="102" y="438" fill="#e6edf3" font-size="10.8" font-weight="400">v1.1.0 (16K, p2048)</text>
-  <rect x="376" y="428" width="12" height="12" rx="3" fill="#bc8cff"/>
-  <text x="392" y="438" fill="#e6edf3" font-size="10.8" font-weight="400">v2.0.0 (32K, p4096, s85)</text>
-  <rect x="666" y="428" width="12" height="12" rx="3" fill="#58a6ff"/>
-  <text x="682" y="438" fill="#e6edf3" font-size="10.8" font-weight="400">v2.1.0 (32K, share1, dn32)</text>
-  <rect x="86" y="450" width="12" height="12" rx="3" fill="#39c5cf"/>
-  <text x="102" y="460" fill="#e6edf3" font-size="10.8" font-weight="400">v2.2.0 (32K, PM=16, T=2048)</text>
-  <rect x="376" y="450" width="12" height="12" rx="3" fill="#d29922"/>
-  <text x="392" y="460" fill="#e6edf3" font-size="10.8" font-weight="400">v2.3.0 (32K, PM=24, T=4096)</text>
-  <rect x="666" y="450" width="12" height="12" rx="3" fill="#3fb950"/>
-  <text x="682" y="460" fill="#3fb950" font-size="10.8" font-weight="700">v2.4.0 (32K, 8K dyn-bal)</text>
+  <rect x="86" y="426" width="12" height="12" rx="3" fill="#484f58"/>
+  <text x="102" y="436" fill="#e6edf3" font-size="10.8" font-weight="400">v1.1.0 (16K, p2048)</text>
+  <rect x="376" y="426" width="12" height="12" rx="3" fill="#bc8cff"/>
+  <text x="392" y="436" fill="#e6edf3" font-size="10.8" font-weight="400">v2.0.0 (32K, p4096, s85)</text>
+  <rect x="666" y="426" width="12" height="12" rx="3" fill="#58a6ff"/>
+  <text x="682" y="436" fill="#e6edf3" font-size="10.8" font-weight="400">v2.1.0 (32K, share1, dn32)</text>
+  <rect x="86" y="448" width="12" height="12" rx="3" fill="#39c5cf"/>
+  <text x="102" y="458" fill="#e6edf3" font-size="10.8" font-weight="400">v2.2.0 (32K, PM=16, T=2048)</text>
+  <rect x="376" y="448" width="12" height="12" rx="3" fill="#d29922"/>
+  <text x="392" y="458" fill="#e6edf3" font-size="10.8" font-weight="400">v2.3.0 (32K, PM=24, T=4096)</text>
+  <rect x="666" y="448" width="12" height="12" rx="3" fill="#3fb950"/>
+  <text x="682" y="458" fill="#3fb950" font-size="10.8" font-weight="700">v2.4.0 (32K, 8K dyn-bal)</text>
+  <text x="86" y="476" fill="#d29922" font-size="9.9">*v2.5.0 (b423831e): adds !staging_ guard on Ctx::ct_on()/ct_post() for staged prefill; exact v2.4.0 numbers kept (no unmeasured v2.5.0 tok/s) — Track-4 pending.</text>
 </svg>
