@@ -8,3 +8,14 @@ target
 compile_commands.json
 dashboard/node_modules
 dashboard/dist
+/README.md
+/CHANGELOG.md
+/docs/charts
+/docs/assets
+/docs/benchmarks*
+/docs/baseline
+/docs/pass*
+/docs/v*
+/docs/retrospective*
+/scratch
+/scripts/gen_*.py
