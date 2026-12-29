@@ -2409,6 +2409,30 @@ TEST(a_thinking_budget_counts_the_reply_across_steps_and_only_inside_the_block) 
     CHECK_EQ(tok[0], 1);
 }
 
+/* When think_freeze trips with no thinking budget, walking the draft window must still flip
+ * think.inside() off after draft[0] == </think> so rows k >= 1 do not fire duplicate force_close. */
+TEST(think_freeze_walks_draft_window_and_stops_forcing_after_close_draft) {
+    HostChain ch(8, 1, 6);
+    NEED_CHAIN(ch)
+    SamplingParams sp = greedy_params();
+    sp.reasoning.close = 5;
+    sp.reasoning.starts_open = true;
+    sp.thinking_budget = -1;
+    std::vector<float> lg(7 * 8, 0.0f);
+    for (int r = 0; r < 7; ++r) lg[(size_t)r * 8 + 1] = 5.0f;
+    std::vector<int32_t> tok;
+
+    Request a = make_req(1, { 3 }, sp);
+    a.output.assign(48, 1);                /* triggers think_freeze short_loop detector */
+    int32_t da[6] = { 5, 2, 2, 2, 2, 2 };  /* draft[0] closes reasoning */
+    a.n_draft = 6;
+    a.draft = da;
+    CHECK_OK(ch.step({ &a }, lg, &tok));
+    CHECK_EQ(tok[0], 5);                   /* frozen inside <think>: forced close at k = 0 */
+    for (int k = 1; k <= 6; ++k)
+        CHECK_EQ(tok[(size_t)k], 1);       /* draft[0] closed the block: no duplicate force_close */
+}
+
 /* grammar_after_reasoning: a lazy call grammar is not offered the reasoning, so a trigger written
  * while the block is open arms nothing; after the block closes it arms as before. Without the
  * gate the same trigger arms it inside the block. Drafts are offered the way committed tokens are.
@@ -4008,6 +4032,71 @@ TEST(pass3_think_freeze_and_soft_close_helpers) {
     std::vector<int32_t> healthy;
     for (int i = 0; i < 1200; ++i) healthy.push_back(1000 + i);
     CHECK(!sampler_think_freeze_tripped(healthy.data(), (int64_t)healthy.size(), 56));
+}
+
+TEST(effective_thinking_budget_clamps_to_max_tokens_fraction_above_128) {
+    CHECK_NEAR(sampler_parse_think_max_frac(nullptr), 0.0f, 1e-6f);
+    CHECK_NEAR(sampler_parse_think_max_frac(""), 0.0f, 1e-6f);
+    CHECK_NEAR(sampler_parse_think_max_frac("0"), 0.0f, 1e-6f);
+    CHECK_NEAR(sampler_parse_think_max_frac("-0.5"), 0.0f, 1e-6f);
+    CHECK_NEAR(sampler_parse_think_max_frac("nan"), 0.0f, 1e-6f);
+    CHECK_NEAR(sampler_parse_think_max_frac("inf"), 0.0f, 1e-6f);
+    CHECK_NEAR(sampler_parse_think_max_frac("0.75"), 0.75f, 1e-6f);
+    CHECK_NEAR(sampler_parse_think_max_frac("0.99"), 0.95f, 1e-6f);
+
+    CHECK_EQ(effective_thinking_budget(-1, 1024, 0.75f), -1);
+    CHECK_EQ(effective_thinking_budget(0, 1024, 0.75f), 0);
+    CHECK_EQ(effective_thinking_budget(2048, 1024, 0.0f), 2048);
+    CHECK_EQ(effective_thinking_budget(2048, 64, 0.75f), 2048);
+    CHECK_EQ(effective_thinking_budget(2048, 1024, 0.75f), 768);
+    CHECK_EQ(effective_thinking_budget(2048, 2048, 0.75f), 1536);
+    CHECK_EQ(effective_thinking_budget(4096, 2048, 0.75f), 1536);
+    CHECK_EQ(effective_thinking_budget(4096, 4096, 0.75f), 3072);
+    CHECK_EQ(effective_thinking_budget(4096, 32768, 0.75f), 4096);
+    CHECK_EQ(effective_thinking_budget(4096, 1000, 0.99f), 950);
+}
+
+TEST(sampler_clamps_thinking_budget_to_max_tokens_fraction) {
+    struct EnvGuard {
+        const char* name;
+        bool had = false;
+        std::string old;
+        EnvGuard(const char* k, const char* v) : name(k) {
+            if (const char* p = std::getenv(k)) { had = true; old = p; }
+            setenv(name, v, 1);
+        }
+        ~EnvGuard() {
+            if (had) setenv(name, old.c_str(), 1);
+            else     unsetenv(name);
+        }
+    } guard("RADIANCE_THINK_MAX_FRAC", "0.75");
+
+    HostChain ch(8, 1, 0);
+    NEED_CHAIN(ch)
+    SamplingParams sp = greedy_params();
+    sp.reasoning.close = 5;
+    sp.reasoning.starts_open = true;
+    sp.thinking_budget = 200;
+    std::vector<float> lg(8, 0.0f);
+    lg[1] = 5.0f;
+    std::vector<int32_t> tok;
+
+    Request clamped = make_req(1, { 3 }, sp);
+    clamped.max_tokens = 128;
+    clamped.output.resize(96);
+    uint32_t rng = 0x12345678u;
+    for (int i = 0; i < 96; ++i) {
+        rng = rng * 1664525u + 1013904223u;
+        clamped.output[(size_t)i] = (int32_t)((rng >> 16) % 5);
+    }
+    CHECK_OK(ch.step({ &clamped }, lg, &tok));
+    CHECK_EQ(tok[0], 5);                   /* 128 * 0.75 = 96 <= body(96): force-closed */
+
+    Request short_req = make_req(2, { 3 }, sp);
+    short_req.max_tokens = 64;             /* < 128: budget stays 200 */
+    short_req.output = clamped.output;
+    CHECK_OK(ch.step({ &short_req }, lg, &tok));
+    CHECK_EQ(tok[0], 1);
 }
 
 RAD_TEST_MAIN()

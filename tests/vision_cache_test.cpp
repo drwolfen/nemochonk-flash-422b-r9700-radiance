@@ -208,6 +208,81 @@ TEST(vision_cache_round_trips_real_pixtral_processor_output) {
     CHECK(!cache.restore(changed, enc));
 }
 
+TEST(vision_cache_round_trips_real_qwenvl_processor_output) {
+    mm::VisionConfig config;
+    config.family = mm::Family::QwenVL;
+    config.patch = 16;
+    config.temporal = 2;
+    config.merge = 2;
+    config.image_min_pixels = 65536;
+    config.image_max_pixels = 16777216;
+    config.video_min_pixels = 4096;
+    config.video_max_pixels = 25165824;
+    config.tok_image = 248056;
+    config.tok_video = 248057;
+    config.tok_start = 248053;
+    config.tok_end = 248054;
+    config.max_patches = 16384;
+    mm::Processor processor;
+    REQUIRE_EQ(processor.init(config, [](const std::string&) { return std::vector<int32_t>{1}; }), RAD_OK);
+    mm::Frame frame;
+    frame.w = 320;
+    frame.h = 256;
+    frame.rgb.assign((size_t)frame.w * frame.h * 3, 55);
+    std::string error;
+    std::shared_ptr<mm::Item> original, repeated, changed;
+    REQUIRE_EQ(processor.image_from(frame, &original, &error), RAD_OK);
+    REQUIRE_EQ(processor.image_from(frame, &repeated, &error), RAD_OK);
+    frame.rgb.assign(frame.rgb.size(), 12);
+    REQUIRE_EQ(processor.image_from(frame, &changed, &error), RAD_OK);
+    REQUIRE_EQ(original->seg_at.size(), (size_t)1);
+    CHECK_EQ(original->seg_at[0], 1);
+    for (auto* item : {&original, &repeated, &changed}) attach(*item, a);
+    RadEncoderDecl enc{};
+    enc.out = 1;
+    enc.span_rows = 0;
+    enc.patch_dim = 3 * 2 * 16 * 16;
+    enc.merge = 4;
+    enc.modalities = RAD_MM_IMAGE | RAD_MM_VIDEO;
+    enc.n_embd = 64;
+    enc.max_patches = 16384;
+    Cache cache(32u << 20);
+    original->embd.resize(original->n_rows() * enc.n_embd);
+    for (size_t i = 0; i < original->embd.size(); ++i) original->embd[i] = uint16_t(i + 13);
+    cache.remember(original, enc);
+    REQUIRE(cache.restore(repeated, enc));
+    CHECK(original->embd == repeated->embd);
+    CHECK(repeated->pixels.empty());
+    CHECK(!cache.restore(changed, enc));
+
+    /* Negative or out-of-bounds seg_at and non-image encoder modalities are rejected. */
+    mm::Frame same_frame;
+    same_frame.w = 320;
+    same_frame.h = 256;
+    same_frame.rgb.assign((size_t)same_frame.w * same_frame.h * 3, 55);
+    std::shared_ptr<mm::Item> bad_neg, bad_oob, probe;
+    REQUIRE_EQ(processor.image_from(same_frame, &bad_neg, &error), RAD_OK);
+    REQUIRE_EQ(processor.image_from(same_frame, &bad_oob, &error), RAD_OK);
+    REQUIRE_EQ(processor.image_from(same_frame, &probe, &error), RAD_OK);
+    for (auto* item : {&bad_neg, &bad_oob, &probe}) attach(*item, a);
+
+    Cache bad_cache(32u << 20);
+    bad_neg->embd = original->embd;
+    bad_neg->seg_at = {-1};
+    bad_cache.remember(bad_neg, enc);
+    CHECK_EQ(bad_cache.count(), (size_t)0);
+
+    bad_oob->embd = original->embd;
+    bad_oob->seg_at = {3};
+    bad_cache.remember(bad_oob, enc);
+    CHECK_EQ(bad_cache.count(), (size_t)0);
+
+    auto video_only = enc;
+    video_only.modalities = RAD_MM_VIDEO;
+    CHECK(!cache.restore(probe, video_only));
+    CHECK(cache.restore(probe, enc));
+}
+
 #ifdef RAD_HAVE_VISION_DIGEST
 #ifndef RAD_HAVE_OPENSSL_CRYPTO
 TEST(vision_cache_builtin_sha256_matches_nist_vectors) {

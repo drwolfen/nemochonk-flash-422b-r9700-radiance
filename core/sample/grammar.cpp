@@ -167,7 +167,9 @@ class GbnfBackend : public GrammarBackend {
 public:
     explicit GbnfBackend(std::unique_ptr<GbnfGrammar> g) : g_(std::move(g)) {}
 
-    int  accept_token(int32_t token) override { return g_->accept_token(token); }
+    int  accept_token(int32_t token, bool allow_trigger = true) override {
+        return g_->accept_token(token, allow_trigger);
+    }
     int  fill_mask(uint32_t* m, int64_t n) const override { return g_->fill_mask(m, n); }
     bool complete() const override { return g_->complete(); }
     bool constrains() const override { return !g_->awaiting_trigger(); }

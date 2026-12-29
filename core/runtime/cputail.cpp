@@ -3659,7 +3659,7 @@ int Ctx::ct_max_rows() const {
 }
 
 int Ctx::ct_post(const RadCpuTail* d) {
-    if (!ct_ || !d) return 0;
+    if (!ct_ || !d || staging_) return 0;
     CtState& x = *ct_;
     /* Outside what the merge's fallback serves: the layer stays on the card, and the first layer
      * refused for a reason says it. */

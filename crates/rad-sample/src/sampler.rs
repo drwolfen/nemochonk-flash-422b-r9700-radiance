@@ -41,6 +41,30 @@ pub fn parse_think_soft_close_frac(raw: Option<&str>) -> f32 {
     parse_env_ratio(raw, 0.0)
 }
 
+/// Parses `RADIANCE_THINK_MAX_FRAC`, returning `0.0` when disabled/invalid or clamped to `0.95`.
+pub fn parse_think_max_frac(raw: Option<&str>) -> f32 {
+    match raw.and_then(|s| s.trim().parse::<f32>().ok()) {
+        Some(v) if v.is_finite() && v > 0.0 => v.min(0.95),
+        _ => 0.0,
+    }
+}
+
+/// Clamps `thinking_budget` to at most `floor(max_tokens * max_frac)` when `max_frac > 0.0` and
+/// `max_tokens >= 128`, reserving visible reply tokens after `</think>`.
+pub fn effective_thinking_budget(thinking_budget: i32, max_tokens: i32, max_frac: f32) -> i32 {
+    if thinking_budget <= 0 || max_tokens < 128 || !(max_frac > 0.0) {
+        return thinking_budget;
+    }
+    let f = if max_frac > 0.95 { 0.95 } else { max_frac as f64 };
+    let cap = ((max_tokens as f64) * f) as i64;
+    let eff = cap.max(1);
+    if eff < thinking_budget as i64 {
+        eff as i32
+    } else {
+        thinking_budget
+    }
+}
+
 /// Returns `RADIANCE_THINK_SOFT_CLOSE_FRAC` clamped to `[0.0, 1.0]` (`0.0` = disabled).
 #[no_mangle]
 pub extern "C" fn rad_rust_sampler_think_soft_close_frac() -> f32 {
@@ -50,6 +74,25 @@ pub extern "C" fn rad_rust_sampler_think_soft_close_frac() -> f32 {
             .or_else(|| std::env::var("AFF_THINK_SOFT_CLOSE_FRAC").ok());
         parse_think_soft_close_frac(v.as_deref())
     })
+}
+
+/// Returns `RADIANCE_THINK_MAX_FRAC` clamped to `[0.0, 0.95]` (`0.0` = disabled).
+#[no_mangle]
+pub extern "C" fn rad_rust_sampler_think_max_frac() -> f32 {
+    let v = std::env::var("RADIANCE_THINK_MAX_FRAC")
+        .ok()
+        .or_else(|| std::env::var("AFF_THINK_MAX_FRAC").ok());
+    parse_think_max_frac(v.as_deref())
+}
+
+/// FFI wrapper for `effective_thinking_budget`.
+#[no_mangle]
+pub extern "C" fn rad_rust_sampler_effective_thinking_budget(
+    thinking_budget: i32,
+    max_tokens: i32,
+    max_frac: f32,
+) -> i32 {
+    effective_thinking_budget(thinking_budget, max_tokens, max_frac)
 }
 
 pub fn is_think_boundary_piece(bytes: &[u8]) -> bool {
@@ -2830,6 +2873,29 @@ mod tests {
         assert!(is_think_boundary_piece(b".\n"));
         assert!(!is_think_boundary_piece(b"3.14"));
         assert!(!is_think_boundary_piece(b"therefore "));
+    }
+
+    #[test]
+    fn effective_thinking_budget_and_think_max_frac() {
+        assert_eq!(parse_think_max_frac(None), 0.0);
+        assert_eq!(parse_think_max_frac(Some("")), 0.0);
+        assert_eq!(parse_think_max_frac(Some("0")), 0.0);
+        assert_eq!(parse_think_max_frac(Some("-0.5")), 0.0);
+        assert_eq!(parse_think_max_frac(Some("nan")), 0.0);
+        assert_eq!(parse_think_max_frac(Some("inf")), 0.0);
+        assert_eq!(parse_think_max_frac(Some("0.75")), 0.75);
+        assert_eq!(parse_think_max_frac(Some("0.99")), 0.95);
+
+        assert_eq!(effective_thinking_budget(-1, 1024, 0.75), -1);
+        assert_eq!(effective_thinking_budget(0, 1024, 0.75), 0);
+        assert_eq!(effective_thinking_budget(2048, 1024, 0.0), 2048);
+        assert_eq!(effective_thinking_budget(2048, 64, 0.75), 2048);
+        assert_eq!(effective_thinking_budget(2048, 1024, 0.75), 768);
+        assert_eq!(effective_thinking_budget(2048, 2048, 0.75), 1536);
+        assert_eq!(effective_thinking_budget(4096, 2048, 0.75), 1536);
+        assert_eq!(effective_thinking_budget(4096, 4096, 0.75), 3072);
+        assert_eq!(effective_thinking_budget(4096, 32768, 0.75), 4096);
+        assert_eq!(effective_thinking_budget(4096, 1000, 0.99), 950);
     }
 
     #[test]

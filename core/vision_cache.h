@@ -14,7 +14,7 @@ class Cache {
         Scope token;
         Time expires;
         uint64_t hi, lo;
-        int32_t h, w;
+        int32_t h, w, seg0;
         int64_t dim;
         rad_buf out, span_rows;
         std::vector<uint8_t> types;
@@ -25,8 +25,8 @@ class Cache {
             // Content hashes are a fast filter only. Compare all transformed patch
             // bytes, geometry, placeholder ids, row mapping and position types.
             return token == scope && hi == it.key_hi && lo == it.key_lo &&
-                   h == it.grid_h && w == it.grid_w && dim == enc.n_embd &&
-                   out == enc.out && span_rows == enc.span_rows &&
+                   h == it.grid_h && w == it.grid_w && seg0 == it.seg_at[0] &&
+                   dim == enc.n_embd && out == enc.out && span_rows == enc.span_rows &&
                    types == it.types && expand == it.expand && row_tokens == it.row_tokens &&
                    pixels == it.pixels;
         }
@@ -38,7 +38,7 @@ class Cache {
     static bool eligible(const mm::Item& it, const RadEncoderDecl& e) {
         if (it.encoded || it.cancelled.load(std::memory_order_acquire) || it.seg_done)
             return false;
-        if (e.modalities != RAD_MM_IMAGE || !e.out || e.n_aux != 0 ||
+        if ((e.modalities & RAD_MM_IMAGE) == 0 || !e.out || e.n_aux != 0 ||
             e.merge <= 0 || e.n_embd <= 0 || e.n_embd > 65536)
             return false;
         if (it.kind != mm::Kind::Image || it.grid_t != 1 || it.n_seg != 1 ||
@@ -60,9 +60,10 @@ class Cache {
                    it.types.size() == (size_t)(2 + it.rows_h * (it.rows_w + 1)) &&
                    it.expand.size() == it.types.size() && it.row_tokens.size() == it.types.size();
         }
-        /* Untyped single-segment image path (e.g. Pixtral, merge=4). */
+        /* Untyped single-segment image path (e.g. Pixtral, QwenVL, multi-modality towers). */
         return it.types.empty() &&
-               it.seg_at.size() == 1 && it.seg_at[0] == 0 &&
+               it.seg_at.size() == 1 && it.seg_at[0] >= 0 &&
+               (size_t)it.seg_at[0] + (size_t)it.seg_rows <= it.expand.size() &&
                it.n_patch % e.merge == 0 && it.seg_rows == it.n_patch / e.merge &&
                (it.row_tokens.empty() || it.row_tokens.size() == (size_t)it.seg_rows);
     }
@@ -123,8 +124,8 @@ public:
         }
         try {
             Entry entry{tag->scope, now + std::chrono::minutes(30), it.key_hi, it.key_lo,
-                        it.grid_h, it.grid_w, enc.n_embd, enc.out, enc.span_rows, it.types,
-                        it.expand, it.row_tokens, it.embd, {}, charge};
+                        it.grid_h, it.grid_w, it.seg_at[0], enc.n_embd, enc.out, enc.span_rows,
+                        it.types, it.expand, it.row_tokens, it.embd, {}, charge};
             entry.bytes += entry.types.capacity() - entry.types.size() +
                 4*(entry.expand.capacity()-entry.expand.size()) +
                 4*(entry.row_tokens.capacity()-entry.row_tokens.size()) +

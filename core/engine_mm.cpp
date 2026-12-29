@@ -109,7 +109,8 @@ int Engine::run_encodes() {
     /* Pick the encoder of the first unencoded item and run at most one pass so concurrent decode
      * sequences are not stalled across a multi-item or multi-segment backlog. */
     const bool reuse_ds41 = prog.encoder.span_rows && prog.encoder.patch_dim == 592;
-    const bool reuse_img = !prog.encoder.span_rows && prog.encoder.modalities == RAD_MM_IMAGE &&
+    const bool reuse_img = !prog.encoder.span_rows &&
+                           (prog.encoder.modalities & RAD_MM_IMAGE) != 0 &&
                            prog.encoder.merge > 0 && prog.encoder.n_aux == 0;
     const bool reuse = ds41vision::budget() && !(dump_dir && *dump_dir) && (reuse_ds41 || reuse_img);
     if (reuse && !vision_cache_) {

@@ -168,14 +168,18 @@ bool sampler_think_freeze_enabled() {
     return on;
 }
 
-float sampler_parse_think_soft_close_frac(const char* s) {
+static float parse_positive_ratio(const char* s, float max_cap) {
     if (!s || !*s) return 0.0f;
     while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') ++s;
     if (!*s) return 0.0f;
     char* end = nullptr;
     const float v = std::strtof(s, &end);
     if (end == s || !std::isfinite(v) || v <= 0.0f) return 0.0f;
-    return v > 1.0f ? 1.0f : v;
+    return v > max_cap ? max_cap : v;
+}
+
+float sampler_parse_think_soft_close_frac(const char* s) {
+    return parse_positive_ratio(s, 1.0f);
 }
 
 float sampler_think_soft_close_frac() {
@@ -185,6 +189,16 @@ float sampler_think_soft_close_frac() {
         return sampler_parse_think_soft_close_frac(v);
     }();
     return frac;
+}
+
+float sampler_parse_think_max_frac(const char* s) {
+    return parse_positive_ratio(s, 0.95f);
+}
+
+float sampler_think_max_frac() {
+    const char* v = std::getenv("RADIANCE_THINK_MAX_FRAC");
+    if (!v) v = std::getenv("AFF_THINK_MAX_FRAC");
+    return sampler_parse_think_max_frac(v);
 }
 
 bool sampler_is_think_boundary_piece(std::string_view bytes) {
@@ -992,13 +1006,13 @@ int Sampler::accept_token(uint64_t req_id, int32_t token) {
     if (it == seqs_.end()) return RAD_OK;      /* no grammar, nothing to advance */
     if (!it->second.grammar) return RAD_OK;
     SeqState& sq = it->second;
-    if (sq.gate && reasoning_token(sq.gthink, sq.span, token) && !sq.grammar->constrains())
-        return RAD_OK;
+    const bool allow_trigger = !(sq.gate && reasoning_token(sq.gthink, sq.span, token));
     /* Timed at Debug, like build_step: runs once per accepted token per rank on the step thread,
      * so it is wall time on every constrained token. */
-    if ((int)log_level() < (int)Log::Debug) return it->second.grammar->accept_token(token);
+    if ((int)log_level() < (int)Log::Debug)
+        return it->second.grammar->accept_token(token, allow_trigger);
     const auto t0 = std::chrono::steady_clock::now();
-    const int s = it->second.grammar->accept_token(token);
+    const int s = it->second.grammar->accept_token(token, allow_trigger);
     accept_us_ += std::chrono::duration<double, std::micro>(
                       std::chrono::steady_clock::now() - t0).count();
     if (++accept_n_ == 256) {
@@ -1043,6 +1057,7 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
 
     const auto t_build = std::chrono::steady_clock::now();
     const int64_t cap = rows_for(cfg_);
+    const float think_max_frac = sampler_think_max_frac();
     n_seq_ = 0;
     any_brk_ = false;
     any_late_ = false;
@@ -1140,7 +1155,9 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
 
         /* The reasoning budget is walked over the window like the grammar: position k is
          * judged by the committed reply plus drafts 0..k-1. */
-        const bool bounded = st && (sp.thinking_min_tokens > 0 || sp.thinking_budget >= 0) &&
+        const int32_t eff_think_budget =
+            effective_thinking_budget(sp.thinking_budget, r->max_tokens, think_max_frac);
+        const bool bounded = st && (sp.thinking_min_tokens > 0 || eff_think_budget >= 0) &&
                              sp.reasoning.known();
         const bool track_think = st && sp.reasoning.known();
         const bool dry_gen_only = sampler_dry_gen_only();
@@ -1148,7 +1165,6 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
         const bool dry_skip_constrained = sampler_dry_skip_constrained();
         const bool dry_skip_think = sampler_dry_skip_think();
         const bool pen_skip_think = sampler_pen_skip_think();
-        const bool walk_think = bounded || ((dry_skip_think || pen_skip_think) && track_think);
         ReasoningCount think;
         if (track_think) {
             if (st->think_seen > (size_t)n_out) {
@@ -1174,6 +1190,8 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
             n_out > st->think_start_out && sampler_think_freeze_enabled() &&
             sampler_think_freeze_tripped(r->output.data() + st->think_start_out,
                                          n_out - st->think_start_out);
+        const bool walk_think =
+            bounded || think_frozen || ((dry_skip_think || pen_skip_think) && track_think);
         const ReasoningCount think0 = think;
         /* --draft-verify block: the chain rows bound from round 1 on, consecutively, are one block
          * (abi/rad_spechub.h); each carries the block's length in `blk` so the verify's round-1
@@ -1198,11 +1216,11 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
             }
             /* A gated lazy grammar is offered the drafts as accept_token offers tokens: none of
              * the reasoning, while it waits for its trigger. */
-            if (walk && k > 0 && !dead &&
-                !(st->gate && reasoning_token(gwalk, st->span, r->draft[k - 1]) &&
-                  !gr->constrains()) &&
-                gr->accept_token(r->draft[k - 1]) < 0)
-                dead = true;
+            if (walk && k > 0 && !dead) {
+                const bool allow_trig =
+                    !(st->gate && reasoning_token(gwalk, st->span, r->draft[k - 1]));
+                if (gr->accept_token(r->draft[k - 1], allow_trig) < 0) dead = true;
+            }
             bool row_dead = false;   /* a tree row whose path the grammar refuses */
             bool pushed   = false;
             if (walk_tree && dk > 0) {
@@ -1210,9 +1228,8 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
                 pushed = true;
                 ReasoningCount gk = st->gthink;
                 for (int32_t t = 0; t < dk && !row_dead; ++t) {
-                    if (st->gate && reasoning_token(gk, st->span, anc[t]) && !gr->constrains())
-                        continue;
-                    row_dead = gr->accept_token(anc[t]) < 0;
+                    const bool allow_trig = !(st->gate && reasoning_token(gk, st->span, anc[t]));
+                    row_dead = gr->accept_token(anc[t], allow_trig) < 0;
                 }
             }
             if (walk_think && tpar) {
@@ -1477,9 +1494,9 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
                        : (tpar ? (dk > 0 ? anc[dk - 1] : -1) : r->draft[k - 1]);
             const float soft_frac = sampler_think_soft_close_frac();
             const bool soft_close =
-                bounded && think.inside() && soft_frac > 0.0f && sp.thinking_budget > 0 &&
+                bounded && think.inside() && soft_frac > 0.0f && eff_think_budget > 0 &&
                 think.body >= sp.thinking_min_tokens &&
-                think.body >= (int64_t)((double)sp.thinking_budget * (double)soft_frac) &&
+                think.body >= (int64_t)((double)eff_think_budget * (double)soft_frac) &&
                 prev_tok >= 0 && (size_t)prev_tok < think_boundary_.size() &&
                 think_boundary_[(size_t)prev_tok] != 0;
             if (bounded && think.inside()) {
@@ -1491,7 +1508,7 @@ int Sampler::build_step(const std::vector<Request*>& reqs, int64_t step) {
                         if (sp.reasoning.close_alt_last >= 0)
                             suppress_token(p, row, sp.reasoning.close_alt_last);
                     }
-                } else if ((sp.thinking_budget >= 0 && think.body >= sp.thinking_budget) ||
+                } else if ((eff_think_budget >= 0 && think.body >= eff_think_budget) ||
                            soft_close || think_frozen) {
                     force_close(p, row, think.next_close(sp.reasoning));
                 }
