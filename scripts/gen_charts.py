@@ -48,7 +48,7 @@ def chart_decode_progression() -> Path:
         w,
         h,
         "NemoChonk-Flash-422B Decode Throughput Progression (Dual R9700 gfx1201)",
-        "Stock v2.13.0 -> ... -> v2.4.0 -> v2.5.0* (b423831e backports; Track-4 GPU verification pending) | Higher is better ↑",
+        "Stock v2.13.0 -> ... -> v2.4.0 -> v2.5.0 (b423831e Track-4 Verified: c=2 84.58 tok/s +5.8%) | Higher is better ↑",
     )
 
     stages = [
@@ -62,13 +62,13 @@ def chart_decode_progression() -> Path:
         ("v2.2.0", "(32K)"),
         ("v2.3.0", "(32K)"),
         ("v2.4.0", "(32K/8K†)"),
-        ("v2.5.0*", "(Track-4)"),
+        ("v2.5.0", "(Track-4)"),
     ]
     series = [
-        ("c=1 Warm Med", [11.75, 18.57, 40.78, 47.70, 50.15, 46.47, 48.56, 54.81, 58.03, 66.10], BLUE),
-        ("c=1 Peak", [14.30, 18.98, 46.05, 49.25, 50.56, 47.93, 49.04, 56.40, 62.20, 66.76], TEAL),
-        ("c=2 Aggregate", [12.84, 17.30, 44.55, 45.62, 52.25, 52.76, 61.19, 68.05, 66.51, 79.97], GREEN),
-        ("114.5K Warm", [8.16, 12.10, 32.35, 32.67, 34.17, 35.30, 39.44, 44.34, 45.68, 56.27], PURPLE),
+        ("c=1 Warm Med", [11.75, 18.57, 40.78, 47.70, 50.15, 46.47, 48.56, 54.81, 58.03, 66.10, 65.95], BLUE),
+        ("c=1 Peak", [14.30, 18.98, 46.05, 49.25, 50.56, 47.93, 49.04, 56.40, 62.20, 66.76, 66.25], TEAL),
+        ("c=2 Aggregate", [12.84, 17.30, 44.55, 45.62, 52.25, 52.76, 61.19, 68.05, 66.51, 79.97, 84.58], GREEN),
+        ("114.5K Warm", [8.16, 12.10, 32.35, 32.67, 34.17, 35.30, 39.44, 44.34, 45.68, 56.27, None], PURPLE),
     ]
 
     x0, y0, pw, ph = 86, 134, 982, 285
@@ -95,32 +95,27 @@ def chart_decode_progression() -> Path:
     for gi, (l1, l2) in enumerate(stages):
         gx = x0 + gi * group_w + (group_w - total_bars_w) / 2
         cx = x0 + gi * group_w + group_w / 2
-        if l1 == "v2.4.0":
-            s.append(f'  <rect x="{x0+gi*group_w+4:.1f}" y="{y0-6}" width="{group_w-8:.1f}" height="{ph+10}" rx="6" fill="#172b20" opacity="0.45"/>')
-        elif l1 == "v2.5.0*":
-            s.append(f'  <rect x="{x0+gi*group_w+6:.1f}" y="{y0+16}" width="{group_w-12:.1f}" height="{ph-18}" rx="6" fill="#211d12" stroke="{AMBER}" stroke-width="1.2" stroke-dasharray="5,4" opacity="0.88"/>')
-            s.append(f'  <text x="{cx:.1f}" y="{y0+ph/2-18:.1f}" fill="{AMBER}" font-size="10.2" font-weight="700" text-anchor="middle">Track-4</text>')
-            s.append(f'  <text x="{cx:.1f}" y="{y0+ph/2-2:.1f}" fill="{TEXT}" font-size="9.4" font-weight="600" text-anchor="middle">GPU</text>')
-            s.append(f'  <text x="{cx:.1f}" y="{y0+ph/2+12:.1f}" fill="{TEXT}" font-size="9.4" font-weight="600" text-anchor="middle">pending</text>')
-            s.append(f'  <text x="{cx:.1f}" y="{y0+ph/2+32:.1f}" fill="{MUTED}" font-size="8.4" text-anchor="middle">(no fake</text>')
-            s.append(f'  <text x="{cx:.1f}" y="{y0+ph/2+44:.1f}" fill="{MUTED}" font-size="8.4" text-anchor="middle">tok/s)</text>')
-            s.append(f'  <text x="{cx:.1f}" y="{y0+ph+24}" fill="{AMBER}" font-size="11.8" font-weight="700" text-anchor="middle">{html.escape(l1)}</text>')
-            s.append(f'  <text x="{cx:.1f}" y="{y0+ph+41}" fill="{MUTED}" font-size="10.0" text-anchor="middle">{html.escape(l2)}</text>')
-            continue
+        if l1 == "v2.5.0":
+            s.append(f'  <rect x="{x0+gi*group_w+4:.1f}" y="{y0-6}" width="{group_w-8:.1f}" height="{ph+10}" rx="6" fill="#172b20" opacity="0.50"/>')
+        elif l1 == "v2.4.0":
+            s.append(f'  <rect x="{x0+gi*group_w+4:.1f}" y="{y0-6}" width="{group_w-8:.1f}" height="{ph+10}" rx="6" fill="#172b20" opacity="0.25"/>')
 
         for si, (_, vals, color) in enumerate(series):
             val = vals[gi]
-            bh = (val / ymax) * ph
             bx = gx + si * (bar_w + gap)
+            if val is None:
+                s.append(f'  <text x="{bx+bar_w/2:.1f}" y="{y0+ph-6:.1f}" fill="{MUTED}" font-size="7.5" text-anchor="middle">—</text>')
+                continue
+            bh = (val / ymax) * ph
             by = y0 + ph - bh
             s.append(f'  <rect x="{bx:.1f}" y="{by:.1f}" width="{bar_w:.1f}" height="{bh:.1f}" rx="3.5" fill="{color}" opacity="0.93"/>')
             s.append(f'  <text x="{bx+bar_w/2:.1f}" y="{by-4:.1f}" fill="{TEXT}" font-size="7.8" font-weight="600" text-anchor="middle">{val:.1f}</text>')
-        s.append(f'  <text x="{cx:.1f}" y="{y0+ph+24}" fill="{GREEN if l1 == "v2.4.0" else TEXT}" font-size="11.8" font-weight="700" text-anchor="middle">{html.escape(l1)}</text>')
+        s.append(f'  <text x="{cx:.1f}" y="{y0+ph+24}" fill="{GREEN if l1 in ("v2.4.0", "v2.5.0") else TEXT}" font-size="11.8" font-weight="700" text-anchor="middle">{html.escape(l1)}</text>')
         s.append(f'  <text x="{cx:.1f}" y="{y0+ph+41}" fill="{MUTED}" font-size="10.0" text-anchor="middle">{html.escape(l2)}</text>')
 
     # Callout badge
-    s.append(f'  <rect x="492" y="96" width="576" height="24" rx="6" fill="#172b20" stroke="{GREEN}" stroke-width="1"/>')
-    s.append(f'  <text x="780" y="112" fill="{GREEN}" font-size="11.2" font-weight="700" text-anchor="middle">v2.4.0 active: 5.63x c=1 (66.1/68.7†) | 6.23x c=2 (80.0) | 6.90x 114.5K (56.3)</text>')
+    s.append(f'  <rect x="440" y="96" width="628" height="24" rx="6" fill="#172b20" stroke="{GREEN}" stroke-width="1"/>')
+    s.append(f'  <text x="754" y="112" fill="{GREEN}" font-size="11.0" font-weight="700" text-anchor="middle">v2.5.0 Track-4: c=1 66.0/66.3 | c=2 84.6 (96.8 sum, 6.59x vs Stock) | v2.4 114.5K: 56.3</text>')
 
     # Legend
     lx = 86
@@ -129,8 +124,8 @@ def chart_decode_progression() -> Path:
         s.append(f'  <text x="{lx+18}" y="478" fill="{TEXT}" font-size="11.5">{html.escape(label)}</text>')
         lx += 145
 
-    s.append(f'  <text x="1068" y="478" fill="{MUTED}" font-size="10.0" text-anchor="end">§v1.1 s2049 46.6/50.8 | †v2.4 probe 68.7/69.1 (powersave)</text>')
-    s.append(f'  <text x="86" y="504" fill="{AMBER}" font-size="10.1">*v2.5.0 (b423831e): RADIANCE_THINK_MAX_FRAC=0.75, !staging_ ct_on()/ct_post(), kMaxMasks=4096 + allow_trigger, QwenVL VisionCache | 8/8 CTests, 243/243 Rust | Track-4 pending</text>')
+    s.append(f'  <text x="1068" y="478" fill="{MUTED}" font-size="10.0" text-anchor="end">§v1.1 s2049 46.6/50.8 | †v2.4 probe 68.7/69.1 | v2.5 114.5K keeps v2.4 (56.3)</text>')
+    s.append(f'  <text x="86" y="504" fill="{TEAL}" font-size="10.1">v2.5.0 (b423831e) Track-4 Verified: THINK_MAX_FRAC=0.75 (386/512), !staging_ ct_on(), kMaxMasks=4096/allow_trigger, VisionCache 4.47 MB reused, 0 swscaler.</text>')
     return write_svg("decode_progression.svg", s)
 
 
@@ -139,8 +134,8 @@ def chart_prefill_progression() -> Path:
     s = svg_header(
         w,
         h,
-        "Cold Prefill Throughput by Context Length: v1.1.0 -> v2.4.0 (v2.5.0* Pending)",
-        "Dual R9700 gfx1201 TP=2 | v2.4.0 baseline: 33.9K +9.1%, 67.7K +10.7%, 130K 2,149 (+12.0%) ↑ | v2.5.0* Track-4 pending",
+        "Cold Prefill Throughput by Context Length: v1.1.0 -> v2.4.0 & v2.5.0 Track-4",
+        "Dual R9700 gfx1201 TP=2 | v2.4 130K: 2,149 (+12.0%) ↑ | v2.5.0 Track-4 21.1K: 1,937.5 tok/s (0.211s warm, 21,056 cached)",
     )
 
     ctxs = ["1.1K", "8.4K", "19.6K", "33.9K", "67.7K", "130.1K"]
@@ -188,7 +183,7 @@ def chart_prefill_progression() -> Path:
         s.append(f'  <rect x="{lx}" y="{ly}" width="12" height="12" rx="3" fill="{color}"/>')
         s.append(f'  <text x="{lx+16}" y="{ly+10}" fill="{GREEN if idx == len(series)-1 else TEXT}" font-size="10.8" font-weight="{"700" if idx == len(series)-1 else "400"}">{html.escape(label)}</text>')
 
-    s.append(f'  <text x="86" y="476" fill="{AMBER}" font-size="9.9">*v2.5.0 (b423831e): adds !staging_ guard on Ctx::ct_on()/ct_post() for staged prefill; exact v2.4.0 numbers kept (no unmeasured v2.5.0 tok/s) — Track-4 pending.</text>')
+    s.append(f'  <text x="86" y="476" fill="{TEAL}" font-size="9.9">v2.5.0 (b423831e) Track-4 Verified: 21.1K cold prefill 1,937.5 tok/s (10.87s cold, 0.211s warm / 21,056 cached) + !staging_ ct_on()/ct_post() guard.</text>')
     return write_svg("prefill_progression.svg", s)
 
 
@@ -198,7 +193,7 @@ def chart_agentic_progression() -> Path:
         w,
         h,
         "Hermes Agentic 8-Turn Workload (49K-67K Context, 23 Tools)",
-        "Wall time (left, lower ↓) & warm T1-T7 decode (right, higher ↑) | v2.4.0 verified; v2.5.0* Track-4 GPU pending",
+        "Wall time (left, lower ↓) & warm T1-T7 decode (right, higher ↑) | Stock..v2.4.0 8-turn suite + v2.5.0 Track-4 Verified",
     )
 
     stages = [
@@ -211,7 +206,6 @@ def chart_agentic_progression() -> Path:
         ("v2.2.0", ""),
         ("v2.3.0", ""),
         ("v2.4.0", ""),
-        ("v2.5.0*", "(T4)"),
     ]
     wall_s = [298.72, 144.48, 141.73, 135.52, 123.86, 123.52, 97.06, 81.30, 78.76]
     warm_med = [11.55, 42.73, 41.36, 46.70, 43.93, 46.16, 50.34, 52.41, 57.82]
@@ -285,7 +279,7 @@ def chart_agentic_progression() -> Path:
     s.append(f'  <rect x="794" y="410" width="11" height="11" rx="2" fill="{PURPLE}"/>')
     s.append(f'  <text x="810" y="420" fill="{TEXT}" font-size="11.2">Warm Peak (64.5, +11.0%)</text>')
     s.append(f'  <text x="994" y="438" fill="{MUTED}" font-size="9.6" text-anchor="end">§v1.1.0 s2049 ran 140.73s wall / 43.78 med / 46.15 peak</text>')
-    s.append(f'  <text x="78" y="458" fill="{AMBER}" font-size="9.8">*v2.5.0 (b423831e): RADIANCE_THINK_MAX_FRAC=0.75, kMaxMasks=4096 + allow_trigger GBNF deferral, !staging_ ct_on(), QwenVL VisionCache | Track-4 pending</text>')
+    s.append(f'  <text x="78" y="458" fill="{TEAL}" font-size="9.8">v2.5.0 (b423831e) Track-4 Verified: THINK_MAX_FRAC=0.75 (386/512, non-empty 656ch), Vision 1.70/0.86s (4.47 MB reused, 0 swscaler), c=1 65.95 / c=2 84.58 tok/s.</text>')
 
     return write_svg("agentic_progression.svg", s)
 
@@ -296,7 +290,7 @@ def chart_vram_recovery() -> Path:
         w,
         h,
         "VRAM Recovery (32K) & AVX-512BW MXFP4 CPU-TAIL Progression",
-        "Per-card 31.86 GiB R9700 footprint (left) & CPU-TAIL latency (right) | v2.4.0 active baseline; v2.5.0* Track-4 pending",
+        "Per-card 31.86 GiB R9700 footprint (left) & CPU-TAIL latency (right) | v2.4.0 baseline + v2.5.0 Track-4 Verified (30.72 GiB/card)",
     )
 
     stages = [("v1.0.0", "(8K)"), ("v1.1.0", "(16K)"), ("v2.0.0", "(32K)"), ("v2.1.0", "(32K)"), ("v2.2.0", "(32K)"), ("v2.3.0", "(32K)"), ("v2.4.0", "(32K/8K)")]
@@ -364,7 +358,7 @@ def chart_vram_recovery() -> Path:
 
     s.append(f'  <rect x="542" y="422" width="414" height="24" rx="6" fill="#172b20" stroke="{GREEN}" stroke-width="1"/>')
     s.append(f'  <text x="749" y="438" fill="{GREEN}" font-size="10.2" font-weight="700" text-anchor="middle">v2.4.0: 549.2/550.5 us/L | 62.9 GB/s | 1.3 us skew | 0 timeouts (447K L)</text>')
-    s.append(f'  <text x="78" y="464" fill="{AMBER}" font-size="9.8">*v2.5.0 (b423831e): !staging_ guard on Ctx::ct_on()/ct_post() retains v2.4.0 VRAM/CPU-TAIL budget (no unmeasured v2.5.0 GPU data) — Track-4 pending.</text>')
+    s.append(f'  <text x="78" y="464" fill="{TEAL}" font-size="9.8">v2.5.0 (b423831e) Track-4 Verified: 72.2s boot holding 30.72 GiB/card (2.0x 393K sessions, 786,512 KV tok), 616K cached tokens loaded in 18.8s, KFD=0.</text>')
     return write_svg("vram_recovery_progression.svg", s)
 
 
@@ -373,8 +367,8 @@ def chart_gpu_profile_skew() -> Path:
     s = svg_header(
         w,
         h,
-        "Dual-Rank GPU Profile Balance & Per-Step Wall Time (Pass 1 -> v2.4.0)",
-        "Historical Pass 1->v2.4.0: ar_gather stall 58% -> 7.2%, v2.4.0 step 88.22 ms (-11.1%, wait -35.6%) | v2.5.0* continuity ↓",
+        "Dual-Rank GPU Profile Balance & Per-Step Wall Time (Pass 1 -> v2.4.0 & v2.5.0)",
+        "Pass 1->v2.4.0: ar_gather stall 58% -> 7.2%, v2.4.0 step 88.22 ms (-11.1%, wait -35.6%) | v2.5.0 Track-4 c=2 84.58 tok/s",
     )
 
     # Top panel: stacked % bars (Pass 1 vs v1.0.0 Rank 0/1)
@@ -460,7 +454,7 @@ def chart_gpu_profile_skew() -> Path:
     s.append(f'  <rect x="535" y="608" width="11" height="11" rx="2" fill="{TEAL}"/>')
     s.append(f'  <text x="551" y="618" fill="{TEXT}" font-size="11">Wait (v2.4.0, -35.6% vs v2.3)</text>')
     s.append(f'  <text x="948" y="618" fill="{GREEN}" font-size="11" font-weight="700" text-anchor="end">v2.4 Step: 88.22 ms (-11.1% vs v2.3)</text>')
-    s.append(f'  <text x="42" y="642" fill="{AMBER}" font-size="9.9">*v2.5.0 continuity (b423831e): preserves v2.4.0 kernel/balance profile + !staging_ Ctx::ct_on()/ct_post() guard | Track-4 GPU verification pending.</text>')
+    s.append(f'  <text x="42" y="642" fill="{TEAL}" font-size="9.9">v2.5.0 (b423831e) Track-4 Verified: preserves v2.4.0 kernel/balance profile + !staging_ ct_on()/ct_post(); c=1 65.95 / c=2 84.58 tok/s (96.77 sum).</text>')
     return write_svg("gpu_profile_skew.svg", s)
 
 
@@ -470,7 +464,7 @@ def chart_v24_ab_matrix() -> Path:
         w,
         h,
         "v2.4.0 Pass 1 -> Pass 2 A/B & Probe Sweep: 8K Balancer, ERP=1 & Guardrails",
-        "Historical v2.4.0 sweep (bal>16, p64=0.07, d_mult=1.0, ERP=1, MAX_T=32, WIDE=0) | Active v2.5.0* baseline (Track-4 pending)",
+        "v2.4.0 sweep (bal>16, p64=0.07, d_mult=1.0, ERP=1, MAX_T=32, WIDE=0) | v2.5.0 Track-4 Verified (c=1 65.95, c=2 84.58)",
     )
 
     cfgs = [
@@ -520,7 +514,7 @@ def chart_v24_ab_matrix() -> Path:
         s.append(f'  <text x="875" y="{y+11}" fill="{GREEN if is_win else TEXT}" font-size="10.2" font-weight="700">{html.escape(long_txt)}</text>')
 
     s.append(f'  <text x="42" y="446" fill="{MUTED}" font-size="10.0">†v2.4.0 Window #14 (governor=performance) vs Step-1 isolated probe (governor=powersave, bit_identical=True [71,71,71]). 8K balancer cuts 3.2K ar_wres 9.3x.</text>')
-    s.append(f'  <text x="42" y="467" fill="{AMBER}" font-size="9.9">*v2.5.0 continuity (b423831e): retains p2_erp1_sh2 defaults + THINK_MAX_FRAC=0.75, !staging_, kMaxMasks=4096/allow_trigger, QwenVL VisionCache | Track-4 pending.</text>')
+    s.append(f'  <text x="42" y="467" fill="{TEAL}" font-size="9.9">v2.5.0 (b423831e) Track-4 Verified: retains p2_erp1_sh2 defaults + THINK_MAX_FRAC=0.75 (386/512), !staging_, kMaxMasks=4096/allow_trigger, VisionCache 4.47 MB reused.</text>')
     return write_svg("v24_ab_matrix.svg", s)
 
 
@@ -530,7 +524,7 @@ def chart_v22_ab_matrix() -> Path:
         w,
         h,
         "v2.2.0 Pass 2 (11B-p2) High-Entropy A/B Sweep: Tail Split, lag=0 & Suffix",
-        "Historical v2.2.0 sweep (PM=max_exp_rows, T_max=2048) | Winner: p2_lag0_suf | v2.5.0* baseline continuity",
+        "Historical v2.2.0 sweep (PM=max_exp_rows, T_max=2048) | Winner: p2_lag0_suf | Active v2.5.0 Track-4 Verified",
     )
 
     cfgs = [
@@ -574,7 +568,7 @@ def chart_v22_ab_matrix() -> Path:
         s.append(f'  <text x="858" y="{y+11}" fill="{TEXT}" font-size="10.5" font-weight="600">{p33:.0f} / {d33:.2f}</text>')
 
     s.append(f'  <text x="42" y="440" fill="{MUTED}" font-size="10.2">All arms: 4.98 GiB/card perm experts, 1,023.8 MiB already held, 7.84 GiB arena. PM=16 doubles 1.8K C++ prefill (309.9 -&gt; 622.2 tok/s, 2.01x) and lifts 33K +10.0%.</text>')
-    s.append(f'  <text x="42" y="460" fill="{AMBER}" font-size="9.9">*v2.5.0 continuity (b423831e): historical v2.2.0 data unchanged; v2.5.0 keeps lag=0 &amp; draft-suffix=on atop v2.4.0 baseline (Track-4 pending).</text>')
+    s.append(f'  <text x="42" y="460" fill="{TEAL}" font-size="9.9">v2.5.0 (b423831e) Track-4 Verified: historical v2.2.0 data unchanged; v2.5.0 keeps lag=0 &amp; draft-suffix=on (c=1 65.95, c=2 84.58 tok/s).</text>')
     return write_svg("v22_ab_matrix.svg", s)
 
 
@@ -584,7 +578,7 @@ def chart_v21_ab_matrix() -> Path:
         w,
         h,
         "v2.1.0 Pass 2 (10B) 32K A/B Sweep: GPU Share, DN Chunk & Draft Depth",
-        "Historical v2.1.0 quick-probe sweep (temp=0.2) | Winner: p2_share1 | v2.5.0* baseline continuity",
+        "Historical v2.1.0 quick-probe sweep (temp=0.2) | Winner: p2_share1 | Active v2.5.0 Track-4 Verified",
     )
 
     cfgs = [
@@ -629,7 +623,7 @@ def chart_v21_ab_matrix() -> Path:
         s.append(f'  <text x="873" y="{y+11}" fill="{TEXT}" font-size="10.5" font-weight="600">{ct_us:.0f} ({bw_txt})</text>')
 
     s.append(f'  <text x="42" y="472" fill="{MUTED}" font-size="10.2">All arms: 3.69 GiB/card perm experts, 8.19 GiB arena, 82.19 MiB scratch. K=4 s85 hit 64.2 tok/s peak (later rejected vs K=3 in v2.2.0).</text>')
-    s.append(f'  <text x="42" y="492" fill="{AMBER}" font-size="9.9">*v2.5.0 continuity (b423831e): historical v2.1.0 data unchanged; v2.5.0 retains GPU_SHARE=1/MIN_HOST=5/DN_CHUNK=32 on v2.4.0 baseline (Track-4 pending).</text>')
+    s.append(f'  <text x="42" y="492" fill="{TEAL}" font-size="9.9">v2.5.0 (b423831e) Track-4 Verified: historical v2.1.0 data unchanged; v2.5.0 retains GPU_SHARE=1/MIN_HOST=5/DN_CHUNK=32 (c=1 65.95, c=2 84.58).</text>')
     return write_svg("v21_ab_matrix.svg", s)
 
 
@@ -639,7 +633,7 @@ def chart_hermes_decisiveness() -> Path:
         w,
         h,
         "9D Hermes Parameter Decisiveness Probe (temp=1.0, top_p=1.0, min_p=0.005)",
-        "Historical 9D probe: reasoning_effort low & budget 2048 cut chatter & boosted accuracy | v2.5.0* continuity",
+        "Historical 9D probe: reasoning_effort low & budget 2048 cut chatter & boosted accuracy | v2.5.0 THINK_MAX_FRAC=0.75 Verified",
     )
 
     cfgs = ["high\nb4096 pp0", "high\nb2048 pp0", "high\nb2048 pp0.1", "low ★\nb2048 pp0"]
@@ -698,7 +692,7 @@ def chart_hermes_decisiveness() -> Path:
         s.append(f'  <text x="{cx:.1f}" y="{ry0+ph+49}" fill="{GREEN if qual[i] == "4/4" else RED}" font-size="10.5" font-weight="700" text-anchor="middle">{qual[i]} ok</text>')
 
     s.append(f'  <text x="{rx0+pw/2}" y="424" fill="{GREEN}" font-size="11.5" font-weight="700" text-anchor="middle">2.11x faster (109.1s -&gt; 51.7s) | 3/4 -&gt; 4/4 quality</text>')
-    s.append(f'  <text x="84" y="450" fill="{AMBER}" font-size="9.8">*v2.5.0 continuity (b423831e): adds RADIANCE_THINK_MAX_FRAC=0.75 proportional cap, think-freeze walk &amp; allow_trigger GBNF deferral (Track-4 pending).</text>')
+    s.append(f'  <text x="84" y="450" fill="{TEAL}" font-size="9.8">v2.5.0 (b423831e) Track-4 Verified: THINK_MAX_FRAC=0.75 (386/512, non-empty 656ch), think-freeze walk &amp; allow_trigger GBNF deferral active.</text>')
     return write_svg("hermes_decisiveness_9d.svg", s)
 
 
@@ -708,7 +702,7 @@ def chart_pass3_ab_vram() -> Path:
         w,
         h,
         "Pass 3 A/B Matrix: Decode Speed, 19K Prefill & VRAM Expert Residency (Historical)",
-        "Historical v1.0.0 Pass 3 matrix (s2 / bal / 8K winner; 32K rejected in v1.0.0) | v2.5.0* baseline continuity",
+        "Historical v1.0.0 Pass 3 matrix (s2 / bal / 8K winner; 32K rejected in v1.0.0) | Active v2.5.0 Track-4 Verified",
     )
 
     cfgs = [
@@ -755,7 +749,7 @@ def chart_pass3_ab_vram() -> Path:
         s.append(f'  <text x="898" y="{y+11}" fill="{TEXT}" font-size="12" font-weight="700">{exp_g:.2f}</text>')
 
     s.append(f'  <text x="42" y="436" fill="{MUTED}" font-size="10.8">v1.0.0 winner doubled VRAM expert pool (4.67 -&gt; 9.46 GiB/card, 2.03x) via max-num-seqs=2 + balanced MTP placement.</text>')
-    s.append(f'  <text x="42" y="458" fill="{AMBER}" font-size="9.9">*v2.5.0 continuity (b423831e): historical v1.0.0 record unchanged; active baseline is v2.4.0 (6.91 GiB/card perm) + v2.5.0 backports (Track-4 pending).</text>')
+    s.append(f'  <text x="42" y="458" fill="{TEAL}" font-size="9.9">v2.5.0 (b423831e) Track-4 Verified: historical v1.0.0 record unchanged; active baseline holds 30.72 GiB/card + v2.5.0 backports (KFD=0).</text>')
     return write_svg("pass3_ab_vram_tradeoff.svg", s)
 
 

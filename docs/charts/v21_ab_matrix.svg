@@ -2,7 +2,7 @@
   <rect width="1000" height="522" rx="12" fill="#0d1117"/>
   <rect x="16" y="16" width="968" height="490" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
   <text x="42" y="54" fill="#e6edf3" font-size="21" font-weight="700">v2.1.0 Pass 2 (10B) 32K A/B Sweep: GPU Share, DN Chunk &amp; Draft Depth</text>
-  <text x="42" y="77" fill="#8b949e" font-size="12.2">Historical v2.1.0 quick-probe sweep (temp=0.2) | Winner: p2_share1 | v2.5.0* baseline continuity</text>
+  <text x="42" y="77" fill="#8b949e" font-size="12.2">Historical v2.1.0 quick-probe sweep (temp=0.2) | Winner: p2_share1 | Active v2.5.0 Track-4 Verified</text>
   <text x="42" y="112" fill="#8b949e" font-size="11.5" font-weight="700">CONFIG</text>
   <text x="230" y="112" fill="#8b949e" font-size="11.5" font-weight="700">DECODE MED / AVG (tok/s ↑)</text>
   <text x="515" y="112" fill="#8b949e" font-size="11.5" font-weight="700">33K PREFILL (tok/s ↑)</text>
@@ -92,5 +92,5 @@
   <rect x="735" y="418" width="101.5" height="18" rx="4" fill="#d29922"/>
   <text x="873" y="431" fill="#e6edf3" font-size="10.5" font-weight="600">742 (55.1 GB/s)</text>
   <text x="42" y="472" fill="#8b949e" font-size="10.2">All arms: 3.69 GiB/card perm experts, 8.19 GiB arena, 82.19 MiB scratch. K=4 s85 hit 64.2 tok/s peak (later rejected vs K=3 in v2.2.0).</text>
-  <text x="42" y="492" fill="#d29922" font-size="9.9">*v2.5.0 continuity (b423831e): historical v2.1.0 data unchanged; v2.5.0 retains GPU_SHARE=1/MIN_HOST=5/DN_CHUNK=32 on v2.4.0 baseline (Track-4 pending).</text>
+  <text x="42" y="492" fill="#39c5cf" font-size="9.9">v2.5.0 (b423831e) Track-4 Verified: historical v2.1.0 data unchanged; v2.5.0 retains GPU_SHARE=1/MIN_HOST=5/DN_CHUNK=32 (c=1 65.95, c=2 84.58).</text>
 </svg>

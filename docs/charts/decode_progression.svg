@@ -2,7 +2,7 @@
   <rect width="1120" height="540" rx="12" fill="#0d1117"/>
   <rect x="16" y="16" width="1088" height="508" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1"/>
   <text x="42" y="54" fill="#e6edf3" font-size="21" font-weight="700">NemoChonk-Flash-422B Decode Throughput Progression (Dual R9700 gfx1201)</text>
-  <text x="42" y="77" fill="#8b949e" font-size="12.2">Stock v2.13.0 -&gt; ... -&gt; v2.4.0 -&gt; v2.5.0* (b423831e backports; Track-4 GPU verification pending) | Higher is better ↑</text>
+  <text x="42" y="77" fill="#8b949e" font-size="12.2">Stock v2.13.0 -&gt; ... -&gt; v2.4.0 -&gt; v2.5.0 (b423831e Track-4 Verified: c=2 84.58 tok/s +5.8%) | Higher is better ↑</text>
   <line x1="86" y1="419.0" x2="1068" y2="419.0" stroke="#30363d" stroke-width="1"/>
   <text x="74" y="423.0" fill="#8b949e" font-size="12" text-anchor="end">0</text>
   <line x1="86" y1="387.3" x2="1068" y2="387.3" stroke="#30363d" stroke-width="1"/>
@@ -117,7 +117,7 @@
   <text x="873.2" y="270.3" fill="#e6edf3" font-size="7.8" font-weight="600" text-anchor="middle">45.7</text>
   <text x="844.8" y="443" fill="#e6edf3" font-size="11.8" font-weight="700" text-anchor="middle">v2.3.0</text>
   <text x="844.8" y="460" fill="#8b949e" font-size="10.0" text-anchor="middle">(32K)</text>
-  <rect x="893.5" y="128" width="81.3" height="295" rx="6" fill="#172b20" opacity="0.45"/>
+  <rect x="893.5" y="128" width="81.3" height="295" rx="6" fill="#172b20" opacity="0.25"/>
   <rect x="897.5" y="209.7" width="16.5" height="209.3" rx="3.5" fill="#58a6ff" opacity="0.93"/>
   <text x="905.7" y="205.7" fill="#e6edf3" font-size="7.8" font-weight="600" text-anchor="middle">66.1</text>
   <rect x="916.4" y="207.6" width="16.5" height="211.4" rx="3.5" fill="#39c5cf" opacity="0.93"/>
@@ -128,16 +128,18 @@
   <text x="962.4" y="236.8" fill="#e6edf3" font-size="7.8" font-weight="600" text-anchor="middle">56.3</text>
   <text x="934.1" y="443" fill="#3fb950" font-size="11.8" font-weight="700" text-anchor="middle">v2.4.0</text>
   <text x="934.1" y="460" fill="#8b949e" font-size="10.0" text-anchor="middle">(32K/8K†)</text>
-  <rect x="984.7" y="150" width="77.3" height="267" rx="6" fill="#211d12" stroke="#d29922" stroke-width="1.2" stroke-dasharray="5,4" opacity="0.88"/>
-  <text x="1023.4" y="258.5" fill="#d29922" font-size="10.2" font-weight="700" text-anchor="middle">Track-4</text>
-  <text x="1023.4" y="274.5" fill="#e6edf3" font-size="9.4" font-weight="600" text-anchor="middle">GPU</text>
-  <text x="1023.4" y="288.5" fill="#e6edf3" font-size="9.4" font-weight="600" text-anchor="middle">pending</text>
-  <text x="1023.4" y="308.5" fill="#8b949e" font-size="8.4" text-anchor="middle">(no fake</text>
-  <text x="1023.4" y="320.5" fill="#8b949e" font-size="8.4" text-anchor="middle">tok/s)</text>
-  <text x="1023.4" y="443" fill="#d29922" font-size="11.8" font-weight="700" text-anchor="middle">v2.5.0*</text>
+  <rect x="982.7" y="128" width="81.3" height="295" rx="6" fill="#172b20" opacity="0.50"/>
+  <rect x="986.8" y="210.2" width="16.5" height="208.8" rx="3.5" fill="#58a6ff" opacity="0.93"/>
+  <text x="995.0" y="206.2" fill="#e6edf3" font-size="7.8" font-weight="600" text-anchor="middle">66.0</text>
+  <rect x="1005.7" y="209.2" width="16.5" height="209.8" rx="3.5" fill="#39c5cf" opacity="0.93"/>
+  <text x="1013.9" y="205.2" fill="#e6edf3" font-size="7.8" font-weight="600" text-anchor="middle">66.2</text>
+  <rect x="1024.6" y="151.2" width="16.5" height="267.8" rx="3.5" fill="#3fb950" opacity="0.93"/>
+  <text x="1032.8" y="147.2" fill="#e6edf3" font-size="7.8" font-weight="600" text-anchor="middle">84.6</text>
+  <text x="1051.7" y="413.0" fill="#8b949e" font-size="7.5" text-anchor="middle">—</text>
+  <text x="1023.4" y="443" fill="#3fb950" font-size="11.8" font-weight="700" text-anchor="middle">v2.5.0</text>
   <text x="1023.4" y="460" fill="#8b949e" font-size="10.0" text-anchor="middle">(Track-4)</text>
-  <rect x="492" y="96" width="576" height="24" rx="6" fill="#172b20" stroke="#3fb950" stroke-width="1"/>
-  <text x="780" y="112" fill="#3fb950" font-size="11.2" font-weight="700" text-anchor="middle">v2.4.0 active: 5.63x c=1 (66.1/68.7†) | 6.23x c=2 (80.0) | 6.90x 114.5K (56.3)</text>
+  <rect x="440" y="96" width="628" height="24" rx="6" fill="#172b20" stroke="#3fb950" stroke-width="1"/>
+  <text x="754" y="112" fill="#3fb950" font-size="11.0" font-weight="700" text-anchor="middle">v2.5.0 Track-4: c=1 66.0/66.3 | c=2 84.6 (96.8 sum, 6.59x vs Stock) | v2.4 114.5K: 56.3</text>
   <rect x="86" y="468" width="12" height="12" rx="3" fill="#58a6ff"/>
   <text x="104" y="478" fill="#e6edf3" font-size="11.5">c=1 Warm Med</text>
   <rect x="231" y="468" width="12" height="12" rx="3" fill="#39c5cf"/>
@@ -146,6 +148,6 @@
   <text x="394" y="478" fill="#e6edf3" font-size="11.5">c=2 Aggregate</text>
   <rect x="521" y="468" width="12" height="12" rx="3" fill="#bc8cff"/>
   <text x="539" y="478" fill="#e6edf3" font-size="11.5">114.5K Warm</text>
-  <text x="1068" y="478" fill="#8b949e" font-size="10.0" text-anchor="end">§v1.1 s2049 46.6/50.8 | †v2.4 probe 68.7/69.1 (powersave)</text>
-  <text x="86" y="504" fill="#d29922" font-size="10.1">*v2.5.0 (b423831e): RADIANCE_THINK_MAX_FRAC=0.75, !staging_ ct_on()/ct_post(), kMaxMasks=4096 + allow_trigger, QwenVL VisionCache | 8/8 CTests, 243/243 Rust | Track-4 pending</text>
+  <text x="1068" y="478" fill="#8b949e" font-size="10.0" text-anchor="end">§v1.1 s2049 46.6/50.8 | †v2.4 probe 68.7/69.1 | v2.5 114.5K keeps v2.4 (56.3)</text>
+  <text x="86" y="504" fill="#39c5cf" font-size="10.1">v2.5.0 (b423831e) Track-4 Verified: THINK_MAX_FRAC=0.75 (386/512), !staging_ ct_on(), kMaxMasks=4096/allow_trigger, VisionCache 4.47 MB reused, 0 swscaler.</text>
 </svg>
